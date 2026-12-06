@@ -449,6 +449,127 @@ function renderUpdateStatus(status) {
   }
 }
 
+function formatMarkdownInline(text) {
+  let out = escapeHtml(text);
+  // Protect inline code spans first
+  const codeSpans = [];
+  out = out.replace(/`([^`]+)`/g, (_, code) => {
+    const idx = codeSpans.length;
+    codeSpans.push(`<code>${code}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+  // Links [label](https://...)
+  out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    return `<a href="${url}" data-external-url="${url}">${label}</a>`;
+  });
+  // Bold (**text** or __text__)
+  out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  out = out.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  // Italic (*text* or _text_)
+  out = out.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
+  out = out.replace(/(^|[^_])_([^_]+)_(?!_)/g, "$1<em>$2</em>");
+  // Strikethrough (~~text~~)
+  out = out.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  // Restore code spans
+  out = out.replace(/\u0000CODE(\d+)\u0000/g, (_, idx) => codeSpans[Number(idx)] || "");
+  return out;
+}
+
+function renderSimpleMarkdown(md) {
+  const lines = String(md || "").replace(/\r\n?/g, "\n").split("\n");
+  const html = [];
+  let inUl = false;
+  let inOl = false;
+  let paraLines = [];
+
+  const flushPara = () => {
+    if (paraLines.length > 0) {
+      html.push(`<p>${paraLines.map(formatMarkdownInline).join("<br/>")}</p>`);
+      paraLines = [];
+    }
+  };
+  const closeLists = () => {
+    if (inUl) {
+      html.push("</ul>");
+      inUl = false;
+    }
+    if (inOl) {
+      html.push("</ol>");
+      inOl = false;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      flushPara();
+      closeLists();
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
+      flushPara();
+      closeLists();
+      html.push("<hr/>");
+      continue;
+    }
+
+    const headingMatch = line.match(/^(#{1,4})\s+(.+)$/);
+    if (headingMatch) {
+      flushPara();
+      closeLists();
+      const level = headingMatch[1].length;
+      html.push(`<h${level}>${formatMarkdownInline(headingMatch[2])}</h${level}>`);
+      continue;
+    }
+
+    const quoteMatch = line.match(/^>\s?(.*)$/);
+    if (quoteMatch) {
+      flushPara();
+      closeLists();
+      html.push(`<blockquote>${formatMarkdownInline(quoteMatch[1])}</blockquote>`);
+      continue;
+    }
+
+    const ulMatch = line.match(/^[-*•]\s+(.+)$/);
+    if (ulMatch) {
+      flushPara();
+      if (inOl) {
+        html.push("</ol>");
+        inOl = false;
+      }
+      if (!inUl) {
+        html.push("<ul>");
+        inUl = true;
+      }
+      html.push(`<li>${formatMarkdownInline(ulMatch[1])}</li>`);
+      continue;
+    }
+
+    const olMatch = line.match(/^\d+\.\s+(.+)$/);
+    if (olMatch) {
+      flushPara();
+      if (inUl) {
+        html.push("</ul>");
+        inUl = false;
+      }
+      if (!inOl) {
+        html.push("<ol>");
+        inOl = true;
+      }
+      html.push(`<li>${formatMarkdownInline(olMatch[1])}</li>`);
+      continue;
+    }
+
+    closeLists();
+    paraLines.push(line);
+  }
+
+  flushPara();
+  closeLists();
+  return html.join("");
+}
+
 function showJustUpdatedModal(info) {
   if (!info) return;
   const modal = $("app-updated-modal");
@@ -459,9 +580,19 @@ function showJustUpdatedModal(info) {
   const notesText = $("updated-notes-text");
   const cleanNotes = (info.release_notes || "").trim();
   if (cleanNotes) {
-    notesText.textContent = cleanNotes;
+    notesText.innerHTML = renderSimpleMarkdown(cleanNotes);
+    notesText.querySelectorAll("a[data-external-url]").forEach((a) => {
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        const url = a.getAttribute("data-external-url");
+        if (url) {
+          invoke("open_external_url", { url }).catch(() => {});
+        }
+      });
+    });
     notesWrap.classList.remove("hidden");
   } else {
+    notesText.innerHTML = "";
     notesWrap.classList.add("hidden");
   }
 
