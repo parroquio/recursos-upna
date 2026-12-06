@@ -9,9 +9,9 @@
   --border: #33333d;
   --text: #f3f3f6;
   --text-muted: #a4a4b3;
-  --accent: rgb(192, 42, 34);
-  --accent-bright: rgb(224, 68, 58);
-  --accent-hover: rgb(168, 34, 27);
+  --accent: rgb(227, 37, 38);
+  --accent-bright: rgb(242, 66, 67);
+  --accent-hover: rgb(198, 28, 29);
   --danger: #e05260;
   --success: #3fb97f;
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
@@ -27,9 +27,9 @@
   --border: #dcdce4;
   --text: #202026;
   --text-muted: #5f5f6e;
-  --accent: rgb(192, 42, 34);
-  --accent-bright: rgb(192, 42, 34);
-  --accent-hover: rgb(164, 33, 26);
+  --accent: rgb(227, 37, 38);
+  --accent-bright: rgb(227, 37, 38);
+  --accent-hover: rgb(196, 27, 28);
   --danger: #c83342;
   --success: #248a59;
   --shadow: 0 12px 30px rgba(20, 20, 40, 0.14);
@@ -162,7 +162,7 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at top right, rgba(192, 42, 34, 0.2), transparent 55%), var(--bg-rail);
+  background: radial-gradient(circle at top right, rgba(227, 37, 38, 0.2), transparent 55%), var(--bg-rail);
   padding: 20px;
 }
 
@@ -316,7 +316,7 @@ input:focus, select:focus, textarea:focus {
 
 .rail-btn:hover {
   color: var(--text);
-  background: rgba(192, 42, 34, 0.12);
+  background: rgba(227, 37, 38, 0.12);
 }
 
 .rail-btn.active {
@@ -394,8 +394,8 @@ input:focus, select:focus, textarea:focus {
 }
 
 .subject-item.active {
-  background: rgba(192, 42, 34, 0.2);
-  border-color: rgba(192, 42, 34, 0.55);
+  background: rgba(227, 37, 38, 0.2);
+  border-color: rgba(227, 37, 38, 0.55);
 }
 
 .subject-item-title {
@@ -421,7 +421,7 @@ input:focus, select:focus, textarea:focus {
   border-radius: 99px;
   font-size: 11px;
   font-weight: 600;
-  background: rgba(192, 42, 34, 0.18);
+  background: rgba(227, 37, 38, 0.18);
   color: var(--accent-bright);
 }
 
@@ -557,7 +557,7 @@ input:focus, select:focus, textarea:focus {
 .status-bar {
   padding: 10px 22px;
   font-size: 13px;
-  background: rgba(192, 42, 34, 0.12);
+  background: rgba(227, 37, 38, 0.12);
   border-bottom: 1px solid var(--border);
 }
 
@@ -1171,7 +1171,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .mail-folder-item.active {
-  background: rgba(192, 42, 34, 0.16);
+  background: rgba(227, 37, 38, 0.16);
   color: var(--accent-bright);
   font-weight: 600;
 }
@@ -1265,7 +1265,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .btn-filter-active {
-  background: rgba(192, 42, 34, 0.16) !important;
+  background: rgba(227, 37, 38, 0.16) !important;
   border-color: var(--accent-bright) !important;
   color: var(--accent-bright) !important;
 }
@@ -1293,7 +1293,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .mail-item.active {
-  background: rgba(192, 42, 34, 0.14);
+  background: rgba(227, 37, 38, 0.14);
 }
 
 .mail-item.unread {
@@ -1576,7 +1576,7 @@ input:focus, select:focus, textarea:focus {
   width: 42px;
   height: 42px;
   border-radius: 12px;
-  background: rgba(192, 42, 34, 0.14);
+  background: rgba(227, 37, 38, 0.14);
   color: var(--accent-bright);
   display: flex;
   align-items: center;
@@ -1637,8 +1637,8 @@ input:focus, select:focus, textarea:focus {
 
 .role-option input[type="radio"]:checked + .role-option-card {
   border-color: var(--accent-bright);
-  background: rgba(192, 42, 34, 0.1);
-  box-shadow: 0 0 0 1px rgba(192, 42, 34, 0.25);
+  background: rgba(227, 37, 38, 0.1);
+  box-shadow: 0 0 0 1px rgba(227, 37, 38, 0.25);
 }
 
 .role-option-title {
@@ -2040,7 +2040,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 .mail-clear-sel-btn:hover {
-  background: rgba(192, 42, 34, 0.12);
+  background: rgba(227, 37, 38, 0.12);
 }
 
 .mail-item {
@@ -2065,11 +2065,11 @@ input:focus, select:focus, textarea:focus {
 }
 
 .mail-item.selected {
-  background: rgba(192, 42, 34, 0.22);
+  background: rgba(227, 37, 38, 0.22);
 }
 
 .mail-item.selected.active {
-  background: rgba(192, 42, 34, 0.28);
+  background: rgba(227, 37, 38, 0.28);
 }
 
 .mail-load-more-footer {

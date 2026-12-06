@@ -2958,7 +2958,7 @@ function renderMailDetail(detail) {
   }
   img { max-width: 100%; height: auto; }
   pre { overflow-x: auto; }
-  a { color: #c02a22; }
+  a { color: #e32526; }
 </style>
 </head>
 <body>${detail.body_html}</body>
