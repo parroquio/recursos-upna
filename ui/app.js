@@ -1554,7 +1554,20 @@ function renderMailDetail(detail) {
   if (detail.body_html) {
     const iframe = document.createElement("iframe");
     iframe.className = "mail-html-iframe";
-    iframe.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
+    iframe.setAttribute("sandbox", "allow-same-origin");
+    iframe.addEventListener("load", () => {
+      const doc = iframe.contentDocument;
+      if (!doc) return;
+      doc.addEventListener("click", (e) => {
+        const link = e.target.closest("a[href]");
+        if (!link) return;
+        const href = link.getAttribute("href")?.trim();
+        if (href && (/^https?:\/\//i.test(href) || /^mailto:/i.test(href))) {
+          e.preventDefault();
+          invoke("open_external_url", { url: href }).catch((err) => showToast(String(err), "error"));
+        }
+      });
+    });
     const wrappedHtml = `<!DOCTYPE html>
 <html>
 <head>
