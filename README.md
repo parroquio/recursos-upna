@@ -12,7 +12,7 @@ Cliente WebDAV de escritorio programado en **Rust + Tauri v2** (WebView2 en Wind
   - Descarga individual de archivos y descarga recursiva de carpetas.
 - **Seguridad y experiencia de escritorio**:
   - Contraseña cifrada localmente con **AES-256-GCM** (clave protegida en el llavero del sistema cuando está disponible).
-  - Tema automático según el sistema (claro/oscuro) con barra de título sincronizada.
+  - Tema automático según el sistema (claro/oscuro).
   - Conservación de sesión, arranque con el equipo, minimizar a la bandeja al cerrar y notificaciones nativas.
 
 ## Estructura del proyecto
