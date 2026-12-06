@@ -351,10 +351,15 @@ pub async fn check_and_download_update(
 
     if !resp.status().is_success() {
         let code = resp.status();
+        let msg = if code == reqwest::StatusCode::NOT_FOUND {
+            "No hay actualizaciones disponibles. ¡Vas tan rápido que ni GitHub te pilla! 🚀".to_string()
+        } else {
+            format!("GitHub devolvió HTTP {code}")
+        };
         let st = UpdateStatus {
             current_version: CURRENT_VERSION.to_string(),
             state: "error".to_string(),
-            error: Some(format!("GitHub devolvió HTTP {code}")),
+            error: Some(msg),
             ..Default::default()
         };
         on_status(st.clone());
