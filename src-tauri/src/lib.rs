@@ -1362,6 +1362,16 @@ async fn check_for_updates(app: AppHandle, state: State<'_, AppState>) -> Result
 }
 
 #[tauri::command]
+fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")) {
+        return Err("Esquema de URL no permitido.".to_string());
+    }
+    app.opener()
+        .open_url(&url, None::<&str>)
+        .map_err(|e| format!("No se pudo abrir el enlace: {e}"))
+}
+
+#[tauri::command]
 fn restart_and_apply_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     if state.update_spawned_on_exit.swap(true, Ordering::SeqCst) {
         return Ok(());
@@ -1490,6 +1500,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_session_state,
+            open_external_url,
             login,
             logout,
             save_settings,

@@ -232,7 +232,7 @@ pub fn apply_pending_update_if_ready(app_data_dir: &Path, relaunch: bool) -> boo
         return false;
     }
 
-    if state.attempted_version.as_deref() == Some(pending_ver.as_str()) {
+    if !relaunch && state.attempted_version.as_deref() == Some(pending_ver.as_str()) {
         return false;
     }
 
