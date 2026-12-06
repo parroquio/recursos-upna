@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Recursos UPNA</title>
+  <script>
+    (function () {
+      var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Toast notifications inside app -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- LOGIN SCREEN -->
+  <section id="login-screen" class="login-screen hidden">
+    <div class="login-card">
+      <div class="login-header">
+        <div class="app-mark">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
+          </svg>
+        </div>
+        <h1>Recursos UPNA</h1>
+        <p>Inicia sesión con tus credenciales de MiAulario para acceder a tus asignaturas vía WebDAV.</p>
+      </div>
+
+      <form id="login-form" class="login-form">
+        <div class="field">
+          <label for="login-username">Usuario de MiAulario</label>
+          <input id="login-username" type="text" placeholder="Ej: apellido.123456" autocomplete="username" required />
+        </div>
+
+        <div class="field">
+          <label for="login-password">Contraseña</label>
+          <input id="login-password" type="password" placeholder="Tu contraseña" autocomplete="current-password" required />
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="login-year">Año académico (4 dígitos)</label>
+            <input id="login-year" type="number" min="2000" max="2100" value="2026" required />
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input id="login-keep-session" type="checkbox" checked />
+          <span>Conservar sesión iniciada (contraseña cifrada en SQLite local)</span>
+        </label>
+
+        <label class="checkbox-row">
+          <input id="login-verify" type="checkbox" checked />
+          <span>Comprobar conexión con el servidor WebDAV al entrar</span>
+        </label>
+
+        <div id="login-error" class="error-banner hidden"></div>
+
+        <button id="login-submit" type="submit" class="btn btn-primary btn-full">
+          Iniciar sesión
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- MAIN APP SHELL (Microsoft Teams style) -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- Far-left Navigation Rail -->
+    <nav class="app-rail">
+      <div class="rail-brand" title="Recursos UPNA">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
+        </svg>
+      </div>
+
+      <div class="rail-nav">
+        <button class="rail-btn active" data-view="files" title="Asignaturas y Archivos">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+          </svg>
+          <span>Archivos</span>
+        </button>
+
+        <button class="rail-btn" data-view="catalog" title="Asignaturas">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+          </svg>
+          <span>Asignaturas</span>
+        </button>
+
+        <button class="rail-btn" data-view="mail" title="Correo (IMAP/SMTP - Próximamente)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
+            <rect x="2" y="4" width="20" height="16" rx="2"/>
+            <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+          </svg>
+          <span>Correo</span>
+        </button>
+      </div>
+
+      <div class="rail-bottom">
+        <button class="rail-btn" data-view="settings" title="Ajustes">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span>Ajustes</span>
+        </button>
+
+        <button id="btn-logout" class="rail-btn" title="Cerrar sesión">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
+            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+            <polyline points="16 17 21 12 16 7"/>
+            <line x1="21" y1="12" x2="9" y2="12"/>
+          </svg>
+          <span>Salir</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- VIEW 1: FILES / SUBJECTS (Teams Channel Layout) -->
+    <main id="view-files" class="view-pane active">
+      <aside class="subject-sidebar">
+        <div class="sidebar-header">
+          <h2>Mis Asignaturas</h2>
+          <button id="btn-goto-catalog" class="icon-btn" title="Buscar y añadir asignaturas">+</button>
+        </div>
+        <div class="sidebar-search">
+          <input id="sidebar-subject-filter" type="text" placeholder="Filtrar asignaturas..." />
+        </div>
+        <div id="enrolled-subjects-list" class="subject-list"></div>
+      </aside>
+
+      <section class="files-main">
+        <div id="files-empty-state" class="empty-state">
+          <div class="empty-icon">📂</div>
+          <h3>Selecciona una asignatura</h3>
+          <p>Elige una asignatura en la barra lateral o añade nuevas desde <strong>Asignaturas</strong> para explorar sus recursos WebDAV.</p>
+          <button id="btn-empty-add" class="btn btn-primary">Ir a Asignaturas</button>
+        </div>
+
+        <div id="files-workspace" class="files-workspace hidden">
+          <header class="workspace-header">
+            <div class="workspace-title-group">
+              <h2 id="active-subject-name">Asignatura</h2>
+              <div class="workspace-meta">
+                <span id="active-subject-badge" class="badge"></span>
+                <code id="active-webdav-url" class="url-pill"></code>
+              </div>
+            </div>
+            <div class="workspace-actions">
+              <button id="btn-refresh-dir" class="btn btn-secondary" title="Recargar carpeta">Actualizar</button>
+              <button id="btn-download-current-folder" class="btn btn-primary" title="Descargar toda la carpeta actual">Descargar carpeta</button>
+            </div>
+          </header>
+
+          <div class="toolbar">
+            <div id="breadcrumbs" class="breadcrumbs"></div>
+            <input id="file-search-input" class="file-search" type="text" placeholder="Buscar en esta carpeta..." />
+          </div>
+
+          <div id="files-status" class="status-bar hidden"></div>
+
+          <div class="files-table-wrap">
+            <table class="files-table">
+              <thead>
+                <tr>
+                  <th>Nombre</th>
+                  <th style="width: 110px;">Tipo</th>
+                  <th style="width: 110px;">Tamaño</th>
+                  <th style="width: 170px;">Modificado</th>
+                  <th style="width: 150px; text-align: right;">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="files-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- VIEW 2: ASIGNATURAS -->
+    <main id="view-catalog" class="view-pane">
+      <div class="page-container">
+        <header class="page-header">
+          <div>
+            <h2>Asignaturas</h2>
+            <p>Busca por código o nombre, o selecciona un grado o curso para activar las asignaturas que estás cursando.</p>
+          </div>
+          <div class="header-actions">
+            <button id="btn-open-import-modal" class="btn btn-secondary">Importar JSON</button>
+            <button id="btn-open-add-subject" class="btn btn-primary">+ Añadir asignatura</button>
+          </div>
+        </header>
+
+        <section class="subjects-search-panel">
+          <div class="search-box-wrap">
+            <span class="search-box-icon">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+              </svg>
+            </span>
+            <input id="catalog-search" type="text" placeholder="Buscar por código o nombre de asignatura (ej. 240101 o Cálculo)..." />
+          </div>
+
+          <div class="catalog-filters">
+            <select id="catalog-degree-filter">
+              <option value="">Seleccionar grado o máster...</option>
+            </select>
+            <select id="catalog-year-filter">
+              <option value="">Seleccionar curso...</option>
+              <option value="1">1º curso</option>
+              <option value="2">2º curso</option>
+              <option value="3">3º curso</option>
+              <option value="4">4º curso</option>
+              <option value="5">5º curso</option>
+              <option value="6">6º curso</option>
+            </select>
+            <select id="catalog-lang-filter">
+              <option value="">Todos los idiomas</option>
+            </select>
+          </div>
+        </section>
+
+        <div id="catalog-prompt" class="catalog-prompt">
+          <div class="empty-icon">🔍</div>
+          <h3>Busca tus asignaturas</h3>
+          <p>Escribe un código o nombre arriba, o elige un grado o curso en los desplegables para ver la lista.</p>
+        </div>
+
+        <div id="catalog-table-wrap" class="catalog-table-wrap hidden">
+          <table class="files-table">
+            <thead>
+              <tr>
+                <th style="width: 90px;">Activa</th>
+                <th>Asignatura</th>
+                <th>Carrera</th>
+                <th style="width: 80px;">Curso</th>
+                <th style="width: 110px;">Código</th>
+                <th style="width: 120px;">Idioma</th>
+                <th style="width: 90px; text-align: right;">Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="catalog-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </main>
+
+    <!-- VIEW 3: MAIL PLACEHOLDER -->
+    <main id="view-mail" class="view-pane">
+      <div class="page-container centered-placeholder">
+        <div class="placeholder-card">
+          <div class="empty-icon">✉️</div>
+          <h2>Cliente de Correo IMAP / SMTP</h2>
+          <p>La arquitectura de notificaciones nativas y la tabla <code>mail_accounts</code> en SQLite ya están preparadas para integrar el correo universitario en la siguiente fase.</p>
+          <button id="btn-test-notif-mail" class="btn btn-primary">Probar notificación del sistema</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- VIEW 4: SETTINGS -->
+    <main id="view-settings" class="view-pane">
+      <div class="page-container settings-container">
+        <header class="page-header">
+          <div>
+            <h2>Ajustes</h2>
+            <p>Personaliza tu cuenta, comportamiento de la aplicación, descargas e idiomas WebDAV.</p>
+          </div>
+        </header>
+
+        <div class="settings-grid">
+          <section class="card">
+            <h3>Cuenta y WebDAV</h3>
+            <div class="field">
+              <label for="set-username">Usuario de MiAulario</label>
+              <input id="set-username" type="text" />
+            </div>
+            <div class="field">
+              <label for="set-new-password">Nueva contraseña (dejar vacío para mantener)</label>
+              <input id="set-new-password" type="password" placeholder="••••••••" />
+            </div>
+            <div class="field">
+              <label for="set-year">Año académico por defecto (4 dígitos)</label>
+              <input id="set-year" type="number" min="2000" max="2100" />
+            </div>
+            <div class="field">
+              <label for="set-download-dir">Carpeta de descargas por defecto</label>
+              <div class="input-with-btn">
+                <input id="set-download-dir" type="text" placeholder="Carpeta Descargas del sistema" />
+                <button id="btn-pick-download-dir" type="button" class="btn btn-secondary">Elegir</button>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <h3>Sistema y Apariencia</h3>
+            <label class="toggle-row">
+              <div>
+                <strong>Conservar sesión iniciada</strong>
+                <small>Guarda credenciales cifradas localmente para entrar directamente</small>
+              </div>
+              <input id="set-keep-session" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <div>
+                <strong>Arrancar con el equipo</strong>
+                <small>Inicia Recursos UPNA automáticamente al encender el ordenador</small>
+              </div>
+              <input id="set-autostart" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <div>
+                <strong>Minimizar a la bandeja al cerrar</strong>
+                <small>Mantiene la app en segundo plano en la bandeja del sistema</small>
+              </div>
+              <input id="set-tray" type="checkbox" />
+            </label>
+            <label class="toggle-row">
+              <div>
+                <strong>Notificaciones del sistema</strong>
+                <small>Avisos nativos para descargas y futuro cliente de correo</small>
+              </div>
+              <input id="set-notifications" type="checkbox" />
+            </label>
+
+            <div class="field" style="margin-top: 14px;">
+              <label for="set-theme">Tema de la interfaz</label>
+              <select id="set-theme">
+                <option value="system">Sistema (automático)</option>
+                <option value="dark">Oscuro</option>
+                <option value="light">Claro</option>
+              </select>
+            </div>
+
+            <div class="settings-actions">
+              <button id="btn-test-notif-settings" type="button" class="btn btn-secondary">Probar notificación</button>
+              <button id="btn-save-settings" type="button" class="btn btn-primary">Guardar cambios</button>
+            </div>
+          </section>
+
+          <section class="card card-wide">
+            <h3>Códigos de Idioma WebDAV</h3>
+            <p class="muted">Se usan en la plantilla <code>https://miaulario.unavarra.es/dav/[AÑO]_0_[CÓDIGO]_[IDIOMA]</code>. Puedes editarlos cuando confirmes los códigos exactos.</p>
+            <div class="lang-add-row">
+              <input id="lang-code-input" type="number" placeholder="Código (ej. 1)" style="width: 150px;" />
+              <input id="lang-name-input" type="text" placeholder="Nombre del idioma (ej. Castellano)" />
+              <button id="btn-add-lang" type="button" class="btn btn-primary">Guardar idioma</button>
+            </div>
+            <div id="languages-list" class="languages-chips"></div>
+            <div class="db-info">
+              Base de datos SQLite: <code id="db-path-label"></code>
+            </div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- INTEGRATED FILE PREVIEW MODAL -->
+  <div id="preview-modal" class="modal-overlay hidden">
+    <div class="preview-dialog">
+      <header class="preview-header">
+        <div class="preview-title-wrap">
+          <h3 id="preview-filename">Vista previa</h3>
+          <span id="preview-meta" class="badge"></span>
+        </div>
+        <div class="preview-actions">
+          <button id="btn-preview-open-system" class="btn btn-secondary">Abrir con app del sistema</button>
+          <button id="btn-preview-download" class="btn btn-primary">Descargar</button>
+          <button id="btn-preview-close" class="icon-btn" title="Cerrar (Esc)">✕</button>
+        </div>
+      </header>
+      <div id="preview-body" class="preview-body"></div>
+    </div>
+  </div>
+
+  <!-- ADD SUBJECT MODAL -->
+  <div id="subject-modal" class="modal-overlay hidden">
+    <div class="dialog-card">
+      <header class="dialog-header">
+        <h3>Añadir asignatura</h3>
+        <button id="btn-close-subject-modal" class="icon-btn">✕</button>
+      </header>
+      <form id="add-subject-form" class="dialog-body">
+        <div class="field">
+          <label for="sub-name">Nombre de la asignatura</label>
+          <input id="sub-name" type="text" placeholder="Ej: Sistemas Operativos" required />
+        </div>
+        <div class="field">
+          <label for="sub-degree">Carrera / Titulación</label>
+          <input id="sub-degree" type="text" placeholder="Ej: Grado en Ingeniería Informática" required />
+        </div>
+        <div class="field-grid-3">
+          <div class="field">
+            <label for="sub-year-level">Curso</label>
+            <input id="sub-year-level" type="number" min="1" max="6" value="1" required />
+          </div>
+          <div class="field">
+            <label for="sub-code">Código</label>
+            <input id="sub-code" type="text" placeholder="Ej: 240301" required />
+          </div>
+          <div class="field">
+            <label for="sub-lang">Idioma</label>
+            <select id="sub-lang" required></select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="sub-custom-year">Año académico personalizado (opcional, 4 dígitos)</label>
+          <input id="sub-custom-year" type="number" min="2000" max="2100" placeholder="Usar el año por defecto" />
+        </div>
+        <label class="checkbox-row">
+          <input id="sub-enrolled" type="checkbox" checked />
+          <span>Mostrar en Mis Asignaturas</span>
+        </label>
+        <div class="dialog-footer">
+          <button type="button" id="btn-cancel-subject-modal" class="btn btn-secondary">Cancelar</button>
+          <button type="submit" class="btn btn-primary">Guardar asignatura</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- IMPORT JSON MODAL -->
+  <div id="import-modal" class="modal-overlay hidden">
+    <div class="dialog-card">
+      <header class="dialog-header">
+        <h3>Importar asignaturas (JSON)</h3>
+        <button id="btn-close-import-modal" class="icon-btn">✕</button>
+      </header>
+      <div class="dialog-body">
+        <p class="muted">Pega un array JSON con objetos <code>{ degree, year_level, code, name, language_code }</code>:</p>
+        <textarea id="import-json-input" rows="10" placeholder='[
+  { "degree": "Ingeniería Informática", "year_level": 2, "code": "240301", "name": "Sistemas Operativos", "language_code": 1 }
+]'></textarea>
+        <div class="dialog-footer">
+          <button type="button" id="btn-cancel-import-modal" class="btn btn-secondary">Cancelar</button>
+          <button type="button" id="btn-run-import" class="btn btn-primary">Importar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
