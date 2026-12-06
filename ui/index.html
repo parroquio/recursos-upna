@@ -21,12 +21,11 @@
     <div class="login-card">
       <div class="login-header">
         <div class="app-mark">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
-          </svg>
+          <img class="brand-logo brand-logo-dark" src="assets/logo-dark.png" alt="Recursos UPNA" />
+          <img class="brand-logo brand-logo-light" src="assets/logo-light.png" alt="Recursos UPNA" />
         </div>
         <h1>Recursos UPNA</h1>
-        <p>Inicia sesión con tus credenciales de MiAulario para acceder a tus asignaturas vía WebDAV.</p>
+        <p>Inicia sesión con tus credenciales de MiAulario para acceder a tus asignaturas.</p>
       </div>
 
       <form id="login-form" class="login-form">
@@ -40,21 +39,14 @@
           <input id="login-password" type="password" placeholder="Tu contraseña" autocomplete="current-password" required />
         </div>
 
-        <div class="field-row">
-          <div class="field">
-            <label for="login-year">Año académico (4 dígitos)</label>
-            <input id="login-year" type="number" min="2000" max="2100" value="2026" required />
-          </div>
-        </div>
-
         <label class="checkbox-row">
           <input id="login-keep-session" type="checkbox" checked />
-          <span>Conservar sesión iniciada (contraseña cifrada en SQLite local)</span>
+          <span>Mantener la sesión iniciada</span>
         </label>
 
         <label class="checkbox-row">
           <input id="login-verify" type="checkbox" checked />
-          <span>Comprobar conexión con el servidor WebDAV al entrar</span>
+          <span>Comprobar credenciales al entrar</span>
         </label>
 
         <div id="login-error" class="error-banner hidden"></div>
@@ -71,9 +63,8 @@
     <!-- Far-left Navigation Rail -->
     <nav class="app-rail">
       <div class="rail-brand" title="Recursos UPNA">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
-        </svg>
+        <img class="brand-logo brand-logo-dark" src="assets/logo-dark.png" alt="Recursos UPNA" />
+        <img class="brand-logo brand-logo-light" src="assets/logo-light.png" alt="Recursos UPNA" />
       </div>
 
       <div class="rail-nav">
@@ -92,12 +83,13 @@
           <span>Asignaturas</span>
         </button>
 
-        <button class="rail-btn" data-view="mail" title="Correo (IMAP/SMTP - Próximamente)">
+        <button class="rail-btn" data-view="mail" title="Correo Universitario">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
             <rect x="2" y="4" width="20" height="16" rx="2"/>
             <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
           </svg>
           <span>Correo</span>
+          <span id="rail-mail-badge" class="rail-badge hidden">0</span>
         </button>
       </div>
 
@@ -136,9 +128,13 @@
 
       <section class="files-main">
         <div id="files-empty-state" class="empty-state">
-          <div class="empty-icon">📂</div>
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+            </svg>
+          </div>
           <h3>Selecciona una asignatura</h3>
-          <p>Elige una asignatura en la barra lateral o añade nuevas desde <strong>Asignaturas</strong> para explorar sus recursos WebDAV.</p>
+          <p>Elige una asignatura en la barra lateral o añade nuevas desde <strong>Asignaturas</strong> para consultar sus materiales.</p>
           <button id="btn-empty-add" class="btn btn-primary">Ir a Asignaturas</button>
         </div>
 
@@ -147,8 +143,7 @@
             <div class="workspace-title-group">
               <h2 id="active-subject-name">Asignatura</h2>
               <div class="workspace-meta">
-                <span id="active-subject-badge" class="badge"></span>
-                <code id="active-webdav-url" class="url-pill"></code>
+                <span id="active-subject-badge" class="workspace-subtitle"></span>
               </div>
             </div>
             <div class="workspace-actions">
@@ -168,10 +163,10 @@
             <table class="files-table">
               <thead>
                 <tr>
-                  <th>Nombre</th>
-                  <th style="width: 110px;">Tipo</th>
-                  <th style="width: 110px;">Tamaño</th>
-                  <th style="width: 170px;">Modificado</th>
+                  <th class="sortable-th sort-active" data-sort="name">Nombre <span class="sort-indicator">▲</span></th>
+                  <th class="sortable-th" data-sort="type" style="width: 110px;">Tipo <span class="sort-indicator"></span></th>
+                  <th class="sortable-th" data-sort="size" style="width: 110px;">Tamaño <span class="sort-indicator"></span></th>
+                  <th class="sortable-th" data-sort="date" style="width: 170px;">Modificado <span class="sort-indicator"></span></th>
                   <th style="width: 150px; text-align: right;">Acciones</th>
                 </tr>
               </thead>
@@ -189,10 +184,6 @@
           <div>
             <h2>Asignaturas</h2>
             <p>Busca por código o nombre, o selecciona un grado o curso para activar las asignaturas que estás cursando.</p>
-          </div>
-          <div class="header-actions">
-            <button id="btn-open-import-modal" class="btn btn-secondary">Importar JSON</button>
-            <button id="btn-open-add-subject" class="btn btn-primary">+ Añadir asignatura</button>
           </div>
         </header>
 
@@ -227,7 +218,12 @@
         </section>
 
         <div id="catalog-prompt" class="catalog-prompt">
-          <div class="empty-icon">🔍</div>
+          <div class="empty-icon">
+            <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+          </div>
           <h3>Busca tus asignaturas</h3>
           <p>Escribe un código o nombre arriba, o elige un grado o curso en los desplegables para ver la lista.</p>
         </div>
@@ -242,7 +238,6 @@
                 <th style="width: 80px;">Curso</th>
                 <th style="width: 110px;">Código</th>
                 <th style="width: 120px;">Idioma</th>
-                <th style="width: 90px; text-align: right;">Acciones</th>
               </tr>
             </thead>
             <tbody id="catalog-tbody"></tbody>
@@ -251,15 +246,127 @@
       </div>
     </main>
 
-    <!-- VIEW 3: MAIL PLACEHOLDER -->
+    <!-- VIEW 3: MAIL CLIENT (IMAP/SMTP) -->
     <main id="view-mail" class="view-pane">
-      <div class="page-container centered-placeholder">
-        <div class="placeholder-card">
-          <div class="empty-icon">✉️</div>
-          <h2>Cliente de Correo IMAP / SMTP</h2>
-          <p>La arquitectura de notificaciones nativas y la tabla <code>mail_accounts</code> en SQLite ya están preparadas para integrar el correo universitario en la siguiente fase.</p>
-          <button id="btn-test-notif-mail" class="btn btn-primary">Probar notificación del sistema</button>
-        </div>
+      <div class="mail-layout">
+        <!-- Left pane: Folders -->
+        <aside class="mail-folders-pane">
+          <div class="mail-folders-top">
+            <button id="btn-mail-compose" class="btn btn-primary btn-full">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"/>
+                <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+              </svg>
+              <span>Redactar</span>
+            </button>
+          </div>
+
+          <div class="mail-folders-header">
+            <span>Carpetas</span>
+            <button id="btn-mail-refresh-folders" class="icon-btn" title="Sincronizar carpetas">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                <path d="M21 3v6h-6"/>
+              </svg>
+            </button>
+          </div>
+
+          <div id="mail-folder-list" class="mail-folder-list">
+            <div class="muted" style="padding: 12px; text-align: center;">Cargando carpetas...</div>
+          </div>
+        </aside>
+
+        <!-- Middle pane: Message list -->
+        <section class="mail-list-pane">
+          <div class="mail-list-header">
+            <div class="mail-list-title-row">
+              <h2 id="mail-current-folder-title">Bandeja de entrada</h2>
+              <div class="mail-list-actions">
+                <button id="btn-mail-filter-unread" class="btn btn-secondary btn-sm" title="Mostrar solo no leídos">No leídos</button>
+                <button id="btn-mail-sync" class="btn btn-secondary btn-sm" title="Sincronizar carpeta">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                    <path d="M21 3v6h-6"/>
+                  </svg>
+                  <span>Actualizar</span>
+                </button>
+              </div>
+            </div>
+            <input id="mail-search-input" type="text" placeholder="Buscar por asunto o remitente..." />
+          </div>
+
+          <div id="mail-status" class="status-bar hidden"></div>
+
+          <div id="mail-message-list" class="mail-message-list">
+            <div class="muted" style="padding: 20px; text-align: center;">Pulsa Actualizar para cargar tus correos.</div>
+          </div>
+        </section>
+
+        <!-- Right pane: Reader -->
+        <section class="mail-reader-pane">
+          <div id="mail-reader-empty" class="empty-state">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="16" rx="2"/>
+                <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+              </svg>
+            </div>
+            <h3>Selecciona un correo</h3>
+            <p>Elige un mensaje de la lista para leerlo, descargar adjuntos o responder.</p>
+          </div>
+
+          <div id="mail-reader-content" class="mail-reader-content hidden">
+            <header class="mail-reader-header">
+              <div class="mail-reader-subject-row">
+                <h2 id="mail-detail-subject">Asunto</h2>
+                <div class="mail-reader-toolbar">
+                  <button id="btn-mail-reply" class="btn btn-secondary btn-sm" title="Responder">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="9 17 4 12 9 7"/>
+                      <path d="M20 18v-2a4 4 0 0 0-4-4H4"/>
+                    </svg>
+                    <span>Responder</span>
+                  </button>
+                  <button id="btn-mail-reply-all" class="btn btn-secondary btn-sm" title="Responder a todos">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="7 17 2 12 7 7"/>
+                      <polyline points="12 17 7 12 12 7"/>
+                      <path d="M22 18v-2a4 4 0 0 0-4-4H7"/>
+                    </svg>
+                    <span>Todos</span>
+                  </button>
+                  <button id="btn-mail-forward" class="btn btn-secondary btn-sm" title="Reenviar">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <polyline points="15 17 20 12 15 7"/>
+                      <path d="M4 18v-2a4 4 0 0 1 4-4h12"/>
+                    </svg>
+                    <span>Reenviar</span>
+                  </button>
+                  <button id="btn-mail-toggle-seen" class="btn btn-secondary btn-sm" title="Marcar como leído / no leído"></button>
+                  <button id="btn-mail-toggle-flag" class="btn btn-secondary btn-sm" title="Destacar"></button>
+                  <button id="btn-mail-delete" class="btn btn-danger btn-sm" title="Eliminar">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 6h18"/>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/>
+                      <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="mail-reader-meta">
+                <div><strong>De:</strong> <span id="mail-detail-from"></span></div>
+                <div><strong>Para:</strong> <span id="mail-detail-to"></span></div>
+                <div id="mail-detail-cc-row" class="hidden"><strong>CC:</strong> <span id="mail-detail-cc"></span></div>
+                <div><strong>Fecha:</strong> <span id="mail-detail-date"></span></div>
+              </div>
+
+              <div id="mail-attachments-bar" class="mail-attachments-bar hidden"></div>
+            </header>
+
+            <div id="mail-body-container" class="mail-body-container"></div>
+          </div>
+        </section>
       </div>
     </main>
 
@@ -269,13 +376,13 @@
         <header class="page-header">
           <div>
             <h2>Ajustes</h2>
-            <p>Personaliza tu cuenta, comportamiento de la aplicación, descargas e idiomas WebDAV.</p>
+            <p>Configura tu cuenta, preferencias de inicio y descargas.</p>
           </div>
         </header>
 
         <div class="settings-grid">
           <section class="card">
-            <h3>Cuenta y WebDAV</h3>
+            <h3>Cuenta y Descargas</h3>
             <div class="field">
               <label for="set-username">Usuario de MiAulario</label>
               <input id="set-username" type="text" />
@@ -285,15 +392,36 @@
               <input id="set-new-password" type="password" placeholder="••••••••" />
             </div>
             <div class="field">
-              <label for="set-year">Año académico por defecto (4 dígitos)</label>
-              <input id="set-year" type="number" min="2000" max="2100" />
-            </div>
-            <div class="field">
               <label for="set-download-dir">Carpeta de descargas por defecto</label>
               <div class="input-with-btn">
                 <input id="set-download-dir" type="text" placeholder="Carpeta Descargas del sistema" />
                 <button id="btn-pick-download-dir" type="button" class="btn btn-secondary">Elegir</button>
               </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <h3>Configuración del correo</h3>
+            <div class="field-grid-2">
+              <div class="field">
+                <label for="set-mail-first-name">Nombre</label>
+                <input id="set-mail-first-name" type="text" placeholder="Ej: Ana" />
+              </div>
+              <div class="field">
+                <label for="set-mail-last-name">Apellidos</label>
+                <input id="set-mail-last-name" type="text" placeholder="Ej: García López" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="set-mail-domain">Dominio de correo</label>
+              <select id="set-mail-domain">
+                <option value="e.unavarra.es">@e.unavarra.es (Estudiantes)</option>
+                <option value="unavarra.es">@unavarra.es (Personal / PDI / PAS)</option>
+              </select>
+            </div>
+            <div class="mail-preview-box">
+              <span class="mail-preview-label">Remitente al enviar</span>
+              <strong id="set-mail-preview">—</strong>
             </div>
           </section>
 
@@ -313,6 +441,13 @@
               </div>
               <input id="set-autostart" type="checkbox" />
             </label>
+            <label id="row-autostart-minimized" class="toggle-row toggle-subrow">
+              <div>
+                <strong>Arrancar en segundo plano</strong>
+                <small>Inicia minimizada en la bandeja del sistema al encender el ordenador</small>
+              </div>
+              <input id="set-autostart-minimized" type="checkbox" />
+            </label>
             <label class="toggle-row">
               <div>
                 <strong>Minimizar a la bandeja al cerrar</strong>
@@ -323,7 +458,7 @@
             <label class="toggle-row">
               <div>
                 <strong>Notificaciones del sistema</strong>
-                <small>Avisos nativos para descargas y futuro cliente de correo</small>
+                <small>Avisos nativos para descargas y correos nuevos</small>
               </div>
               <input id="set-notifications" type="checkbox" />
             </label>
@@ -342,20 +477,6 @@
               <button id="btn-save-settings" type="button" class="btn btn-primary">Guardar cambios</button>
             </div>
           </section>
-
-          <section class="card card-wide">
-            <h3>Códigos de Idioma WebDAV</h3>
-            <p class="muted">Se usan en la plantilla <code>https://miaulario.unavarra.es/dav/[AÑO]_0_[CÓDIGO]_[IDIOMA]</code>. Puedes editarlos cuando confirmes los códigos exactos.</p>
-            <div class="lang-add-row">
-              <input id="lang-code-input" type="number" placeholder="Código (ej. 1)" style="width: 150px;" />
-              <input id="lang-name-input" type="text" placeholder="Nombre del idioma (ej. Castellano)" />
-              <button id="btn-add-lang" type="button" class="btn btn-primary">Guardar idioma</button>
-            </div>
-            <div id="languages-list" class="languages-chips"></div>
-            <div class="db-info">
-              Base de datos SQLite: <code id="db-path-label"></code>
-            </div>
-          </section>
         </div>
       </div>
     </main>
@@ -372,76 +493,65 @@
         <div class="preview-actions">
           <button id="btn-preview-open-system" class="btn btn-secondary">Abrir con app del sistema</button>
           <button id="btn-preview-download" class="btn btn-primary">Descargar</button>
-          <button id="btn-preview-close" class="icon-btn" title="Cerrar (Esc)">✕</button>
+          <button id="btn-preview-close" class="icon-btn" title="Cerrar (Esc)">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
         </div>
       </header>
       <div id="preview-body" class="preview-body"></div>
     </div>
   </div>
 
-  <!-- ADD SUBJECT MODAL -->
-  <div id="subject-modal" class="modal-overlay hidden">
-    <div class="dialog-card">
-      <header class="dialog-header">
-        <h3>Añadir asignatura</h3>
-        <button id="btn-close-subject-modal" class="icon-btn">✕</button>
+  <!-- COMPOSE MAIL MODAL -->
+  <div id="mail-compose-modal" class="modal-overlay hidden">
+    <div class="compose-dialog">
+      <header class="preview-header">
+        <div class="preview-title-wrap">
+          <h3 id="compose-title">Nuevo correo</h3>
+          <span id="compose-from-badge" class="badge"></span>
+        </div>
+        <button id="btn-compose-close" class="icon-btn" title="Cerrar (Esc)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
       </header>
-      <form id="add-subject-form" class="dialog-body">
+
+      <form id="mail-compose-form" class="compose-form">
         <div class="field">
-          <label for="sub-name">Nombre de la asignatura</label>
-          <input id="sub-name" type="text" placeholder="Ej: Sistemas Operativos" required />
-        </div>
-        <div class="field">
-          <label for="sub-degree">Carrera / Titulación</label>
-          <input id="sub-degree" type="text" placeholder="Ej: Grado en Ingeniería Informática" required />
-        </div>
-        <div class="field-grid-3">
-          <div class="field">
-            <label for="sub-year-level">Curso</label>
-            <input id="sub-year-level" type="number" min="1" max="6" value="1" required />
-          </div>
-          <div class="field">
-            <label for="sub-code">Código</label>
-            <input id="sub-code" type="text" placeholder="Ej: 240301" required />
-          </div>
-          <div class="field">
-            <label for="sub-lang">Idioma</label>
-            <select id="sub-lang" required></select>
-          </div>
+          <label for="compose-to">Para</label>
+          <input id="compose-to" type="text" placeholder="destinatario@unavarra.es (separa varios con comas)" required />
         </div>
         <div class="field">
-          <label for="sub-custom-year">Año académico personalizado (opcional, 4 dígitos)</label>
-          <input id="sub-custom-year" type="number" min="2000" max="2100" placeholder="Usar el año por defecto" />
+          <label for="compose-cc">CC (opcional)</label>
+          <input id="compose-cc" type="text" placeholder="copia@unavarra.es" />
         </div>
-        <label class="checkbox-row">
-          <input id="sub-enrolled" type="checkbox" checked />
-          <span>Mostrar en Mis Asignaturas</span>
-        </label>
+        <div class="field">
+          <label for="compose-subject">Asunto</label>
+          <input id="compose-subject" type="text" placeholder="Asunto del mensaje" required />
+        </div>
+
+        <div class="compose-attachments-row">
+          <button id="btn-compose-attach" type="button" class="btn btn-secondary btn-sm">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>
+            </svg>
+            <span>Adjuntar archivos</span>
+          </button>
+          <div id="compose-attachments-list" class="compose-attachments-list"></div>
+        </div>
+
+        <div class="field compose-body-field">
+          <textarea id="compose-body" placeholder="Escribe tu mensaje..."></textarea>
+        </div>
+
         <div class="dialog-footer">
-          <button type="button" id="btn-cancel-subject-modal" class="btn btn-secondary">Cancelar</button>
-          <button type="submit" class="btn btn-primary">Guardar asignatura</button>
+          <button id="btn-compose-cancel" type="button" class="btn btn-secondary">Cancelar</button>
+          <button id="btn-compose-send" type="submit" class="btn btn-primary">Enviar correo</button>
         </div>
       </form>
-    </div>
-  </div>
-
-  <!-- IMPORT JSON MODAL -->
-  <div id="import-modal" class="modal-overlay hidden">
-    <div class="dialog-card">
-      <header class="dialog-header">
-        <h3>Importar asignaturas (JSON)</h3>
-        <button id="btn-close-import-modal" class="icon-btn">✕</button>
-      </header>
-      <div class="dialog-body">
-        <p class="muted">Pega un array JSON con objetos <code>{ degree, year_level, code, name, language_code }</code>:</p>
-        <textarea id="import-json-input" rows="10" placeholder='[
-  { "degree": "Ingeniería Informática", "year_level": 2, "code": "240301", "name": "Sistemas Operativos", "language_code": 1 }
-]'></textarea>
-        <div class="dialog-footer">
-          <button type="button" id="btn-cancel-import-modal" class="btn btn-secondary">Cancelar</button>
-          <button type="button" id="btn-run-import" class="btn btn-primary">Importar</button>
-        </div>
-      </div>
     </div>
   </div>
 

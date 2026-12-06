@@ -22,10 +22,26 @@ pub struct UserSettings {
     pub academic_year: i32,
     pub keep_session: bool,
     pub autostart: bool,
+    #[serde(default = "default_true")]
+    pub autostart_minimized: bool,
     pub minimize_to_tray: bool,
     pub notifications: bool,
     pub theme: String,
     pub download_dir: Option<String>,
+    #[serde(default)]
+    pub mail_first_name: String,
+    #[serde(default)]
+    pub mail_last_name: String,
+    #[serde(default = "default_mail_domain")]
+    pub mail_domain: String,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_mail_domain() -> String {
+    "e.unavarra.es".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,6 +74,50 @@ pub struct NewSubject {
     pub custom_year: Option<i32>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailFolder {
+    pub name: String,
+    pub delimiter: Option<String>,
+    pub attributes: String,
+    pub total_count: u32,
+    pub unread_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailAttachmentMeta {
+    pub index: usize,
+    pub filename: String,
+    pub content_type: String,
+    pub size: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailSummary {
+    pub folder: String,
+    pub uid: u32,
+    pub message_id: Option<String>,
+    pub subject: String,
+    pub from_addr: String,
+    pub to_addr: String,
+    pub cc_addr: String,
+    pub date_raw: Option<String>,
+    pub date_ts: i64,
+    pub snippet: String,
+    pub is_seen: bool,
+    pub is_flagged: bool,
+    pub has_attachments: bool,
+    pub body_fetched: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MailDetail {
+    #[serde(flatten)]
+    pub summary: MailSummary,
+    pub body_text: Option<String>,
+    pub body_html: Option<String>,
+    pub attachments: Vec<MailAttachmentMeta>,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
     app_data_dir: PathBuf,
@@ -74,6 +134,24 @@ impl Database {
 
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("Error inicializando esquema SQLite: {e}"))?;
+
+        // Lightweight migration for existing databases
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN autostart_minimized INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN mail_first_name TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN mail_last_name TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN mail_domain TEXT NOT NULL DEFAULT 'e.unavarra.es'",
+            [],
+        );
 
         // Seed default languages if table is empty
         let lang_count: i64 = conn
@@ -136,8 +214,9 @@ impl Database {
     pub fn get_user_settings(&self) -> Result<Option<UserSettings>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
-            "SELECT username, academic_year, keep_session, autostart, minimize_to_tray,
-                    notifications, theme, download_dir
+            "SELECT username, academic_year, keep_session, autostart, autostart_minimized,
+                    minimize_to_tray, notifications, theme, download_dir,
+                    mail_first_name, mail_last_name, mail_domain
              FROM user_config WHERE id = 1",
             [],
             |row| {
@@ -146,10 +225,14 @@ impl Database {
                     academic_year: row.get(1)?,
                     keep_session: row.get::<_, i32>(2)? != 0,
                     autostart: row.get::<_, i32>(3)? != 0,
-                    minimize_to_tray: row.get::<_, i32>(4)? != 0,
-                    notifications: row.get::<_, i32>(5)? != 0,
-                    theme: row.get(6)?,
-                    download_dir: row.get(7)?,
+                    autostart_minimized: row.get::<_, i32>(4)? != 0,
+                    minimize_to_tray: row.get::<_, i32>(5)? != 0,
+                    notifications: row.get::<_, i32>(6)? != 0,
+                    theme: row.get(7)?,
+                    download_dir: row.get(8)?,
+                    mail_first_name: row.get(9)?,
+                    mail_last_name: row.get(10)?,
+                    mail_domain: row.get(11)?,
                 })
             },
         )
@@ -207,16 +290,24 @@ impl Database {
 
     pub fn update_settings(&self, settings: &UserSettings) -> Result<UserSettings, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let domain = match settings.mail_domain.trim() {
+            "unavarra.es" => "unavarra.es",
+            _ => "e.unavarra.es",
+        };
         conn.execute(
             "UPDATE user_config SET
                 username = ?1,
                 academic_year = ?2,
                 keep_session = ?3,
                 autostart = ?4,
-                minimize_to_tray = ?5,
-                notifications = ?6,
-                theme = ?7,
-                download_dir = ?8,
+                autostart_minimized = ?5,
+                minimize_to_tray = ?6,
+                notifications = ?7,
+                theme = ?8,
+                download_dir = ?9,
+                mail_first_name = ?10,
+                mail_last_name = ?11,
+                mail_domain = ?12,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -224,10 +315,14 @@ impl Database {
                 settings.academic_year,
                 settings.keep_session as i32,
                 settings.autostart as i32,
+                settings.autostart_minimized as i32,
                 settings.minimize_to_tray as i32,
                 settings.notifications as i32,
                 settings.theme,
                 settings.download_dir,
+                settings.mail_first_name.trim(),
+                settings.mail_last_name.trim(),
+                domain,
             ],
         )
         .map_err(|e| format!("Error actualizando ajustes: {e}"))?;
@@ -441,6 +536,316 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute("DELETE FROM subjects WHERE id = ?1", params![id])
             .map_err(|e| format!("Error eliminando asignatura: {e}"))?;
+        Ok(())
+    }
+
+    // --- Mail cache helpers ---
+
+    pub fn save_mail_folders(&self, folders: &[MailFolder]) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM mail_folders", [])
+            .map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO mail_folders (name, delimiter, attributes, total_count, unread_count, synced_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, CURRENT_TIMESTAMP)",
+                )
+                .map_err(|e| e.to_string())?;
+            for f in folders {
+                stmt.execute(params![
+                    f.name,
+                    f.delimiter,
+                    f.attributes,
+                    f.total_count as i64,
+                    f.unread_count as i64,
+                ])
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_cached_mail_folders(&self) -> Result<Vec<MailFolder>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT name, delimiter, attributes, total_count, unread_count
+                 FROM mail_folders",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(MailFolder {
+                    name: r.get(0)?,
+                    delimiter: r.get(1)?,
+                    attributes: r.get(2)?,
+                    total_count: r.get::<_, i64>(3)?.max(0) as u32,
+                    unread_count: r.get::<_, i64>(4)?.max(0) as u32,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn update_mail_folder_counts(
+        &self,
+        folder: &str,
+        total_count: u32,
+        unread_count: u32,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE mail_folders
+             SET total_count = ?1, unread_count = ?2, synced_at = CURRENT_TIMESTAMP
+             WHERE name = ?3",
+            params![total_count as i64, unread_count as i64, folder],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_mail_summaries(
+        &self,
+        folder: &str,
+        items: &[MailSummary],
+    ) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO mail_messages (
+                        folder, uid, message_id, subject, from_addr, to_addr, cc_addr,
+                        date_raw, date_ts, snippet, is_seen, is_flagged, has_attachments
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                     ON CONFLICT(folder, uid) DO UPDATE SET
+                        message_id = COALESCE(excluded.message_id, mail_messages.message_id),
+                        subject = excluded.subject,
+                        from_addr = excluded.from_addr,
+                        to_addr = excluded.to_addr,
+                        cc_addr = excluded.cc_addr,
+                        date_raw = COALESCE(excluded.date_raw, mail_messages.date_raw),
+                        date_ts = excluded.date_ts,
+                        snippet = CASE
+                            WHEN mail_messages.body_fetched = 1 AND length(mail_messages.snippet) > 0
+                            THEN mail_messages.snippet
+                            ELSE excluded.snippet
+                        END,
+                        is_seen = excluded.is_seen,
+                        is_flagged = excluded.is_flagged,
+                        has_attachments = CASE
+                            WHEN mail_messages.body_fetched = 1 THEN mail_messages.has_attachments
+                            ELSE excluded.has_attachments
+                        END",
+                )
+                .map_err(|e| e.to_string())?;
+            for m in items {
+                stmt.execute(params![
+                    folder,
+                    m.uid as i64,
+                    m.message_id,
+                    m.subject,
+                    m.from_addr,
+                    m.to_addr,
+                    m.cc_addr,
+                    m.date_raw,
+                    m.date_ts,
+                    m.snippet,
+                    m.is_seen as i32,
+                    m.is_flagged as i32,
+                    m.has_attachments as i32,
+                ])
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_cached_mail_messages(
+        &self,
+        folder: &str,
+        limit: usize,
+    ) -> Result<Vec<MailSummary>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT folder, uid, message_id, subject, from_addr, to_addr, cc_addr,
+                        date_raw, date_ts, snippet, is_seen, is_flagged, has_attachments, body_fetched
+                 FROM mail_messages
+                 WHERE folder = ?1
+                 ORDER BY date_ts DESC, uid DESC
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![folder, limit as i64], |r| {
+                Ok(MailSummary {
+                    folder: r.get(0)?,
+                    uid: r.get::<_, i64>(1)?.max(0) as u32,
+                    message_id: r.get(2)?,
+                    subject: r.get(3)?,
+                    from_addr: r.get(4)?,
+                    to_addr: r.get(5)?,
+                    cc_addr: r.get(6)?,
+                    date_raw: r.get(7)?,
+                    date_ts: r.get(8)?,
+                    snippet: r.get(9)?,
+                    is_seen: r.get::<_, i32>(10)? != 0,
+                    is_flagged: r.get::<_, i32>(11)? != 0,
+                    has_attachments: r.get::<_, i32>(12)? != 0,
+                    body_fetched: r.get::<_, i32>(13)? != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_cached_mail_detail(
+        &self,
+        folder: &str,
+        uid: u32,
+    ) -> Result<Option<MailDetail>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT folder, uid, message_id, subject, from_addr, to_addr, cc_addr,
+                    date_raw, date_ts, snippet, is_seen, is_flagged, has_attachments, body_fetched,
+                    body_text, body_html, attachments_json
+             FROM mail_messages
+             WHERE folder = ?1 AND uid = ?2",
+            params![folder, uid as i64],
+            |r| {
+                let att_json: Option<String> = r.get(16)?;
+                let attachments: Vec<MailAttachmentMeta> = att_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or_default();
+                Ok(MailDetail {
+                    summary: MailSummary {
+                        folder: r.get(0)?,
+                        uid: r.get::<_, i64>(1)?.max(0) as u32,
+                        message_id: r.get(2)?,
+                        subject: r.get(3)?,
+                        from_addr: r.get(4)?,
+                        to_addr: r.get(5)?,
+                        cc_addr: r.get(6)?,
+                        date_raw: r.get(7)?,
+                        date_ts: r.get(8)?,
+                        snippet: r.get(9)?,
+                        is_seen: r.get::<_, i32>(10)? != 0,
+                        is_flagged: r.get::<_, i32>(11)? != 0,
+                        has_attachments: r.get::<_, i32>(12)? != 0,
+                        body_fetched: r.get::<_, i32>(13)? != 0,
+                    },
+                    body_text: r.get(14)?,
+                    body_html: r.get(15)?,
+                    attachments,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn save_mail_body(
+        &self,
+        folder: &str,
+        uid: u32,
+        body_text: Option<&str>,
+        body_html: Option<&str>,
+        snippet: &str,
+        attachments: &[MailAttachmentMeta],
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let att_json = serde_json::to_string(attachments).unwrap_or_else(|_| "[]".to_string());
+        let has_att = (!attachments.is_empty()) as i32;
+        conn.execute(
+            "UPDATE mail_messages
+             SET body_fetched = 1,
+                 body_text = ?1,
+                 body_html = ?2,
+                 snippet = ?3,
+                 attachments_json = ?4,
+                 has_attachments = ?5
+             WHERE folder = ?6 AND uid = ?7",
+            params![
+                body_text,
+                body_html,
+                snippet,
+                att_json,
+                has_att,
+                folder,
+                uid as i64
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn update_mail_flags_cache(
+        &self,
+        folder: &str,
+        uid: u32,
+        is_seen: Option<bool>,
+        is_flagged: Option<bool>,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        if let Some(seen) = is_seen {
+            conn.execute(
+                "UPDATE mail_messages SET is_seen = ?1 WHERE folder = ?2 AND uid = ?3",
+                params![seen as i32, folder, uid as i64],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if let Some(flagged) = is_flagged {
+            conn.execute(
+                "UPDATE mail_messages SET is_flagged = ?1 WHERE folder = ?2 AND uid = ?3",
+                params![flagged as i32, folder, uid as i64],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn delete_mail_from_cache(&self, folder: &str, uid: u32) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM mail_messages WHERE folder = ?1 AND uid = ?2",
+            params![folder, uid as i64],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_max_cached_uid(&self, folder: &str) -> Result<u32, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let max_uid: Option<i64> = conn
+            .query_row(
+                "SELECT MAX(uid) FROM mail_messages WHERE folder = ?1",
+                params![folder],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(max_uid.unwrap_or(0).max(0) as u32)
+    }
+
+    pub fn clear_mail_cache(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let _ = conn.execute("DELETE FROM mail_messages", []);
+        let _ = conn.execute("DELETE FROM mail_folders", []);
         Ok(())
     }
 }

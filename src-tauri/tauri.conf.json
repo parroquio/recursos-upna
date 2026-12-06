@@ -31,6 +31,13 @@
       "icons/32x32.png",
       "icons/icon.png",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "languages": ["Spanish", "English", "Basque"],
+        "displayLanguageSelector": true,
+        "installMode": "both"
+      }
+    }
   }
 }

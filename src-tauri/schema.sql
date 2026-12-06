@@ -8,10 +8,14 @@ CREATE TABLE IF NOT EXISTS user_config (
     academic_year       INTEGER NOT NULL DEFAULT 2026,
     keep_session        INTEGER NOT NULL DEFAULT 1,
     autostart           INTEGER NOT NULL DEFAULT 1,
+    autostart_minimized INTEGER NOT NULL DEFAULT 1,
     minimize_to_tray    INTEGER NOT NULL DEFAULT 1,
     notifications       INTEGER NOT NULL DEFAULT 1,
     theme               TEXT NOT NULL DEFAULT 'system',
     download_dir        TEXT,
+    mail_first_name     TEXT NOT NULL DEFAULT '',
+    mail_last_name      TEXT NOT NULL DEFAULT '',
+    mail_domain         TEXT NOT NULL DEFAULT 'e.unavarra.es',
     updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -48,5 +52,38 @@ CREATE TABLE IF NOT EXISTS mail_accounts (
     enabled             INTEGER NOT NULL DEFAULT 1
 );
 
+-- Carpetas IMAP cacheadas
+CREATE TABLE IF NOT EXISTS mail_folders (
+    name                TEXT PRIMARY KEY,
+    delimiter           TEXT,
+    attributes          TEXT NOT NULL DEFAULT '',
+    total_count         INTEGER NOT NULL DEFAULT 0,
+    unread_count        INTEGER NOT NULL DEFAULT 0,
+    synced_at           TEXT
+);
+
+-- Mensajes de correo cacheados en local
+CREATE TABLE IF NOT EXISTS mail_messages (
+    folder              TEXT NOT NULL,
+    uid                 INTEGER NOT NULL,
+    message_id          TEXT,
+    subject             TEXT NOT NULL DEFAULT '',
+    from_addr           TEXT NOT NULL DEFAULT '',
+    to_addr             TEXT NOT NULL DEFAULT '',
+    cc_addr             TEXT NOT NULL DEFAULT '',
+    date_raw            TEXT,
+    date_ts             INTEGER NOT NULL DEFAULT 0,
+    snippet             TEXT NOT NULL DEFAULT '',
+    is_seen             INTEGER NOT NULL DEFAULT 0,
+    is_flagged          INTEGER NOT NULL DEFAULT 0,
+    has_attachments     INTEGER NOT NULL DEFAULT 0,
+    body_fetched        INTEGER NOT NULL DEFAULT 0,
+    body_text           TEXT,
+    body_html           TEXT,
+    attachments_json    TEXT,
+    PRIMARY KEY (folder, uid)
+);
+
 CREATE INDEX IF NOT EXISTS idx_subjects_degree_year ON subjects(degree, year_level);
 CREATE INDEX IF NOT EXISTS idx_subjects_enrolled ON subjects(is_enrolled);
+CREATE INDEX IF NOT EXISTS idx_mail_messages_folder_date ON mail_messages(folder, date_ts DESC, uid DESC);

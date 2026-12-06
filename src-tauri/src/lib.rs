@@ -1,9 +1,11 @@
 mod crypto;
 mod db;
+mod mail;
 mod webdav;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
-use db::{Database, Language, NewSubject, Subject, UserSettings};
+use chrono::Datelike;
+use db::{Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, UserSettings};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,6 +18,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_dialog::DialogExt;
+#[cfg(not(target_os = "windows"))]
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use webdav::{FolderDownloadSummary, WebDavItem};
@@ -98,12 +101,15 @@ struct AppState {
     db: Database,
     /// In-memory credentials when keep_session is disabled or active during current run
     session_creds: Mutex<Option<(String, String)>>,
+    /// Academic year resolved from roa.es for the current session
+    cached_academic_year: Mutex<Option<i32>>,
 }
 
 #[derive(Debug, Serialize)]
 struct SessionState {
     logged_in: bool,
     settings: Option<UserSettings>,
+    system_theme: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -129,15 +135,161 @@ fn get_active_credentials(state: &AppState) -> Result<(String, String), String> 
         .ok_or_else(|| "No hay sesión activa. Inicia sesión primero.".to_string())
 }
 
-fn resolve_subject_year(state: &AppState, subject: &Subject) -> Result<i32, String> {
-    if let Some(y) = subject.custom_year {
-        return Ok(y);
+fn academic_year_for_date(year: i32, month: u32) -> i32 {
+    if month >= 9 {
+        year
+    } else {
+        year - 1
     }
-    Ok(state
-        .db
-        .get_user_settings()?
-        .map(|s| s.academic_year)
-        .unwrap_or(2026))
+}
+
+async fn fetch_roa_academic_year() -> Option<i32> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(4))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .ok()?;
+
+    let resp = client.head("http://www.roa.es").send().await.ok()?;
+    let date_hdr = resp.headers().get(reqwest::header::DATE)?.to_str().ok()?;
+    let dt = chrono::DateTime::parse_from_rfc2822(date_hdr).ok()?;
+    let spain = chrono::FixedOffset::east_opt(3600)?;
+    let dt_es = dt.with_timezone(&spain);
+    Some(academic_year_for_date(dt_es.year(), dt_es.month()))
+}
+
+async fn resolve_academic_year(state: &AppState) -> i32 {
+    if let Ok(guard) = state.cached_academic_year.lock() {
+        if let Some(y) = *guard {
+            return y;
+        }
+    }
+    if let Some(y) = fetch_roa_academic_year().await {
+        if let Ok(mut guard) = state.cached_academic_year.lock() {
+            *guard = Some(y);
+        }
+        return y;
+    }
+    let now = chrono::Local::now();
+    academic_year_for_date(now.year(), now.month())
+}
+
+async fn resolve_subject_year(state: &AppState, subject: &Subject) -> i32 {
+    if let Some(y) = subject.custom_year {
+        return y;
+    }
+    resolve_academic_year(state).await
+}
+
+#[cfg(target_os = "windows")]
+fn to_wide_null(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(target_os = "windows")]
+fn register_windows_aumid(app_data_dir: &Path) {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
+    }
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegCreateKeyExW(
+            hkey: isize,
+            sub_key: *const u16,
+            reserved: u32,
+            class: *const u16,
+            options: u32,
+            sam_desired: u32,
+            security_attributes: *const std::ffi::c_void,
+            phk_result: *mut isize,
+            lpdw_disposition: *mut u32,
+        ) -> i32;
+        fn RegSetValueExW(
+            hkey: isize,
+            value_name: *const u16,
+            reserved: u32,
+            dw_type: u32,
+            lp_data: *const u8,
+            cb_data: u32,
+        ) -> i32;
+        fn RegCloseKey(hkey: isize) -> i32;
+    }
+
+    const HKEY_CURRENT_USER: isize = -2147483647; // 0x80000001
+    const KEY_WRITE: u32 = 0x20006;
+    const REG_SZ: u32 = 1;
+    const AUMID: &str = "com.recursosupna.app";
+
+    let icon_path = app_data_dir.join("notif_icon.png");
+    let _ = std::fs::write(&icon_path, include_bytes!("../icons/icon.png"));
+
+    let aumid_w = to_wide_null(AUMID);
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(aumid_w.as_ptr());
+
+        let subkey = to_wide_null(&format!(r"Software\Classes\AppUserModelId\{AUMID}"));
+        let mut hkey: isize = 0;
+        let rc = RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            std::ptr::null(),
+            0,
+            KEY_WRITE,
+            std::ptr::null(),
+            &mut hkey,
+            std::ptr::null_mut(),
+        );
+        if rc == 0 && hkey != 0 {
+            let name_k = to_wide_null("DisplayName");
+            let name_v = to_wide_null("Recursos UPNA");
+            let _ = RegSetValueExW(
+                hkey,
+                name_k.as_ptr(),
+                0,
+                REG_SZ,
+                name_v.as_ptr() as *const u8,
+                (name_v.len() * 2) as u32,
+            );
+
+            let icon_k = to_wide_null("IconUri");
+            let icon_v = to_wide_null(&icon_path.to_string_lossy());
+            let _ = RegSetValueExW(
+                hkey,
+                icon_k.as_ptr(),
+                0,
+                REG_SZ,
+                icon_v.as_ptr() as *const u8,
+                (icon_v.len() * 2) as u32,
+            );
+
+            let _ = RegCloseKey(hkey);
+        }
+    }
+}
+
+fn show_native_notification(app: &AppHandle, title: &str, body: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = app;
+        notify_rust::Notification::new()
+            .app_id("com.recursosupna.app")
+            .summary(title)
+            .body(body)
+            .show()
+            .map(|_| ())
+            .map_err(|e| format!("Error enviando notificación: {e}"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        app.notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+            .map_err(|e| format!("Error enviando notificación: {e}"))
+    }
 }
 
 fn notify_if_enabled(app: &AppHandle, state: &AppState, title: &str, body: &str) {
@@ -150,7 +302,7 @@ fn notify_if_enabled(app: &AppHandle, state: &AppState, title: &str, body: &str)
         .unwrap_or(true);
 
     if enabled {
-        let _ = app.notification().builder().title(title).body(body).show();
+        let _ = show_native_notification(app, title, body);
     }
 }
 
@@ -164,7 +316,7 @@ fn sync_autostart(app: &AppHandle, enabled: bool) {
 }
 
 #[tauri::command]
-fn get_session_state(state: State<'_, AppState>) -> Result<SessionState, String> {
+fn get_session_state(app: AppHandle, state: State<'_, AppState>) -> Result<SessionState, String> {
     let settings = state.db.get_user_settings()?;
     let has_mem = state
         .session_creds
@@ -194,6 +346,7 @@ fn get_session_state(state: State<'_, AppState>) -> Result<SessionState, String>
     Ok(SessionState {
         logged_in,
         settings,
+        system_theme: get_os_app_theme(&app).to_string(),
     })
 }
 
@@ -203,7 +356,6 @@ async fn login(
     state: State<'_, AppState>,
     username: String,
     password: String,
-    academic_year: i32,
     keep_session: bool,
     verify_connection: bool,
 ) -> Result<UserSettings, String> {
@@ -211,14 +363,12 @@ async fn login(
     if user.is_empty() || password.is_empty() {
         return Err("Introduce tu usuario y contraseña de MiAulario.".to_string());
     }
-    if !(2000..=2100).contains(&academic_year) {
-        return Err("El año académico debe tener 4 dígitos (por ejemplo, 2026).".to_string());
-    }
 
     if verify_connection {
         webdav::test_connection(&user, &password, None).await?;
     }
 
+    let academic_year = resolve_academic_year(&state).await;
     let settings = state
         .db
         .save_login(&user, &password, academic_year, keep_session)?;
@@ -238,20 +388,19 @@ fn logout(state: State<'_, AppState>, clear_saved: bool) -> Result<(), String> {
     }
     if clear_saved {
         state.db.clear_session()?;
+        let _ = state.db.clear_mail_cache();
     }
     Ok(())
 }
 
 #[tauri::command]
-fn save_settings(
+async fn save_settings(
     app: AppHandle,
     state: State<'_, AppState>,
-    settings: UserSettings,
+    mut settings: UserSettings,
     new_password: Option<String>,
 ) -> Result<UserSettings, String> {
-    if !(2000..=2100).contains(&settings.academic_year) {
-        return Err("El año académico debe tener 4 dígitos (por ejemplo, 2026).".to_string());
-    }
+    settings.academic_year = resolve_academic_year(&state).await;
 
     let updated = state.db.update_settings(&settings)?;
 
@@ -331,7 +480,7 @@ fn import_subjects_json(
 }
 
 #[tauri::command]
-fn get_subject_webdav_url(
+async fn get_subject_webdav_url(
     state: State<'_, AppState>,
     subject_id: i64,
     rel_path: String,
@@ -340,7 +489,7 @@ fn get_subject_webdav_url(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject)?;
+    let year = resolve_subject_year(&state, &subject).await;
     Ok(webdav::build_webdav_url(
         year,
         &subject.code,
@@ -360,7 +509,7 @@ async fn list_webdav_dir(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject)?;
+    let year = resolve_subject_year(&state, &subject).await;
 
     webdav::list_directory(
         &user,
@@ -386,7 +535,7 @@ async fn preview_webdav_file(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject)?;
+    let year = resolve_subject_year(&state, &subject).await;
 
     let bytes = webdav::download_file_bytes(
         &user,
@@ -456,7 +605,7 @@ async fn open_webdav_file_external(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject)?;
+    let year = resolve_subject_year(&state, &subject).await;
 
     let bytes = webdav::download_file_bytes(
         &user,
@@ -512,7 +661,7 @@ async fn download_webdav_file(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject)?;
+    let year = resolve_subject_year(&state, &subject).await;
 
     let safe_name = webdav::sanitize_filename(&file_name);
 
@@ -577,7 +726,7 @@ async fn download_webdav_folder(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject)?;
+    let year = resolve_subject_year(&state, &subject).await;
 
     let picked = app.dialog().file().blocking_pick_folder();
     let base_dir: PathBuf = match picked {
@@ -621,12 +770,11 @@ async fn download_webdav_folder(
 #[tauri::command]
 fn send_test_notification(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let _ = state;
-    app.notification()
-        .builder()
-        .title("Recursos UPNA")
-        .body("Las notificaciones del sistema están activas y listas para WebDAV y correo.")
-        .show()
-        .map_err(|e| format!("Error enviando notificación: {e}"))
+    show_native_notification(
+        &app,
+        "Recursos UPNA",
+        "Las notificaciones del sistema están activas.",
+    )
 }
 
 #[cfg(target_os = "windows")]
@@ -676,7 +824,88 @@ fn sync_window_theme(app: &AppHandle, effective_theme: &str) {
         let _ = window.set_theme(Some(target));
         #[cfg(target_os = "windows")]
         apply_windows_titlebar_color(&window, is_dark);
+
+        let win_bytes: &[u8] = if is_dark {
+            include_bytes!("../icons/icon-dark.png")
+        } else {
+            include_bytes!("../icons/icon-light.png")
+        };
+        if let Ok(icon) = Image::from_bytes(win_bytes) {
+            let _ = window.set_icon(icon);
+        }
     }
+
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        let tray_bytes: &[u8] = if is_dark {
+            include_bytes!("../icons/32x32-dark.png")
+        } else {
+            include_bytes!("../icons/32x32-light.png")
+        };
+        if let Ok(icon) = Image::from_bytes(tray_bytes) {
+            let _ = tray.set_icon(Some(icon));
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn read_windows_apps_use_light_theme() -> Option<bool> {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            sub_key: *const u16,
+            value: *const u16,
+            flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut u8,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+
+    const HKEY_CURRENT_USER: isize = -2147483647;
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+
+    let subkey = to_wide_null(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let val_name = to_wide_null("AppsUseLightTheme");
+    let mut data: u32 = 0;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            val_name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            &mut data as *mut u32 as *mut u8,
+            &mut size,
+        )
+    };
+    if rc == 0 {
+        Some(data != 0)
+    } else {
+        None
+    }
+}
+
+fn get_os_app_theme(app: &AppHandle) -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(is_light) = read_windows_apps_use_light_theme() {
+            return if is_light { "light" } else { "dark" };
+        }
+    }
+    let is_light = app
+        .get_webview_window("main")
+        .and_then(|w| w.theme().ok())
+        .map(|t| matches!(t, tauri::Theme::Light))
+        .unwrap_or(false);
+    if is_light { "light" } else { "dark" }
+}
+
+#[tauri::command]
+fn get_system_theme(app: AppHandle) -> String {
+    get_os_app_theme(&app).to_string()
 }
 
 #[tauri::command]
@@ -693,6 +922,365 @@ fn get_database_path(state: State<'_, AppState>) -> String {
         .join("recursos_upna.db")
         .to_string_lossy()
         .to_string()
+}
+
+#[derive(Debug, Serialize)]
+struct MailAccountInfo {
+    sender_name: Option<String>,
+    sender_email: String,
+    sender_display: String,
+    imap_host: String,
+    imap_port: u16,
+    smtp_host: String,
+    smtp_port: u16,
+}
+
+#[derive(Debug, Serialize)]
+struct MailSyncResult {
+    messages: Vec<MailSummary>,
+    total_count: u32,
+    unread_count: u32,
+}
+
+#[derive(Debug, Serialize)]
+struct MailCheckResult {
+    new_count: usize,
+    unread_count: u32,
+}
+
+fn find_special_folder(folders: &[MailFolder], kind: &str) -> Option<String> {
+    for f in folders {
+        let attrs = f.attributes.to_ascii_lowercase();
+        if attrs.contains(kind) {
+            return Some(f.name.clone());
+        }
+    }
+    for f in folders {
+        let lower = f.name.to_ascii_lowercase();
+        let matched = match kind {
+            "trash" => lower.contains("trash") || lower.contains("papelera") || lower.contains("deleted"),
+            "sent" => lower.contains("sent") || lower.contains("enviado"),
+            _ => false,
+        };
+        if matched {
+            return Some(f.name.clone());
+        }
+    }
+    None
+}
+
+fn resolve_mail_sender(state: &AppState, user: &str) -> (Option<String>, String) {
+    let settings = state.db.get_user_settings().ok().flatten();
+    let domain = settings
+        .as_ref()
+        .map(|s| s.mail_domain.as_str())
+        .unwrap_or("e.unavarra.es");
+    let sender_email = mail::build_sender_email(user, domain);
+    let sender_name = settings.as_ref().and_then(|s| {
+        mail::build_sender_display_name(&s.mail_first_name, &s.mail_last_name)
+    });
+    (sender_name, sender_email)
+}
+
+#[tauri::command]
+fn mail_get_account_info(state: State<'_, AppState>) -> Result<MailAccountInfo, String> {
+    let (user, _) = get_active_credentials(&state)?;
+    let (sender_name, sender_email) = resolve_mail_sender(&state, &user);
+    let sender_display = match &sender_name {
+        Some(name) => format!("{name} <{sender_email}>"),
+        None => sender_email.clone(),
+    };
+
+    Ok(MailAccountInfo {
+        sender_name,
+        sender_email,
+        sender_display,
+        imap_host: mail::IMAP_HOST.to_string(),
+        imap_port: mail::IMAP_PORT,
+        smtp_host: mail::SMTP_HOST.to_string(),
+        smtp_port: mail::SMTP_PORT,
+    })
+}
+
+#[tauri::command]
+async fn mail_list_folders(
+    state: State<'_, AppState>,
+    refresh: bool,
+) -> Result<Vec<MailFolder>, String> {
+    if !refresh {
+        let cached = state.db.list_cached_mail_folders()?;
+        if !cached.is_empty() {
+            return Ok(cached);
+        }
+    }
+    let (user, pass) = get_active_credentials(&state)?;
+    let folders = mail::list_folders(&user, &pass).await?;
+    state.db.save_mail_folders(&folders)?;
+    Ok(folders)
+}
+
+#[tauri::command]
+async fn mail_list_messages(
+    state: State<'_, AppState>,
+    folder: String,
+    limit: Option<usize>,
+    refresh: bool,
+) -> Result<MailSyncResult, String> {
+    let lim = limit.unwrap_or(50).clamp(1, 200);
+    if !refresh {
+        let cached = state.db.list_cached_mail_messages(&folder, lim)?;
+        if !cached.is_empty() {
+            let unread = cached.iter().filter(|m| !m.is_seen).count() as u32;
+            let total = cached.len() as u32;
+            return Ok(MailSyncResult {
+                messages: cached,
+                total_count: total,
+                unread_count: unread,
+            });
+        }
+    }
+
+    let (user, pass) = get_active_credentials(&state)?;
+    let (summaries, total_count, unread_count) =
+        mail::sync_folder_summaries(&user, &pass, &folder, lim).await?;
+
+    state.db.upsert_mail_summaries(&folder, &summaries)?;
+    let _ = state
+        .db
+        .update_mail_folder_counts(&folder, total_count, unread_count);
+
+    let merged = state.db.list_cached_mail_messages(&folder, lim)?;
+    Ok(MailSyncResult {
+        messages: merged,
+        total_count,
+        unread_count,
+    })
+}
+
+#[tauri::command]
+async fn mail_get_message(
+    state: State<'_, AppState>,
+    folder: String,
+    uid: u32,
+    mark_seen: bool,
+) -> Result<MailDetail, String> {
+    let cached = state.db.get_cached_mail_detail(&folder, uid)?;
+    if let Some(mut detail) = cached.clone() {
+        if detail.summary.body_fetched {
+            if mark_seen && !detail.summary.is_seen {
+                let (user, pass) = get_active_credentials(&state)?;
+                let _ = mail::set_message_flags(&user, &pass, &folder, uid, Some(true), None).await;
+                let _ = state
+                    .db
+                    .update_mail_flags_cache(&folder, uid, Some(true), None);
+                detail.summary.is_seen = true;
+            }
+            return Ok(detail);
+        }
+    }
+
+    let (user, pass) = get_active_credentials(&state)?;
+    let parsed = mail::fetch_message_body(&user, &pass, &folder, uid, mark_seen).await?;
+    state.db.save_mail_body(
+        &folder,
+        uid,
+        parsed.body_text.as_deref(),
+        parsed.body_html.as_deref(),
+        &parsed.snippet,
+        &parsed.attachments,
+    )?;
+    if mark_seen {
+        let _ = state
+            .db
+            .update_mail_flags_cache(&folder, uid, Some(true), None);
+    }
+
+    if let Some(detail) = state.db.get_cached_mail_detail(&folder, uid)? {
+        return Ok(detail);
+    }
+
+    let fallback_summary = cached.map(|c| c.summary).unwrap_or(MailSummary {
+        folder,
+        uid,
+        message_id: None,
+        subject: "(Sin asunto)".to_string(),
+        from_addr: String::new(),
+        to_addr: String::new(),
+        cc_addr: String::new(),
+        date_raw: None,
+        date_ts: 0,
+        snippet: String::new(),
+        is_seen: mark_seen,
+        is_flagged: false,
+        has_attachments: false,
+        body_fetched: true,
+    });
+    Ok(mail::merge_cached_detail(fallback_summary, parsed))
+}
+
+#[tauri::command]
+async fn mail_set_flags(
+    state: State<'_, AppState>,
+    folder: String,
+    uid: u32,
+    seen: Option<bool>,
+    flagged: Option<bool>,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    mail::set_message_flags(&user, &pass, &folder, uid, seen, flagged).await?;
+    state
+        .db
+        .update_mail_flags_cache(&folder, uid, seen, flagged)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn mail_delete_message(
+    state: State<'_, AppState>,
+    folder: String,
+    uid: u32,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let folders = state.db.list_cached_mail_folders().unwrap_or_default();
+    let trash = find_special_folder(&folders, "trash");
+    mail::delete_message(&user, &pass, &folder, uid, trash.as_deref()).await?;
+    state.db.delete_mail_from_cache(&folder, uid)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn mail_download_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    folder: String,
+    uid: u32,
+    attachment_index: usize,
+    save_as: bool,
+) -> Result<String, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (filename, bytes) =
+        mail::fetch_attachment_bytes(&user, &pass, &folder, uid, attachment_index).await?;
+
+    let safe_name = filename
+        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+
+    let dest_path = if save_as {
+        let picked = app
+            .dialog()
+            .file()
+            .set_file_name(&safe_name)
+            .blocking_save_file();
+        let Some(fp) = picked else {
+            return Err("Descarga cancelada por el usuario.".to_string());
+        };
+        fp.into_path()
+            .map_err(|e| format!("Ruta de destino inválida: {e}"))?
+    } else {
+        let base_dir = state
+            .db
+            .get_user_settings()?
+            .and_then(|s| s.download_dir)
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .unwrap_or_else(|| state.db.app_data_dir().join("downloads"));
+        let _ = std::fs::create_dir_all(&base_dir);
+        base_dir.join(&safe_name)
+    };
+
+    std::fs::write(&dest_path, &bytes)
+        .map_err(|e| format!("Error guardando adjunto '{}': {e}", dest_path.display()))?;
+
+    notify_if_enabled(
+        &app,
+        &state,
+        "Adjunto descargado",
+        &format!("{safe_name} guardado correctamente."),
+    );
+
+    Ok(dest_path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn mail_pick_attachments(app: AppHandle) -> Result<Vec<String>, String> {
+    let picked = app.dialog().file().blocking_pick_files();
+    Ok(picked
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.to_string())
+        .collect())
+}
+
+#[tauri::command]
+async fn mail_send_message(
+    state: State<'_, AppState>,
+    to: String,
+    cc: String,
+    subject: String,
+    body: String,
+    in_reply_to: Option<String>,
+    attachment_paths: Vec<String>,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (from_name, from_email) = resolve_mail_sender(&state, &user);
+
+    let folders = state.db.list_cached_mail_folders().unwrap_or_default();
+    let sent = find_special_folder(&folders, "sent");
+
+    mail::send_message(
+        &user,
+        &pass,
+        mail::SendMailRequest {
+            from_name,
+            from_email,
+            to,
+            cc,
+            subject,
+            body,
+            in_reply_to,
+            attachment_paths,
+        },
+        sent.as_deref(),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn mail_check_new(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<MailCheckResult, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let last_uid = state.db.get_max_cached_uid("INBOX").unwrap_or(0);
+    let (new_msgs, unread_count) = mail::check_new_inbox_messages(&user, &pass, last_uid).await?;
+
+    if !new_msgs.is_empty() {
+        let _ = state.db.upsert_mail_summaries("INBOX", &new_msgs);
+        // Only notify if we already had a baseline cache (avoid spamming on first sync)
+        if last_uid > 0 {
+            if new_msgs.len() == 1 {
+                let m = &new_msgs[0];
+                notify_if_enabled(
+                    &app,
+                    &state,
+                    &format!("Nuevo correo: {}", m.subject),
+                    &format!("De: {}", m.from_addr),
+                );
+            } else {
+                notify_if_enabled(
+                    &app,
+                    &state,
+                    "Nuevos correos universitarios",
+                    &format!("Tienes {} correos nuevos en la bandeja de entrada.", new_msgs.len()),
+                );
+            }
+        }
+    }
+
+    Ok(MailCheckResult {
+        new_count: new_msgs.len(),
+        unread_count,
+    })
 }
 
 fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -743,9 +1331,18 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--minimized") {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.show();
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+        }))
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
+            Some(vec!["--minimized"]),
         ))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
@@ -756,39 +1353,46 @@ pub fn run() {
                 .app_data_dir()
                 .expect("No se pudo resolver el directorio de datos");
 
+            #[cfg(target_os = "windows")]
+            register_windows_aumid(&app_data_dir);
+
             let db = Database::open(&app_data_dir).expect("Error abriendo SQLite");
 
             // Sync autostart & initial window titlebar theme
-            let saved_theme = db
-                .get_user_settings()
-                .ok()
-                .flatten()
+            let saved_settings = db.get_user_settings().ok().flatten();
+            let saved_theme = saved_settings
+                .as_ref()
                 .map(|s| {
                     sync_autostart(app.handle(), s.autostart);
-                    s.theme
+                    s.theme.clone()
                 })
                 .unwrap_or_else(|| "system".to_string());
+
+            let launched_minimized = std::env::args().any(|a| a == "--minimized");
+            let should_hide_on_start = launched_minimized
+                && saved_settings
+                    .as_ref()
+                    .map(|s| s.autostart && s.autostart_minimized)
+                    .unwrap_or(false);
 
             let initial_effective = match saved_theme.as_str() {
                 "light" => "light",
                 "dark" => "dark",
-                _ => {
-                    let is_light = app
-                        .get_webview_window("main")
-                        .and_then(|w| w.theme().ok())
-                        .map(|t| matches!(t, tauri::Theme::Light))
-                        .unwrap_or(false);
-                    if is_light { "light" } else { "dark" }
-                }
+                _ => get_os_app_theme(app.handle()),
             };
-            sync_window_theme(app.handle(), initial_effective);
-
             app.manage(AppState {
                 db,
                 session_creds: Mutex::new(None),
+                cached_academic_year: Mutex::new(None),
             });
 
             setup_tray(app)?;
+            sync_window_theme(app.handle(), initial_effective);
+            if should_hide_on_start {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -827,8 +1431,19 @@ pub fn run() {
             download_webdav_file,
             download_webdav_folder,
             send_test_notification,
+            get_system_theme,
             set_window_theme,
             get_database_path,
+            mail_get_account_info,
+            mail_list_folders,
+            mail_list_messages,
+            mail_get_message,
+            mail_set_flags,
+            mail_delete_message,
+            mail_download_attachment,
+            mail_pick_attachments,
+            mail_send_message,
+            mail_check_new,
         ])
         .run(tauri::generate_context!())
         .expect("Error ejecutando Recursos UPNA");
@@ -866,5 +1481,15 @@ mod tests {
         assert!(f3.exists(), "Newest / kept file should remain");
 
         let _ = std::fs::remove_dir_all(&tmp_root);
+    }
+
+    #[test]
+    fn test_academic_year_for_date_boundaries() {
+        assert_eq!(academic_year_for_date(2026, 8), 2025);
+        assert_eq!(academic_year_for_date(2026, 9), 2026);
+        assert_eq!(academic_year_for_date(2026, 12), 2026);
+        assert_eq!(academic_year_for_date(2027, 8), 2026);
+        assert_eq!(academic_year_for_date(2027, 9), 2027);
+        assert_eq!(academic_year_for_date(2028, 8), 2027);
     }
 }
