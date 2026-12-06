@@ -1,6 +1,6 @@
 [package]
 name = "recursos-upna"
-version = "0.1.0"
+version = "1.0.0"
 description = "Cliente WebDAV multiplataforma para asignaturas universitarias"
 authors = ["Usuario"]
 edition = "2021"
