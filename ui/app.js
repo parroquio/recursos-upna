@@ -6,12 +6,19 @@ const state = {
   allSubjects: [],
   enrolledSubjects: [],
   activeSubject: null,
+  activeView: "files",
   currentRelPath: "",
   currentItems: [],
   fileSort: { key: "name", dir: "asc" },
   activePreview: null,
   activeBlobUrls: [],
   imageZoomCleanup: null,
+  navHistory: {
+    entries: [],
+    index: -1,
+    restoring: false,
+    seq: 0,
+  },
   mail: {
     initialized: false,
     account: null,
@@ -511,6 +518,7 @@ async function enterApp() {
   $("login-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
   await refreshAllData();
+  initNavHistory();
   startMailBackgroundPolling();
 }
 
@@ -536,14 +544,266 @@ async function refreshAllData() {
   renderCatalogTable();
 }
 
+// --- Navigation History (Mouse Back / Forward & Shortcuts) ---
+const MAX_NAV_HISTORY = 100;
+
+function getCurrentNavSnapshot() {
+  const view = state.activeView || "files";
+  if (view === "files") {
+    return {
+      view: "files",
+      subjectId: state.activeSubject ? state.activeSubject.id : null,
+      relPath: state.activeSubject ? (state.currentRelPath || "") : "",
+      mailFolder: null,
+      mailUid: null,
+    };
+  }
+  if (view === "mail") {
+    return {
+      view: "mail",
+      subjectId: null,
+      relPath: "",
+      mailFolder: state.mail.activeFolder || "INBOX",
+      mailUid: state.mail.activeMessage ? state.mail.activeMessage.uid : null,
+    };
+  }
+  return {
+    view,
+    subjectId: null,
+    relPath: "",
+    mailFolder: null,
+    mailUid: null,
+  };
+}
+
+function isSameNavEntry(a, b) {
+  if (!a || !b) return false;
+  return (
+    a.view === b.view &&
+    a.subjectId === b.subjectId &&
+    a.relPath === b.relPath &&
+    a.mailFolder === b.mailFolder &&
+    a.mailUid === b.mailUid
+  );
+}
+
+function resetNavHistory() {
+  state.navHistory.entries = [];
+  state.navHistory.index = -1;
+  state.navHistory.restoring = false;
+  state.navHistory.seq += 1;
+}
+
+function initNavHistory() {
+  state.navHistory.entries = [getCurrentNavSnapshot()];
+  state.navHistory.index = 0;
+  state.navHistory.restoring = false;
+}
+
+function recordNavHistory(snapshot = getCurrentNavSnapshot()) {
+  if (state.navHistory.restoring) return;
+  if ($("app-shell").classList.contains("hidden")) return;
+
+  const nav = state.navHistory;
+  if (nav.entries.length === 0 || nav.index < 0) {
+    nav.entries = [snapshot];
+    nav.index = 0;
+    return;
+  }
+
+  if (isSameNavEntry(nav.entries[nav.index], snapshot)) return;
+
+  if (nav.index < nav.entries.length - 1) {
+    nav.entries = nav.entries.slice(0, nav.index + 1);
+  }
+  nav.entries.push(snapshot);
+  if (nav.entries.length > MAX_NAV_HISTORY) {
+    nav.entries.shift();
+  }
+  nav.index = nav.entries.length - 1;
+}
+
+function isAnyBlockingModalOpen() {
+  return (
+    !$("app-prompt-modal").classList.contains("hidden") ||
+    !$("preview-modal").classList.contains("hidden") ||
+    !$("mail-compose-modal").classList.contains("hidden") ||
+    !$("app-updated-modal").classList.contains("hidden") ||
+    !$("mail-onboarding-modal").classList.contains("hidden")
+  );
+}
+
+function handleModalOnBack() {
+  if (!$("custom-context-menu").classList.contains("hidden")) {
+    hideContextMenu();
+    return true;
+  }
+  if (!$("app-prompt-modal").classList.contains("hidden")) {
+    $("btn-prompt-cancel")?.click();
+    return true;
+  }
+  if (!$("preview-modal").classList.contains("hidden")) {
+    closePreview();
+    return true;
+  }
+  if (!$("mail-compose-modal").classList.contains("hidden")) {
+    closeComposeModal();
+    return true;
+  }
+  if (!$("app-updated-modal").classList.contains("hidden")) {
+    $("app-updated-modal").classList.add("hidden");
+    return true;
+  }
+  if (!$("mail-onboarding-modal").classList.contains("hidden")) {
+    return true;
+  }
+  return false;
+}
+
+async function restoreNavEntry(entry) {
+  if (!entry) return;
+  switchView(entry.view, { recordHistory: false });
+
+  if (entry.view === "files") {
+    if (entry.subjectId == null) {
+      state.activeSubject = null;
+      state.currentRelPath = "";
+      state.currentItems = [];
+      renderEnrolledSidebar();
+      $("files-workspace").classList.add("hidden");
+      $("files-empty-state").classList.remove("hidden");
+      return;
+    }
+
+    const sub =
+      state.enrolledSubjects.find((s) => s.id === entry.subjectId) ||
+      state.allSubjects.find((s) => s.id === entry.subjectId);
+    if (!sub) {
+      state.activeSubject = null;
+      state.currentRelPath = "";
+      state.currentItems = [];
+      renderEnrolledSidebar();
+      $("files-workspace").classList.add("hidden");
+      $("files-empty-state").classList.remove("hidden");
+      return;
+    }
+
+    const targetPath = entry.relPath || "";
+    if (state.activeSubject?.id !== sub.id) {
+      await selectSubject(sub, { recordHistory: false, initialRelPath: targetPath });
+    } else if ((state.currentRelPath || "") !== targetPath) {
+      await loadDirectory(targetPath, { recordHistory: false });
+    }
+    return;
+  }
+
+  if (entry.view === "mail") {
+    await initMailView();
+    const targetFolder = entry.mailFolder || "INBOX";
+    if (state.mail.activeFolder !== targetFolder) {
+      await selectMailFolder(targetFolder, { recordHistory: false });
+    }
+
+    if (entry.mailUid != null) {
+      const sameActive =
+        state.mail.activeMessage &&
+        state.mail.activeMessage.uid === entry.mailUid &&
+        state.mail.activeMessage.folder === targetFolder;
+      if (!sameActive) {
+        const msg = state.mail.messages.find(
+          (m) => m.uid === entry.mailUid && m.folder === targetFolder
+        );
+        if (msg) {
+          await openMailMessage(msg, { recordHistory: false });
+        } else {
+          state.mail.activeMessage = null;
+          $("mail-reader-content").classList.add("hidden");
+          $("mail-reader-empty").classList.remove("hidden");
+          renderMailMessages();
+        }
+      }
+    } else if (state.mail.activeMessage) {
+      state.mail.activeMessage = null;
+      $("mail-reader-content").classList.add("hidden");
+      $("mail-reader-empty").classList.remove("hidden");
+      renderMailMessages();
+    }
+  }
+}
+
+async function navigateHistory(delta) {
+  if ($("app-shell").classList.contains("hidden")) return;
+  if (delta < 0 && handleModalOnBack()) return;
+  if (delta > 0 && isAnyBlockingModalOpen()) return;
+  hideContextMenu();
+
+  const nav = state.navHistory;
+  const nextIdx = nav.index + delta;
+  if (nextIdx < 0 || nextIdx >= nav.entries.length) return;
+
+  nav.index = nextIdx;
+  const mySeq = ++nav.seq;
+  nav.restoring = true;
+  try {
+    await restoreNavEntry(nav.entries[nextIdx]);
+  } finally {
+    if (nav.seq === mySeq) {
+      nav.restoring = false;
+    }
+  }
+}
+
+function attachMouseNavListeners(target) {
+  if (!target) return;
+  target.addEventListener(
+    "mousedown",
+    (e) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
+  target.addEventListener(
+    "auxclick",
+    (e) => {
+      if (e.button === 3 || e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    },
+    true
+  );
+  target.addEventListener(
+    "mouseup",
+    (e) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        e.stopPropagation();
+        navigateHistory(-1);
+      } else if (e.button === 4) {
+        e.preventDefault();
+        e.stopPropagation();
+        navigateHistory(1);
+      }
+    },
+    true
+  );
+}
+
 // --- View Switching ---
-function switchView(viewName) {
+function switchView(viewName, { recordHistory = true } = {}) {
+  state.activeView = viewName;
   document.querySelectorAll(".rail-btn[data-view]").forEach((b) => {
     b.classList.toggle("active", b.dataset.view === viewName);
   });
   document.querySelectorAll(".view-pane").forEach((pane) => {
     pane.classList.toggle("active", pane.id === `view-${viewName}`);
   });
+  if (recordHistory) {
+    recordNavHistory();
+  }
   if (viewName === "mail") {
     initMailView();
   }
@@ -583,9 +843,9 @@ function renderEnrolledSidebar() {
   }
 }
 
-async function selectSubject(sub) {
+async function selectSubject(sub, { recordHistory = true, initialRelPath = "" } = {}) {
   state.activeSubject = sub;
-  state.currentRelPath = "";
+  state.currentRelPath = initialRelPath;
   renderEnrolledSidebar();
 
   $("files-empty-state").classList.add("hidden");
@@ -593,12 +853,18 @@ async function selectSubject(sub) {
   $("active-subject-name").textContent = sub.name;
   $("active-subject-badge").textContent = `${sub.degree} · ${sub.year_level}º · ${sub.language_name}`;
 
-  await loadDirectory("");
+  if (recordHistory) {
+    recordNavHistory();
+  }
+  await loadDirectory(initialRelPath, { recordHistory: false });
 }
 
-async function loadDirectory(relPath) {
+async function loadDirectory(relPath, { recordHistory = true } = {}) {
   if (!state.activeSubject) return;
   state.currentRelPath = relPath;
+  if (recordHistory) {
+    recordNavHistory();
+  }
   renderBreadcrumbs();
 
   const status = $("files-status");
@@ -1414,6 +1680,7 @@ function bindEvents() {
     state.mail.lastSelectedUid = null;
     state.mail.hasMore = false;
     state.mail.totalCount = 0;
+    resetNavHistory();
     updateMailRailBadge(0);
     showLogin();
   });
@@ -1436,7 +1703,9 @@ function bindEvents() {
       renderFilesTable();
     });
   });
-  $("btn-refresh-dir").addEventListener("click", () => loadDirectory(state.currentRelPath));
+  $("btn-refresh-dir").addEventListener("click", () =>
+    loadDirectory(state.currentRelPath, { recordHistory: false })
+  );
   $("btn-download-current-folder").addEventListener("click", () => {
     const folderName = state.currentRelPath
       ? state.currentRelPath.split("/").filter(Boolean).pop()
@@ -1449,7 +1718,28 @@ function bindEvents() {
   $("preview-modal").addEventListener("click", (e) => {
     if (e.target === $("preview-modal")) closePreview();
   });
+  attachMouseNavListeners(window);
+
   document.addEventListener("keydown", (e) => {
+    if (e.key === "BrowserBack") {
+      e.preventDefault();
+      navigateHistory(-1);
+      return;
+    }
+    if (e.key === "BrowserForward") {
+      e.preventDefault();
+      navigateHistory(1);
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      const isEditable = tag === "input" || tag === "textarea" || document.activeElement?.isContentEditable;
+      if (!isEditable) {
+        e.preventDefault();
+        navigateHistory(e.key === "ArrowLeft" ? -1 : 1);
+        return;
+      }
+    }
     if (e.key === "Escape") {
       if (!$("custom-context-menu").classList.contains("hidden")) {
         hideContextMenu();
@@ -2013,7 +2303,7 @@ function renderMailFolders() {
   }
 }
 
-async function selectMailFolder(folderName) {
+async function selectMailFolder(folderName, { recordHistory = true } = {}) {
   state.mail.activeFolder = folderName;
   state.mail.activeMessage = null;
   state.mail.selectedUids.clear();
@@ -2021,6 +2311,9 @@ async function selectMailFolder(folderName) {
   state.mail.hasMore = false;
   state.mail.loadingMore = false;
   state.mail.totalCount = 0;
+  if (recordHistory) {
+    recordNavHistory();
+  }
   renderMailFolders();
   const folderObj = state.mail.folders.find((f) => f.name === folderName);
   $("mail-current-folder-title").textContent = folderObj
@@ -2767,7 +3060,7 @@ async function markFolderAllRead(folderName) {
   }
 }
 
-async function openMailMessage(summary) {
+async function openMailMessage(summary, { recordHistory = true } = {}) {
   $("mail-reader-empty").classList.add("hidden");
   $("mail-reader-content").classList.remove("hidden");
 
@@ -2785,6 +3078,9 @@ async function openMailMessage(summary) {
   $("mail-body-container").innerHTML = `<div class="muted" style="padding: 24px;">Cargando mensaje...</div>`;
 
   state.mail.activeMessage = summary;
+  if (recordHistory) {
+    recordNavHistory();
+  }
   renderMailMessages();
 
   try {
@@ -2888,6 +3184,7 @@ function renderMailDetail(detail) {
     iframe.addEventListener("load", () => {
       const doc = iframe.contentDocument;
       if (!doc) return;
+      attachMouseNavListeners(doc);
       doc.addEventListener("click", (e) => {
         hideContextMenu();
         const link = e.target.closest("a[href]");
