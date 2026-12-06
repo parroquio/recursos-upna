@@ -27,28 +27,3 @@ Cliente WebDAV de escritorio programado en **Rust + Tauri v2** (WebView2 en Wind
     ├── Cargo.toml       # Dependencias Rust
     └── tauri.conf.json  # Configuración de Tauri
 ```
-
-## Requisitos y ejecución (Windows)
-
-Necesitas tener instalado **Rust** (`rustup`). No requiere Node.js ni npm.
-
-```powershell
-cd src-tauri
-cargo run
-```
-
-## Compilar para producción
-
-```powershell
-cd src-tauri
-cargo build --release
-```
-
-El ejecutable final se genera en `src-tauri/target/release/recursos-upna.exe`.
-
-Para generar instaladores nativos (`.msi` / `.exe` en Windows, `.dmg` en macOS, `.AppImage` / `.deb` en Linux):
-
-```powershell
-cargo install tauri-cli
-cargo tauri build
-```
