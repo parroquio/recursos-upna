@@ -28,7 +28,11 @@ const state = {
     totalCount: 0,
     hasMore: false,
     loadingMore: false,
-    pageSize: 50,
+    renderChunkSize: 250,
+    renderLimit: 250,
+    fullSyncing: false,
+    fullSyncDone: false,
+    syncListenerBound: false,
     selectedUids: new Set(),
     lastSelectedUid: null,
     activeMessage: null,
@@ -519,6 +523,8 @@ async function enterApp() {
   $("app-shell").classList.remove("hidden");
   await refreshAllData();
   initNavHistory();
+  initMailSyncListener();
+  startInitialMailFullSync();
   startMailBackgroundPolling();
 }
 
@@ -1680,6 +1686,9 @@ function bindEvents() {
     state.mail.lastSelectedUid = null;
     state.mail.hasMore = false;
     state.mail.totalCount = 0;
+    state.mail.fullSyncing = false;
+    state.mail.fullSyncDone = false;
+    state.mail.renderLimit = state.mail.renderChunkSize;
     resetNavHistory();
     updateMailRailBadge(0);
     showLogin();
@@ -2078,6 +2087,62 @@ function stopMailBackgroundPolling() {
   }
 }
 
+function initMailSyncListener() {
+  if (state.mail.syncListenerBound) return;
+  if (!window.__TAURI__?.event?.listen) return;
+  state.mail.syncListenerBound = true;
+
+  window.__TAURI__.event
+    .listen("mail-sync-progress", async (event) => {
+      const p = event.payload || {};
+      state.mail.fullSyncing = Boolean(p.active);
+
+      if (p.active) {
+        const folderLabel = p.folder || "correo";
+        const progressDetail =
+          p.folder_missing > 0
+            ? ` (${p.folder_downloaded}/${p.folder_missing})`
+            : p.folders_total > 1
+              ? ` (carpeta ${Math.min(p.folders_done + 1, p.folders_total)}/${p.folders_total})`
+              : "";
+        if (state.mail.initialized) {
+          setMailStatus(`Descargando correos de ${folderLabel}${progressDetail}...`);
+          await loadMailFolders(false);
+          if (p.folder && p.folder === state.mail.activeFolder) {
+            await loadMailMessages(state.mail.activeFolder, false);
+          }
+        }
+      } else {
+        state.mail.fullSyncDone = true;
+        await loadMailFolders(false);
+        if (state.mail.initialized) {
+          if (p.error) {
+            setMailStatus(p.error, "error");
+          } else {
+            setMailStatus("");
+          }
+          await loadMailMessages(state.mail.activeFolder, false);
+        }
+      }
+    })
+    .catch(() => {});
+}
+
+function startInitialMailFullSync() {
+  if (state.mail.fullSyncing) return;
+  state.mail.fullSyncing = true;
+  invoke("mail_sync_all")
+    .then(() => {
+      state.mail.fullSyncDone = true;
+    })
+    .catch(() => {
+      // Silent in background if offline or IMAP temporarily unavailable
+    })
+    .finally(() => {
+      state.mail.fullSyncing = false;
+    });
+}
+
 function ensureMailProfileConfigured() {
   const first = (state.settings?.mail_first_name || "").trim();
   const last = (state.settings?.mail_last_name || "").trim();
@@ -2181,13 +2246,17 @@ async function initMailView() {
     showToast(`No se pudo cargar la cuenta de correo: ${err}`, "error");
   }
 
-  // Load cached folders & INBOX first, then sync with IMAP
+  // Load all cached folders & messages immediately from SQLite
   await loadMailFolders(false);
   await loadMailMessages(state.mail.activeFolder, false);
 
-  // Background refresh from IMAP server
-  loadMailFolders(true).catch(() => {});
-  loadMailMessages(state.mail.activeFolder, true).catch(() => {});
+  // If initial full sync hasn't finished yet, kick it off (guarded against duplicates in Rust)
+  if (!state.mail.fullSyncDone) {
+    startInitialMailFullSync();
+  } else {
+    loadMailFolders(true).catch(() => {});
+    loadMailMessages(state.mail.activeFolder, true).catch(() => {});
+  }
 }
 
 async function loadMailFolders(refresh) {
@@ -2311,6 +2380,7 @@ async function selectMailFolder(folderName, { recordHistory = true } = {}) {
   state.mail.hasMore = false;
   state.mail.loadingMore = false;
   state.mail.totalCount = 0;
+  state.mail.renderLimit = state.mail.renderChunkSize;
   if (recordHistory) {
     recordNavHistory();
   }
@@ -2349,27 +2419,27 @@ async function loadMailMessages(folder, refresh) {
   }
 
   try {
-    const keepLoadedCount =
-      state.mail.activeFolder === folder && state.mail.messages.length > state.mail.pageSize
-        ? Math.min(state.mail.messages.length, 200)
-        : state.mail.pageSize;
-
     const res = await invoke("mail_list_messages", {
       folder,
-      limit: keepLoadedCount,
+      limit: null,
       offset: 0,
       refresh,
     });
     if (state.mail.activeFolder === folder) {
+      const listEl = $("mail-message-list");
+      const prevScrollTop = listEl ? listEl.scrollTop : 0;
       state.mail.messages = res.messages || [];
       state.mail.totalCount = res.total_count ?? state.mail.messages.length;
-      state.mail.hasMore = Boolean(res.has_more);
+      state.mail.hasMore = false;
       // Drop any selected UIDs no longer in the list
       const validUids = new Set(state.mail.messages.map((m) => m.uid));
       for (const uid of Array.from(state.mail.selectedUids)) {
         if (!validUids.has(uid)) state.mail.selectedUids.delete(uid);
       }
       renderMailMessages();
+      if (listEl && prevScrollTop > 0) {
+        listEl.scrollTop = prevScrollTop;
+      }
     }
     const fObj = state.mail.folders.find((f) => f.name === folder);
     if (fObj) {
@@ -2380,56 +2450,13 @@ async function loadMailMessages(folder, refresh) {
     if (folder.toLowerCase() === "inbox") {
       updateMailRailBadge(res.unread_count || 0);
     }
-    if (refresh) setMailStatus("");
+    if (refresh && !state.mail.fullSyncing) setMailStatus("");
   } catch (err) {
     if (refresh) {
       setMailStatus(String(err), "error");
     }
   } finally {
     if (refresh) syncBtn.disabled = false;
-  }
-}
-
-async function loadMoreMailMessages() {
-  if (state.mail.loadingMore || !state.mail.hasMore) return;
-  const folder = state.mail.activeFolder;
-  const offset = state.mail.messages.length;
-  state.mail.loadingMore = true;
-  renderMailLoadMoreFooter();
-
-  try {
-    const res = await invoke("mail_list_messages", {
-      folder,
-      limit: state.mail.pageSize,
-      offset,
-      refresh: true,
-    });
-    if (state.mail.activeFolder === folder) {
-      const incoming = res.messages || [];
-      const prevLen = state.mail.messages.length;
-      state.mail.messages = mergeMailMessages(state.mail.messages, incoming);
-      state.mail.totalCount = res.total_count ?? state.mail.messages.length;
-      state.mail.hasMore =
-        Boolean(res.has_more) &&
-        incoming.length > 0 &&
-        state.mail.messages.length > prevLen;
-
-      const listEl = $("mail-message-list");
-      const prevScrollTop = listEl.scrollTop;
-      renderMailMessages();
-      listEl.scrollTop = prevScrollTop;
-    }
-    const fObj = state.mail.folders.find((f) => f.name === folder);
-    if (fObj) {
-      fObj.total_count = res.total_count;
-      fObj.unread_count = res.unread_count;
-      renderMailFolders();
-    }
-  } catch (err) {
-    showToast(`Error cargando más correos: ${err}`, "error");
-  } finally {
-    state.mail.loadingMore = false;
-    renderMailLoadMoreFooter();
   }
 }
 
@@ -2512,7 +2539,7 @@ function selectMailRange(targetUid, visibleList) {
   }
 }
 
-function renderMailLoadMoreFooter() {
+function renderMailLoadMoreFooter(visibleTotal = null, renderedCount = null) {
   const listEl = $("mail-message-list");
   if (!listEl) return;
   const existing = listEl.querySelector(".mail-load-more-footer");
@@ -2520,28 +2547,112 @@ function renderMailLoadMoreFooter() {
 
   if (state.mail.messages.length === 0) return;
 
+  const totalShown = visibleTotal ?? getVisibleMailMessages().length;
+  const currentlyRendered = renderedCount ?? Math.min(totalShown, state.mail.renderLimit);
+
   const footer = document.createElement("div");
   footer.className = "mail-load-more-footer";
 
-  if (state.mail.loadingMore) {
-    footer.innerHTML = `<span class="mail-load-more-info">Cargando más correos...</span>`;
-  } else if (state.mail.hasMore) {
-    const info = document.createElement("span");
-    info.className = "mail-load-more-info";
-    info.textContent = `Mostrando ${state.mail.messages.length} de ${state.mail.totalCount} correos`;
-
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "btn btn-secondary btn-sm";
-    btn.textContent = "Cargar más correos";
-    btn.addEventListener("click", () => loadMoreMailMessages());
-
-    footer.append(info, btn);
-  } else if (state.mail.totalCount > 0) {
-    footer.innerHTML = `<span class="mail-load-more-info">Mostrando todos los correos (${state.mail.messages.length})</span>`;
+  if (state.mail.fullSyncing) {
+    footer.innerHTML = `<span class="mail-load-more-info">Sincronizando todos los correos... (${totalShown} cargados)</span>`;
+  } else if (currentlyRendered < totalShown) {
+    footer.innerHTML = `<span class="mail-load-more-info">Mostrando ${currentlyRendered} de ${totalShown} correos — sigue bajando para ver el resto</span>`;
+  } else if (totalShown > 0) {
+    footer.innerHTML = `<span class="mail-load-more-info">Mostrando todos los correos (${totalShown})</span>`;
   }
 
   listEl.appendChild(footer);
+}
+
+function createMailItemNode(m, filtered) {
+  const isActive =
+    state.mail.activeMessage &&
+    state.mail.activeMessage.folder === m.folder &&
+    state.mail.activeMessage.uid === m.uid;
+  const isSelected = state.mail.selectedUids.has(m.uid);
+
+  const el = document.createElement("div");
+  el.className =
+    "mail-item" +
+    (!m.is_seen ? " unread" : "") +
+    (isActive ? " active" : "") +
+    (isSelected ? " selected" : "");
+
+  const sender = extractDisplaySender(m.from_addr);
+  const shortDate = formatMailShortDate(m.date_raw, m.date_ts);
+
+  el.innerHTML = `
+    <div class="mail-item-check-wrap">
+      <input type="checkbox" class="mail-item-check" ${isSelected ? "checked" : ""} title="Seleccionar correo" />
+    </div>
+    <div class="mail-item-content">
+      <div class="mail-item-top">
+        <span class="mail-item-from">${escapeHtml(sender)}</span>
+        <span class="mail-item-date">${escapeHtml(shortDate)}</span>
+      </div>
+      <div class="mail-item-subject-row">
+        <span class="mail-item-subject">${escapeHtml(m.subject || "(Sin asunto)")}</span>
+        <span class="mail-item-icons">
+          ${m.has_attachments ? `<span title="Tiene adjuntos">${svgIcon("paperclip", 13)}</span>` : ""}
+          ${m.is_flagged ? `<span class="flagged" title="Destacado">${svgIcon("starFilled", 13)}</span>` : ""}
+        </span>
+      </div>
+      ${m.snippet ? `<div class="mail-item-snippet">${escapeHtml(m.snippet)}</div>` : ""}
+    </div>
+  `;
+
+  const checkEl = el.querySelector(".mail-item-check");
+  checkEl.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (e.shiftKey) {
+      selectMailRange(m.uid, filtered);
+    } else {
+      if (checkEl.checked) {
+        state.mail.selectedUids.add(m.uid);
+      } else {
+        state.mail.selectedUids.delete(m.uid);
+      }
+      state.mail.lastSelectedUid = m.uid;
+    }
+    renderMailMessages();
+  });
+
+  el.addEventListener("click", (e) => {
+    if (e.shiftKey) {
+      e.preventDefault();
+      selectMailRange(m.uid, filtered);
+      renderMailMessages();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      if (state.mail.selectedUids.has(m.uid)) {
+        state.mail.selectedUids.delete(m.uid);
+      } else {
+        state.mail.selectedUids.add(m.uid);
+      }
+      state.mail.lastSelectedUid = m.uid;
+      renderMailMessages();
+      return;
+    }
+    state.mail.selectedUids.clear();
+    state.mail.lastSelectedUid = m.uid;
+    openMailMessage(m);
+  });
+
+  el.addEventListener("contextmenu", (e) => {
+    if (!state.mail.selectedUids.has(m.uid)) {
+      state.mail.selectedUids.clear();
+      state.mail.selectedUids.add(m.uid);
+      state.mail.lastSelectedUid = m.uid;
+      renderMailMessages();
+    }
+    const targetUids = Array.from(state.mail.selectedUids);
+    const targets = state.mail.messages.filter((x) => targetUids.includes(x.uid));
+    showMailItemContextMenu(e, m, targets);
+  });
+
+  return el;
 }
 
 function renderMailMessages() {
@@ -2553,104 +2664,38 @@ function renderMailMessages() {
 
   if (filtered.length === 0) {
     container.innerHTML = `<div class="muted" style="padding: 20px; text-align: center;">No hay correos que mostrar.</div>`;
-    if (state.mail.hasMore) {
-      renderMailLoadMoreFooter();
-    }
     return;
   }
 
-  for (const m of filtered) {
-    const isActive =
-      state.mail.activeMessage &&
-      state.mail.activeMessage.folder === m.folder &&
-      state.mail.activeMessage.uid === m.uid;
-    const isSelected = state.mail.selectedUids.has(m.uid);
-
-    const el = document.createElement("div");
-    el.className =
-      "mail-item" +
-      (!m.is_seen ? " unread" : "") +
-      (isActive ? " active" : "") +
-      (isSelected ? " selected" : "");
-
-    const sender = extractDisplaySender(m.from_addr);
-    const shortDate = formatMailShortDate(m.date_raw, m.date_ts);
-
-    el.innerHTML = `
-      <div class="mail-item-check-wrap">
-        <input type="checkbox" class="mail-item-check" ${isSelected ? "checked" : ""} title="Seleccionar correo" />
-      </div>
-      <div class="mail-item-content">
-        <div class="mail-item-top">
-          <span class="mail-item-from">${escapeHtml(sender)}</span>
-          <span class="mail-item-date">${escapeHtml(shortDate)}</span>
-        </div>
-        <div class="mail-item-subject-row">
-          <span class="mail-item-subject">${escapeHtml(m.subject || "(Sin asunto)")}</span>
-          <span class="mail-item-icons">
-            ${m.has_attachments ? `<span title="Tiene adjuntos">${svgIcon("paperclip", 13)}</span>` : ""}
-            ${m.is_flagged ? `<span class="flagged" title="Destacado">${svgIcon("starFilled", 13)}</span>` : ""}
-          </span>
-        </div>
-        ${m.snippet ? `<div class="mail-item-snippet">${escapeHtml(m.snippet)}</div>` : ""}
-      </div>
-    `;
-
-    const checkEl = el.querySelector(".mail-item-check");
-    checkEl.addEventListener("click", (e) => {
-      e.stopPropagation();
-      if (e.shiftKey) {
-        selectMailRange(m.uid, filtered);
-      } else {
-        if (checkEl.checked) {
-          state.mail.selectedUids.add(m.uid);
-        } else {
-          state.mail.selectedUids.delete(m.uid);
-        }
-        state.mail.lastSelectedUid = m.uid;
-      }
-      renderMailMessages();
-    });
-
-    el.addEventListener("click", (e) => {
-      if (e.shiftKey) {
-        e.preventDefault();
-        selectMailRange(m.uid, filtered);
-        renderMailMessages();
-        return;
-      }
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        if (state.mail.selectedUids.has(m.uid)) {
-          state.mail.selectedUids.delete(m.uid);
-        } else {
-          state.mail.selectedUids.add(m.uid);
-        }
-        state.mail.lastSelectedUid = m.uid;
-        renderMailMessages();
-        return;
-      }
-      state.mail.selectedUids.clear();
-      state.mail.lastSelectedUid = m.uid;
-      openMailMessage(m);
-    });
-
-    el.addEventListener("contextmenu", (e) => {
-      if (!state.mail.selectedUids.has(m.uid)) {
-        state.mail.selectedUids.clear();
-        state.mail.selectedUids.add(m.uid);
-        state.mail.lastSelectedUid = m.uid;
-        renderMailMessages();
-      }
-      const targetUids = Array.from(state.mail.selectedUids);
-      const targets = state.mail.messages.filter((x) => targetUids.includes(x.uid));
-      showMailItemContextMenu(e, m, targets);
-    });
-
-    container.appendChild(el);
+  const end = Math.min(filtered.length, state.mail.renderLimit);
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < end; i++) {
+    frag.appendChild(createMailItemNode(filtered[i], filtered));
   }
+  container.appendChild(frag);
+  renderMailLoadMoreFooter(filtered.length, end);
+}
 
-  renderMailLoadMoreFooter();
+function appendMoreRenderedMail() {
+  const filtered = getVisibleMailMessages();
+  const prevEnd = state.mail.renderLimit;
+  if (prevEnd >= filtered.length) return;
+
+  const nextEnd = Math.min(filtered.length, prevEnd + state.mail.renderChunkSize);
+  state.mail.renderLimit = nextEnd;
+
+  const container = $("mail-message-list");
+  const existingFooter = container.querySelector(".mail-load-more-footer");
+  const frag = document.createDocumentFragment();
+  for (let i = prevEnd; i < nextEnd; i++) {
+    frag.appendChild(createMailItemNode(filtered[i], filtered));
+  }
+  if (existingFooter) {
+    container.insertBefore(frag, existingFooter);
+  } else {
+    container.appendChild(frag);
+  }
+  renderMailLoadMoreFooter(filtered.length, nextEnd);
 }
 
 function showMailItemContextMenu(e, clickedMsg, targets) {
@@ -3316,7 +3361,10 @@ function bindMailEvents() {
   $("btn-mail-new-folder").addEventListener("click", () => promptCreateMailFolder());
   $("btn-mail-refresh-folders").addEventListener("click", () => loadMailFolders(true));
   $("btn-mail-sync").addEventListener("click", () => loadMailMessages(state.mail.activeFolder, true));
-  $("mail-search-input").addEventListener("input", renderMailMessages);
+  $("mail-search-input").addEventListener("input", () => {
+    state.mail.renderLimit = state.mail.renderChunkSize;
+    renderMailMessages();
+  });
 
   $("mail-folder-list").addEventListener("contextmenu", (e) => {
     if (e.target.closest(".mail-folder-item")) return;
@@ -3346,17 +3394,14 @@ function bindMailEvents() {
 
   $("mail-message-list").addEventListener("scroll", () => {
     const el = $("mail-message-list");
-    if (
-      state.mail.hasMore &&
-      !state.mail.loadingMore &&
-      el.scrollTop + el.clientHeight >= el.scrollHeight - 140
-    ) {
-      loadMoreMailMessages();
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 400) {
+      appendMoreRenderedMail();
     }
   });
 
   $("btn-mail-filter-unread").addEventListener("click", () => {
     state.mail.unreadOnly = !state.mail.unreadOnly;
+    state.mail.renderLimit = state.mail.renderChunkSize;
     $("btn-mail-filter-unread").classList.toggle("btn-filter-active", state.mail.unreadOnly);
     renderMailMessages();
   });

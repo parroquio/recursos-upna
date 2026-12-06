@@ -735,6 +735,119 @@ impl Database {
         Ok(out)
     }
 
+    pub fn list_all_cached_mail_messages(&self, folder: &str) -> Result<Vec<MailSummary>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT folder, uid, message_id, subject, from_addr, to_addr, cc_addr,
+                        date_raw, date_ts, snippet, is_seen, is_flagged, has_attachments, body_fetched
+                 FROM mail_messages
+                 WHERE folder = ?1
+                 ORDER BY date_ts DESC, uid DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![folder], |r| {
+                Ok(MailSummary {
+                    folder: r.get(0)?,
+                    uid: r.get::<_, i64>(1)?.max(0) as u32,
+                    message_id: r.get(2)?,
+                    subject: r.get(3)?,
+                    from_addr: r.get(4)?,
+                    to_addr: r.get(5)?,
+                    cc_addr: r.get(6)?,
+                    date_raw: r.get(7)?,
+                    date_ts: r.get(8)?,
+                    snippet: r.get(9)?,
+                    is_seen: r.get::<_, i32>(10)? != 0,
+                    is_flagged: r.get::<_, i32>(11)? != 0,
+                    has_attachments: r.get::<_, i32>(12)? != 0,
+                    body_fetched: r.get::<_, i32>(13)? != 0,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_cached_uids_for_folder(
+        &self,
+        folder: &str,
+    ) -> Result<std::collections::HashSet<u32>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT uid FROM mail_messages WHERE folder = ?1")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![folder], |r| Ok(r.get::<_, i64>(0)?.max(0) as u32))
+            .map_err(|e| e.to_string())?;
+        let mut out = std::collections::HashSet::new();
+        for row in rows {
+            out.insert(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn prune_folder_uids_not_in(
+        &self,
+        folder: &str,
+        valid_uids: &std::collections::HashSet<u32>,
+    ) -> Result<(), String> {
+        let existing = self.get_cached_uids_for_folder(folder)?;
+        let stale: Vec<u32> = existing
+            .into_iter()
+            .filter(|uid| !valid_uids.contains(uid))
+            .collect();
+        if stale.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare("DELETE FROM mail_messages WHERE folder = ?1 AND uid = ?2")
+                .map_err(|e| e.to_string())?;
+            for uid in stale {
+                stmt.execute(params![folder, uid as i64])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn sync_mail_flags_from_server(
+        &self,
+        folder: &str,
+        flags: &[(u32, bool, bool)],
+    ) -> Result<(), String> {
+        if flags.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "UPDATE mail_messages
+                     SET is_seen = ?1, is_flagged = ?2
+                     WHERE folder = ?3 AND uid = ?4
+                       AND (is_seen != ?1 OR is_flagged != ?2)",
+                )
+                .map_err(|e| e.to_string())?;
+            for &(uid, is_seen, is_flagged) in flags {
+                stmt.execute(params![is_seen as i32, is_flagged as i32, folder, uid as i64])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn get_cached_mail_detail(
         &self,
         folder: &str,

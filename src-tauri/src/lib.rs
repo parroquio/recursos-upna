@@ -112,6 +112,8 @@ struct AppState {
     just_updated: Mutex<Option<JustUpdatedInfo>>,
     /// Guards against spawning the installer twice on exit
     update_spawned_on_exit: AtomicBool,
+    /// Guards against running multiple full IMAP syncs concurrently
+    mail_sync_in_progress: AtomicBool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1029,18 +1031,42 @@ async fn mail_list_folders(
     Ok(folders)
 }
 
+#[derive(Debug, Clone, Serialize)]
+struct MailSyncProgress {
+    active: bool,
+    folder: String,
+    folders_done: usize,
+    folders_total: usize,
+    folder_downloaded: usize,
+    folder_missing: usize,
+    total_downloaded: usize,
+    error: Option<String>,
+}
+
+struct AtomicFlagReset<'a>(&'a AtomicBool);
+impl<'a> Drop for AtomicFlagReset<'a> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
 async fn mail_list_messages(
+    app: AppHandle,
     state: State<'_, AppState>,
     folder: String,
     limit: Option<usize>,
     offset: Option<usize>,
     refresh: bool,
 ) -> Result<MailSyncResult, String> {
-    let lim = limit.unwrap_or(50).clamp(1, 200);
+    let lim_opt = limit.filter(|&l| l > 0);
     let off = offset.unwrap_or(0);
+
     if !refresh {
-        let cached = state.db.list_cached_mail_messages(&folder, lim, off)?;
+        let cached = match lim_opt {
+            Some(lim) => state.db.list_cached_mail_messages(&folder, lim, off)?,
+            None => state.db.list_all_cached_mail_messages(&folder)?,
+        };
         if !cached.is_empty() {
             let folder_meta = state.db.get_cached_mail_folder(&folder).ok().flatten();
             let total_count = folder_meta
@@ -1052,7 +1078,10 @@ async fn mail_list_messages(
                 .as_ref()
                 .map(|f| f.unread_count)
                 .unwrap_or_else(|| cached.iter().filter(|m| !m.is_seen).count() as u32);
-            let has_more = ((off + cached.len()) as u32) < total_count;
+            let has_more = match lim_opt {
+                Some(_) => ((off + cached.len()) as u32) < total_count,
+                None => false,
+            };
             return Ok(MailSyncResult {
                 messages: cached,
                 total_count,
@@ -1063,27 +1092,194 @@ async fn mail_list_messages(
     }
 
     let (user, pass) = get_active_credentials(&state)?;
-    let (summaries, total_count, unread_count) =
-        mail::sync_folder_summaries(&user, &pass, &folder, lim, off).await?;
 
-    state.db.upsert_mail_summaries(&folder, &summaries)?;
+    if let Some(lim) = lim_opt {
+        let (summaries, total_count, unread_count) =
+            mail::sync_folder_summaries(&user, &pass, &folder, lim, off).await?;
+
+        state.db.upsert_mail_summaries(&folder, &summaries)?;
+        let _ = state
+            .db
+            .update_mail_folder_counts(&folder, total_count, unread_count);
+
+        let merged = state.db.list_cached_mail_messages(&folder, lim, off)?;
+        let returned = if merged.is_empty() && !summaries.is_empty() {
+            summaries
+        } else {
+            merged
+        };
+        let has_more = ((off + returned.len()) as u32) < total_count;
+        return Ok(MailSyncResult {
+            messages: returned,
+            total_count,
+            unread_count,
+            has_more,
+        });
+    }
+
+    // Full folder sync (no 50/200 cap)
+    let cached_uids = state
+        .db
+        .get_cached_uids_for_folder(&folder)
+        .unwrap_or_default();
+
+    let stats = mail::sync_folder_complete(&user, &pass, &folder, &cached_uids, |batch, done, missing| {
+        if !batch.is_empty() {
+            let _ = state.db.upsert_mail_summaries(&folder, &batch);
+            let _ = app.emit(
+                "mail-sync-progress",
+                MailSyncProgress {
+                    active: true,
+                    folder: folder.clone(),
+                    folders_done: 0,
+                    folders_total: 1,
+                    folder_downloaded: done,
+                    folder_missing: missing,
+                    total_downloaded: done,
+                    error: None,
+                },
+            );
+        }
+    })
+    .await?;
+
+    let _ = state.db.prune_folder_uids_not_in(&folder, &stats.server_uids);
     let _ = state
         .db
-        .update_mail_folder_counts(&folder, total_count, unread_count);
+        .sync_mail_flags_from_server(&folder, &stats.server_flags);
+    let _ = state
+        .db
+        .update_mail_folder_counts(&folder, stats.total_count, stats.unread_count);
 
-    let merged = state.db.list_cached_mail_messages(&folder, lim, off)?;
-    let returned = if merged.is_empty() && !summaries.is_empty() {
-        summaries
-    } else {
-        merged
-    };
-    let has_more = ((off + returned.len()) as u32) < total_count;
+    let all_messages = state.db.list_all_cached_mail_messages(&folder)?;
     Ok(MailSyncResult {
-        messages: returned,
-        total_count,
-        unread_count,
-        has_more,
+        messages: all_messages,
+        total_count: stats.total_count,
+        unread_count: stats.unread_count,
+        has_more: false,
     })
+}
+
+#[tauri::command]
+async fn mail_sync_all(app: AppHandle, state: State<'_, AppState>) -> Result<usize, String> {
+    if state
+        .mail_sync_in_progress
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(0);
+    }
+    let _guard = AtomicFlagReset(&state.mail_sync_in_progress);
+
+    let (user, pass) = get_active_credentials(&state)?;
+    let cumulative_downloaded = std::sync::atomic::AtomicUsize::new(0);
+
+    let res = mail::sync_all_folders(
+        &user,
+        &pass,
+        |folder| {
+            state
+                .db
+                .get_cached_uids_for_folder(folder)
+                .unwrap_or_default()
+        },
+        |folders| {
+            let _ = state.db.save_mail_folders(folders);
+            let _ = app.emit(
+                "mail-sync-progress",
+                MailSyncProgress {
+                    active: true,
+                    folder: folders.first().map(|f| f.name.clone()).unwrap_or_default(),
+                    folders_done: 0,
+                    folders_total: folders.len(),
+                    folder_downloaded: 0,
+                    folder_missing: 0,
+                    total_downloaded: 0,
+                    error: None,
+                },
+            );
+        },
+        |folder, batch, done, missing, folders_done, folders_total| {
+            let total_dl = if !batch.is_empty() {
+                let prev = cumulative_downloaded.fetch_add(batch.len(), Ordering::Relaxed);
+                let _ = state.db.upsert_mail_summaries(folder, &batch);
+                prev + batch.len()
+            } else {
+                cumulative_downloaded.load(Ordering::Relaxed)
+            };
+            let _ = app.emit(
+                "mail-sync-progress",
+                MailSyncProgress {
+                    active: true,
+                    folder: folder.to_string(),
+                    folders_done,
+                    folders_total,
+                    folder_downloaded: done,
+                    folder_missing: missing,
+                    total_downloaded: total_dl,
+                    error: None,
+                },
+            );
+        },
+        |folder, stats, folders_done, folders_total| {
+            let _ = state.db.prune_folder_uids_not_in(folder, &stats.server_uids);
+            let _ = state
+                .db
+                .sync_mail_flags_from_server(folder, &stats.server_flags);
+            let _ = state
+                .db
+                .update_mail_folder_counts(folder, stats.total_count, stats.unread_count);
+            let _ = app.emit(
+                "mail-sync-progress",
+                MailSyncProgress {
+                    active: true,
+                    folder: folder.to_string(),
+                    folders_done,
+                    folders_total,
+                    folder_downloaded: stats.downloaded_count,
+                    folder_missing: stats.downloaded_count,
+                    total_downloaded: cumulative_downloaded.load(Ordering::Relaxed),
+                    error: None,
+                },
+            );
+        },
+    )
+    .await;
+
+    match res {
+        Ok(total) => {
+            let _ = app.emit(
+                "mail-sync-progress",
+                MailSyncProgress {
+                    active: false,
+                    folder: String::new(),
+                    folders_done: 0,
+                    folders_total: 0,
+                    folder_downloaded: 0,
+                    folder_missing: 0,
+                    total_downloaded: total,
+                    error: None,
+                },
+            );
+            Ok(total)
+        }
+        Err(err) => {
+            let _ = app.emit(
+                "mail-sync-progress",
+                MailSyncProgress {
+                    active: false,
+                    folder: String::new(),
+                    folders_done: 0,
+                    folders_total: 0,
+                    folder_downloaded: 0,
+                    folder_missing: 0,
+                    total_downloaded: cumulative_downloaded.load(Ordering::Relaxed),
+                    error: Some(err.clone()),
+                },
+            );
+            Err(err)
+        }
+    }
 }
 
 #[tauri::command]
@@ -1576,6 +1772,7 @@ pub fn run() {
                 update_status: Mutex::new(initial_update_status),
                 just_updated: Mutex::new(just_updated),
                 update_spawned_on_exit: AtomicBool::new(false),
+                mail_sync_in_progress: AtomicBool::new(false),
             });
 
             setup_tray(app)?;
@@ -1649,6 +1846,7 @@ pub fn run() {
             mail_get_account_info,
             mail_list_folders,
             mail_list_messages,
+            mail_sync_all,
             mail_get_message,
             mail_set_flags,
             mail_set_flags_batch,

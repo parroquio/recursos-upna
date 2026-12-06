@@ -252,93 +252,9 @@ pub async fn sync_folder_summaries(
     let mut summaries = Vec::with_capacity(fetches.len());
 
     for msg in &fetches {
-        let Some(uid) = msg.uid else {
-            continue;
-        };
-
-        let mut is_seen = false;
-        let mut is_flagged = false;
-        for flag in msg.flags() {
-            match flag {
-                async_imap::types::Flag::Seen => is_seen = true,
-                async_imap::types::Flag::Flagged => is_flagged = true,
-                _ => {}
-            }
+        if let Some(summary) = parse_summary_from_fetch(folder, msg, &parser) {
+            summaries.push(summary);
         }
-
-        let raw_header = msg.header().or_else(|| msg.body()).unwrap_or(&[]);
-        let parsed = parser.parse_headers(raw_header);
-
-        let (message_id, subject, from_addr, to_addr, cc_addr, date_raw, date_ts, has_attachments) =
-            if let Some(p) = parsed {
-                let msg_id = p.message_id().map(|s| s.to_string());
-                let subj = p
-                    .subject()
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "(Sin asunto)".to_string());
-                let from = format_address_list(p.from());
-                let to = format_address_list(p.to());
-                let cc = format_address_list(p.cc());
-                let (d_raw, d_ts) = if let Some(dt) = p.date() {
-                    let ts = dt.to_timestamp();
-                    let iso = chrono::DateTime::from_timestamp(ts, 0)
-                        .map(|c| c.to_rfc3339())
-                        .unwrap_or_else(|| dt.to_rfc3339());
-                    (Some(iso), ts)
-                } else if let Some(idt) = msg.internal_date() {
-                    (Some(idt.to_rfc3339()), idt.timestamp())
-                } else {
-                    (None, 0)
-                };
-
-                let has_att = p
-                    .content_type()
-                    .map(|ct| {
-                        ct.c_type.eq_ignore_ascii_case("multipart")
-                            && ct
-                                .c_subtype
-                                .as_deref()
-                                .map(|s| s.eq_ignore_ascii_case("mixed"))
-                                .unwrap_or(false)
-                    })
-                    .unwrap_or(false);
-
-                (msg_id, subj, from, to, cc, d_raw, d_ts, has_att)
-            } else {
-                let (d_raw, d_ts) = if let Some(idt) = msg.internal_date() {
-                    (Some(idt.to_rfc3339()), idt.timestamp())
-                } else {
-                    (None, 0)
-                };
-                (
-                    None,
-                    "(Sin asunto)".to_string(),
-                    String::new(),
-                    String::new(),
-                    String::new(),
-                    d_raw,
-                    d_ts,
-                    false,
-                )
-            };
-
-        summaries.push(MailSummary {
-            folder: folder.to_string(),
-            uid,
-            message_id,
-            subject,
-            from_addr,
-            to_addr,
-            cc_addr,
-            date_raw,
-            date_ts,
-            snippet: String::new(),
-            is_seen,
-            is_flagged,
-            has_attachments,
-            body_fetched: false,
-        });
     }
 
     let unread_count = match session.uid_search("UNSEEN").await {
@@ -349,6 +265,336 @@ pub async fn sync_folder_summaries(
     let _ = session.logout().await;
     summaries.sort_by(|a, b| b.date_ts.cmp(&a.date_ts).then_with(|| b.uid.cmp(&a.uid)));
     Ok((summaries, total, unread_count))
+}
+
+fn parse_summary_from_fetch(
+    folder: &str,
+    msg: &async_imap::types::Fetch,
+    parser: &MessageParser,
+) -> Option<MailSummary> {
+    let uid = msg.uid?;
+
+    let mut is_seen = false;
+    let mut is_flagged = false;
+    for flag in msg.flags() {
+        match flag {
+            async_imap::types::Flag::Seen => is_seen = true,
+            async_imap::types::Flag::Flagged => is_flagged = true,
+            _ => {}
+        }
+    }
+
+    let raw_header = msg.header().or_else(|| msg.body()).unwrap_or(&[]);
+    let parsed = parser.parse_headers(raw_header);
+
+    let (message_id, subject, from_addr, to_addr, cc_addr, date_raw, date_ts, has_attachments) =
+        if let Some(p) = parsed {
+            let msg_id = p.message_id().map(|s| s.to_string());
+            let subj = p
+                .subject()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "(Sin asunto)".to_string());
+            let from = format_address_list(p.from());
+            let to = format_address_list(p.to());
+            let cc = format_address_list(p.cc());
+            let (d_raw, d_ts) = if let Some(dt) = p.date() {
+                let ts = dt.to_timestamp();
+                let iso = chrono::DateTime::from_timestamp(ts, 0)
+                    .map(|c| c.to_rfc3339())
+                    .unwrap_or_else(|| dt.to_rfc3339());
+                (Some(iso), ts)
+            } else if let Some(idt) = msg.internal_date() {
+                (Some(idt.to_rfc3339()), idt.timestamp())
+            } else {
+                (None, 0)
+            };
+
+            let has_att = p
+                .content_type()
+                .map(|ct| {
+                    ct.c_type.eq_ignore_ascii_case("multipart")
+                        && ct
+                            .c_subtype
+                            .as_deref()
+                            .map(|s| s.eq_ignore_ascii_case("mixed"))
+                            .unwrap_or(false)
+                })
+                .unwrap_or(false);
+
+            (msg_id, subj, from, to, cc, d_raw, d_ts, has_att)
+        } else {
+            let (d_raw, d_ts) = if let Some(idt) = msg.internal_date() {
+                (Some(idt.to_rfc3339()), idt.timestamp())
+            } else {
+                (None, 0)
+            };
+            (
+                None,
+                "(Sin asunto)".to_string(),
+                String::new(),
+                String::new(),
+                String::new(),
+                d_raw,
+                d_ts,
+                false,
+            )
+        };
+
+    Some(MailSummary {
+        folder: folder.to_string(),
+        uid,
+        message_id,
+        subject,
+        from_addr,
+        to_addr,
+        cc_addr,
+        date_raw,
+        date_ts,
+        snippet: String::new(),
+        is_seen,
+        is_flagged,
+        has_attachments,
+        body_fetched: false,
+    })
+}
+
+fn format_uid_set_compact(uids: &[u32]) -> String {
+    if uids.is_empty() {
+        return String::new();
+    }
+    let mut sorted = uids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+
+    let mut parts = Vec::new();
+    let mut range_start = sorted[0];
+    let mut range_end = sorted[0];
+
+    for &uid in &sorted[1..] {
+        if uid == range_end + 1 {
+            range_end = uid;
+        } else {
+            if range_start == range_end {
+                parts.push(range_start.to_string());
+            } else {
+                parts.push(format!("{range_start}:{range_end}"));
+            }
+            range_start = uid;
+            range_end = uid;
+        }
+    }
+    if range_start == range_end {
+        parts.push(range_start.to_string());
+    } else {
+        parts.push(format!("{range_start}:{range_end}"));
+    }
+    parts.join(",")
+}
+
+pub struct FolderSyncStats {
+    pub total_count: u32,
+    pub unread_count: u32,
+    pub server_uids: std::collections::HashSet<u32>,
+    pub server_flags: Vec<(u32, bool, bool)>,
+    pub downloaded_count: usize,
+}
+
+async fn sync_folder_on_session<F>(
+    session: &mut ImapSession,
+    folder: &str,
+    cached_uids: &std::collections::HashSet<u32>,
+    mut on_batch: F,
+) -> Result<FolderSyncStats, String>
+where
+    F: FnMut(Vec<MailSummary>, usize, usize),
+{
+    let mailbox = session
+        .select(folder)
+        .await
+        .map_err(|e| format!("No se pudo abrir la carpeta '{folder}': {e}"))?;
+
+    let total = mailbox.exists;
+    if total == 0 {
+        return Ok(FolderSyncStats {
+            total_count: 0,
+            unread_count: 0,
+            server_uids: std::collections::HashSet::new(),
+            server_flags: Vec::new(),
+            downloaded_count: 0,
+        });
+    }
+
+    // Fetch all UIDs and FLAGS in a single lightweight pass
+    let meta_stream = session
+        .fetch("1:*", "(UID FLAGS)")
+        .await
+        .map_err(|e| format!("Error consultando UIDs de '{folder}': {e}"))?;
+    let meta_fetches: Vec<_> = meta_stream
+        .try_collect()
+        .await
+        .map_err(|e| format!("Error leyendo UIDs de '{folder}': {e}"))?;
+
+    let mut server_uids = std::collections::HashSet::with_capacity(meta_fetches.len());
+    let mut server_flags = Vec::with_capacity(meta_fetches.len());
+    let mut missing_uids = Vec::new();
+    let mut unread_count: u32 = 0;
+
+    for m in &meta_fetches {
+        let Some(uid) = m.uid else {
+            continue;
+        };
+        let mut is_seen = false;
+        let mut is_flagged = false;
+        for flag in m.flags() {
+            match flag {
+                async_imap::types::Flag::Seen => is_seen = true,
+                async_imap::types::Flag::Flagged => is_flagged = true,
+                _ => {}
+            }
+        }
+        if !is_seen {
+            unread_count += 1;
+        }
+        server_uids.insert(uid);
+        server_flags.push((uid, is_seen, is_flagged));
+        if !cached_uids.contains(&uid) {
+            missing_uids.push(uid);
+        }
+    }
+
+    // Download newest missing messages first in batches of 200
+    missing_uids.sort_unstable_by(|a, b| b.cmp(a));
+    let total_missing = missing_uids.len();
+    let mut downloaded_count = 0usize;
+    let parser = MessageParser::default();
+    let header_query = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT FROM TO CC DATE CONTENT-TYPE)])";
+
+    for chunk in missing_uids.chunks(200) {
+        let uid_set = format_uid_set_compact(chunk);
+        if uid_set.is_empty() {
+            continue;
+        }
+        let fetch_stream = session
+            .uid_fetch(&uid_set, header_query)
+            .await
+            .map_err(|e| format!("Error descargando cabeceras de '{folder}': {e}"))?;
+        let fetches: Vec<_> = fetch_stream
+            .try_collect()
+            .await
+            .map_err(|e| format!("Error leyendo mensajes de '{folder}': {e}"))?;
+
+        let mut batch = Vec::with_capacity(fetches.len());
+        for msg in &fetches {
+            if let Some(summary) = parse_summary_from_fetch(folder, msg, &parser) {
+                batch.push(summary);
+            }
+        }
+        downloaded_count += batch.len();
+        on_batch(batch, downloaded_count, total_missing);
+    }
+
+    Ok(FolderSyncStats {
+        total_count: server_uids.len() as u32,
+        unread_count,
+        server_uids,
+        server_flags,
+        downloaded_count,
+    })
+}
+
+pub async fn sync_folder_complete<F>(
+    username: &str,
+    password: &str,
+    folder: &str,
+    cached_uids: &std::collections::HashSet<u32>,
+    on_batch: F,
+) -> Result<FolderSyncStats, String>
+where
+    F: FnMut(Vec<MailSummary>, usize, usize),
+{
+    let mut session = connect_imap(username, password).await?;
+    let res = sync_folder_on_session(&mut session, folder, cached_uids, on_batch).await;
+    let _ = session.logout().await;
+    res
+}
+
+pub async fn sync_all_folders<G, B, D>(
+    username: &str,
+    password: &str,
+    mut get_cached_uids: G,
+    mut on_folders: impl FnMut(&[MailFolder]),
+    mut on_batch: B,
+    mut on_folder_done: D,
+) -> Result<usize, String>
+where
+    G: FnMut(&str) -> std::collections::HashSet<u32>,
+    B: FnMut(&str, Vec<MailSummary>, usize, usize, usize, usize),
+    D: FnMut(&str, FolderSyncStats, usize, usize),
+{
+    let mut session = connect_imap(username, password).await?;
+
+    let list_stream = session
+        .list(Some(""), Some("*"))
+        .await
+        .map_err(|e| format!("Error listando carpetas IMAP: {e}"))?;
+    let names: Vec<_> = list_stream
+        .try_collect()
+        .await
+        .map_err(|e| format!("Error leyendo carpetas IMAP: {e}"))?;
+
+    let mut folders = Vec::new();
+    for item in names {
+        let attrs: Vec<String> = item
+            .attributes()
+            .iter()
+            .map(|a| format!("{a:?}"))
+            .collect();
+        let attr_str = attrs.join(" ");
+        if attr_str.to_ascii_lowercase().contains("noselect") {
+            continue;
+        }
+        let name = item.name().to_string();
+        let delimiter = item.delimiter().map(|d| d.to_string());
+        let (total_count, unread_count) = match session.status(&name, "(MESSAGES UNSEEN)").await {
+            Ok(st) => (st.exists, st.unseen.unwrap_or(0)),
+            Err(_) => (0, 0),
+        };
+        folders.push(MailFolder {
+            name,
+            delimiter,
+            attributes: attr_str,
+            total_count,
+            unread_count,
+        });
+    }
+
+    folders.sort_by_key(folder_priority);
+    on_folders(&folders);
+
+    let total_folders = folders.len();
+    let mut total_downloaded = 0usize;
+
+    for (idx, f) in folders.iter().enumerate() {
+        let cached_uids = get_cached_uids(&f.name);
+        let folder_name = f.name.clone();
+        match sync_folder_on_session(&mut session, &folder_name, &cached_uids, |batch, done, missing| {
+            on_batch(&folder_name, batch, done, missing, idx, total_folders);
+        })
+        .await
+        {
+            Ok(stats) => {
+                total_downloaded += stats.downloaded_count;
+                on_folder_done(&folder_name, stats, idx + 1, total_folders);
+            }
+            Err(_) => {
+                // Skip unreadable/virtual folders without aborting the rest
+            }
+        }
+    }
+
+    let _ = session.logout().await;
+    Ok(total_downloaded)
 }
 
 fn parse_full_message(raw: &[u8]) -> Result<ParsedBody, String> {
