@@ -1,6 +1,6 @@
 # Recursos UPNA
 
-Aplicación de escritorio multiplataforma para estudiantes y personal de la **Universidad Pública de Navarra (UPNA)**, programada en **Rust + Tauri v2** (WebView2 en Windows, WKWebView en macOS y WebKitGTK en Linux).
+Aplicación de escritorio multiplataforma para estudiantes de la **Universidad Pública de Navarra (UPNA)**, programada en **Rust + Tauri v2** (WebView2 en Windows, WKWebView en macOS y WebKitGTK en Linux).
 
 Combina el acceso directo a los recursos de **MiAulario (WebDAV)** y un **cliente nativo de correo universitario (IMAP/SMTP)** en una interfaz ligera, sin dependencias de Node.js y con almacenamiento local cifrado.
 
