@@ -4,7 +4,7 @@ Cliente WebDAV de escritorio programado en **Rust + Tauri v2** (WebView2 en Wind
 
 ## Características principales
 
-- **WebDAV MiAulario**: Conexión directa mediante la plantilla `https://miaulario.unavarra.es/dav/[AÑO]_0_[CÓDIGO]_[IDIOMA]` con autenticación básica y año académico configurable.
+- **WebDAV MiAulario**: Conexión directa con autenticación básica.
 - **Catálogo integrado en SQLite**: Incluye las **3.501 asignaturas y 95 titulaciones** (Grados, Dobles Grados y Másteres) precargadas automáticamente.
 - **Visor integrado y apertura nativa**:
   - Vista previa integrada para **PDF, imágenes, vídeo, audio y texto/código**.
