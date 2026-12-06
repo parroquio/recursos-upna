@@ -154,6 +154,85 @@ function revokePreviewBlobs() {
   state.activeBlobUrls = [];
 }
 
+// --- Auto-Updater UI ---
+function renderUpdateStatus(status) {
+  if (!status) return;
+  const verEl = $("set-update-version");
+  const statusEl = $("set-update-status");
+  const checkBtn = $("btn-check-updates");
+  const applyBtn = $("btn-apply-update");
+  if (!verEl || !statusEl || !checkBtn || !applyBtn) return;
+
+  verEl.textContent = `v${status.current_version}`;
+  applyBtn.classList.add("hidden");
+  checkBtn.disabled = false;
+
+  switch (status.state) {
+    case "checking":
+      statusEl.textContent = "Buscando nuevas versiones en GitHub...";
+      checkBtn.disabled = true;
+      break;
+    case "downloading":
+      statusEl.textContent = `Nueva versión v${status.available_version} encontrada. Descargando silenciosamente en segundo plano...`;
+      checkBtn.disabled = true;
+      break;
+    case "ready":
+      statusEl.textContent = `Actualización v${status.available_version} descargada y lista. Se instalará automáticamente en el próximo reinicio.`;
+      applyBtn.classList.remove("hidden");
+      break;
+    case "up_to_date":
+      statusEl.textContent = `Tienes la última versión instalada (v${status.current_version}).`;
+      break;
+    case "error":
+      statusEl.textContent = status.error || "No se pudo comprobar si hay actualizaciones.";
+      break;
+    default:
+      statusEl.textContent = "Las actualizaciones se descargan silenciosamente en segundo plano y se aplican al reiniciar.";
+      break;
+  }
+}
+
+function showJustUpdatedModal(info) {
+  if (!info) return;
+  const modal = $("app-updated-modal");
+  $("updated-prev-version").textContent = `v${info.previous_version}`;
+  $("updated-new-version").textContent = `v${info.current_version}`;
+
+  const notesWrap = $("updated-notes-wrap");
+  const notesText = $("updated-notes-text");
+  const cleanNotes = (info.release_notes || "").trim();
+  if (cleanNotes) {
+    notesText.textContent = cleanNotes;
+    notesWrap.classList.remove("hidden");
+  } else {
+    notesWrap.classList.add("hidden");
+  }
+
+  modal.classList.remove("hidden");
+}
+
+async function initUpdaterUi() {
+  try {
+    const status = await invoke("get_update_status");
+    renderUpdateStatus(status);
+  } catch (_) {}
+
+  try {
+    if (window.__TAURI__?.event?.listen) {
+      await window.__TAURI__.event.listen("update-status-changed", (event) => {
+        renderUpdateStatus(event.payload);
+      });
+    }
+  } catch (_) {}
+
+  try {
+    const justUpdated = await invoke("consume_just_updated");
+    if (justUpdated) {
+      showJustUpdatedModal(justUpdated);
+    }
+  } catch (_) {}
+}
+
 // --- Initialization ---
 async function init() {
   bindEvents();
@@ -170,6 +249,7 @@ async function init() {
     } else {
       showLogin();
     }
+    initUpdaterUi();
   } catch (err) {
     showLogin();
     showToast(`Error iniciando aplicación: ${err}`, "error");
@@ -947,6 +1027,32 @@ function bindEvents() {
   };
   $("btn-test-notif-settings").addEventListener("click", testNotif);
 
+  $("btn-check-updates").addEventListener("click", async () => {
+    try {
+      const status = await invoke("check_for_updates");
+      renderUpdateStatus(status);
+      if (status.state === "ready") {
+        showToast(`Actualización v${status.available_version} descargada y lista para el próximo reinicio`, "success");
+      } else if (status.state === "up_to_date") {
+        showToast("Ya tienes la última versión instalada", "success");
+      }
+    } catch (err) {
+      showToast(String(err), "error");
+    }
+  });
+
+  $("btn-apply-update").addEventListener("click", async () => {
+    try {
+      await invoke("restart_and_apply_update");
+    } catch (err) {
+      showToast(String(err), "error");
+    }
+  });
+
+  $("btn-updated-close").addEventListener("click", () => {
+    $("app-updated-modal").classList.add("hidden");
+  });
+
   // Mail UI events
   bindMailEvents();
 }
@@ -1081,20 +1187,53 @@ function ensureMailProfileConfigured() {
     const form = $("mail-onboarding-form");
     const firstInput = $("onboard-first-name");
     const lastInput = $("onboard-last-name");
-    const roleSelect = $("onboard-role");
+    const roleRadios = Array.from(form.querySelectorAll('input[name="onboard-role"]'));
+    const previewEl = $("onboard-mail-preview");
     const saveBtn = $("btn-onboard-save");
+
+    const getSelectedDomain = () => {
+      const checked = roleRadios.find((r) => r.checked);
+      return checked ? checked.value : "e.unavarra.es";
+    };
+
+    const updateOnboardPreview = () => {
+      const rawUser = (state.settings?.username || "").trim();
+      const localPart = rawUser.split("@")[0].trim() || "usuario";
+      const domain = getSelectedDomain();
+      const f = firstInput.value.trim();
+      const l = lastInput.value.trim();
+      const fullName = `${f} ${l}`.trim();
+      const email = `${localPart}@${domain}`;
+      previewEl.textContent = fullName ? `${fullName} <${email}>` : email;
+    };
 
     firstInput.value = first;
     lastInput.value = last;
-    roleSelect.value = state.settings?.mail_domain === "unavarra.es" ? "unavarra.es" : "e.unavarra.es";
+    const initialDomain = state.settings?.mail_domain === "unavarra.es" ? "unavarra.es" : "e.unavarra.es";
+    roleRadios.forEach((r) => {
+      r.checked = r.value === initialDomain;
+    });
+    updateOnboardPreview();
+
+    firstInput.addEventListener("input", updateOnboardPreview);
+    lastInput.addEventListener("input", updateOnboardPreview);
+    roleRadios.forEach((r) => r.addEventListener("change", updateOnboardPreview));
+
     modal.classList.remove("hidden");
     firstInput.focus();
+
+    const cleanup = () => {
+      firstInput.removeEventListener("input", updateOnboardPreview);
+      lastInput.removeEventListener("input", updateOnboardPreview);
+      roleRadios.forEach((r) => r.removeEventListener("change", updateOnboardPreview));
+      form.removeEventListener("submit", onSubmit);
+    };
 
     const onSubmit = async (e) => {
       e.preventDefault();
       const newFirst = firstInput.value.trim();
       const newLast = lastInput.value.trim();
-      const newDomain = roleSelect.value;
+      const newDomain = getSelectedDomain();
       if (!newFirst || !newLast) return;
 
       saveBtn.disabled = true;
@@ -1115,13 +1254,13 @@ function ensureMailProfileConfigured() {
         $("set-mail-domain").value = updated.mail_domain === "unavarra.es" ? "unavarra.es" : "e.unavarra.es";
         updateMailSettingsPreview();
         modal.classList.add("hidden");
-        form.removeEventListener("submit", onSubmit);
+        cleanup();
         resolve();
       } catch (err) {
         showToast(String(err), "error");
       } finally {
         saveBtn.disabled = false;
-        saveBtn.textContent = "Guardar y continuar";
+        saveBtn.textContent = "Guardar y entrar al correo";
       }
     };
 

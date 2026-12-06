@@ -467,6 +467,20 @@
               <button id="btn-save-settings" type="button" class="btn btn-primary">Guardar cambios</button>
             </div>
           </section>
+
+          <section class="card">
+            <div class="update-card-header">
+              <h3>Actualizaciones</h3>
+              <span id="set-update-version" class="badge">v1.0.1</span>
+            </div>
+            <p id="set-update-status" class="muted update-status-text">
+              Las actualizaciones se descargan silenciosamente en segundo plano y se aplican al reiniciar.
+            </p>
+            <div class="settings-actions">
+              <button id="btn-check-updates" type="button" class="btn btn-secondary">Buscar actualizaciones</button>
+              <button id="btn-apply-update" type="button" class="btn btn-primary hidden">Reiniciar y actualizar ahora</button>
+            </div>
+          </section>
         </div>
       </div>
     </main>
@@ -546,36 +560,99 @@
   </div>
 
   <!-- MAIL ONBOARDING MODAL -->
-  <div id="mail-onboarding-modal" class="modal-backdrop hidden">
-    <div class="modal-dialog" style="max-width: 440px;">
-      <header class="preview-header">
-        <div class="preview-title-wrap">
+  <div id="mail-onboarding-modal" class="modal-overlay hidden">
+    <div class="onboarding-dialog">
+      <div class="onboarding-header">
+        <div class="onboarding-icon">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="4" width="20" height="16" rx="2"/>
+            <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+          </svg>
+        </div>
+        <div>
           <h3>Configura tu correo universitario</h3>
+          <p class="onboarding-subtitle">Completa estos datos una sola vez para firmar tus envíos con el remitente correcto.</p>
         </div>
-      </header>
-      <form id="mail-onboarding-form" class="compose-form">
-        <p class="muted" style="margin: 0 0 12px 0;">
-          Para enviar correos correctamente necesitamos saber tu nombre, apellidos y si eres estudiante o profesor/personal.
-        </p>
+      </div>
+
+      <form id="mail-onboarding-form" class="onboarding-body">
+        <div class="field-grid-2">
+          <div class="field">
+            <label for="onboard-first-name">Nombre</label>
+            <input id="onboard-first-name" type="text" placeholder="Ej: Ana" autocomplete="given-name" required />
+          </div>
+          <div class="field">
+            <label for="onboard-last-name">Apellidos</label>
+            <input id="onboard-last-name" type="text" placeholder="Ej: García López" autocomplete="family-name" required />
+          </div>
+        </div>
+
         <div class="field">
-          <label for="onboard-first-name">Nombre</label>
-          <input id="onboard-first-name" type="text" placeholder="Ej: Ana" required />
+          <label>¿Cuál es tu perfil en la UPNA?</label>
+          <div class="role-picker" role="radiogroup" aria-label="Perfil universitario">
+            <label class="role-option">
+              <input type="radio" name="onboard-role" value="e.unavarra.es" checked />
+              <span class="role-option-card">
+                <span class="role-option-title">Estudiante</span>
+                <span class="role-option-domain">@e.unavarra.es</span>
+              </span>
+            </label>
+            <label class="role-option">
+              <input type="radio" name="onboard-role" value="unavarra.es" />
+              <span class="role-option-card">
+                <span class="role-option-title">Profesor / Personal</span>
+                <span class="role-option-domain">@unavarra.es</span>
+              </span>
+            </label>
+          </div>
         </div>
-        <div class="field">
-          <label for="onboard-last-name">Apellidos</label>
-          <input id="onboard-last-name" type="text" placeholder="Ej: García López" required />
+
+        <div class="mail-preview-box">
+          <span class="mail-preview-label">Remitente al enviar</span>
+          <strong id="onboard-mail-preview">—</strong>
         </div>
-        <div class="field">
-          <label for="onboard-role">Perfil</label>
-          <select id="onboard-role" required>
-            <option value="e.unavarra.es">Estudiante (@e.unavarra.es)</option>
-            <option value="unavarra.es">Profesor / Personal (@unavarra.es)</option>
-          </select>
-        </div>
+
         <div class="dialog-footer">
-          <button id="btn-onboard-save" type="submit" class="btn btn-primary">Guardar y continuar</button>
+          <button id="btn-onboard-save" type="submit" class="btn btn-primary btn-full">Guardar y entrar al correo</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- APP UPDATED MODAL -->
+  <div id="app-updated-modal" class="modal-overlay hidden">
+    <div class="onboarding-dialog update-dialog">
+      <div class="onboarding-header">
+        <div class="onboarding-icon update-icon-success">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 6 9 17l-5-5"/>
+          </svg>
+        </div>
+        <div>
+          <h3>Se ha actualizado la app</h3>
+          <p class="onboarding-subtitle">Recursos UPNA se ha actualizado automáticamente a la última versión.</p>
+        </div>
+      </div>
+
+      <div class="onboarding-body">
+        <div class="update-version-banner">
+          <span class="update-version-label">Nueva versión instalada</span>
+          <div class="update-version-pills">
+            <span id="updated-prev-version" class="update-pill-muted">v1.0.0</span>
+            <span class="muted">→</span>
+            <span id="updated-new-version" class="update-pill-new">v1.0.1</span>
+          </div>
+        </div>
+
+        <div id="updated-notes-wrap" class="update-notes-box hidden">
+          <span class="mail-preview-label">Novedades</span>
+          <p id="updated-notes-text" class="update-notes-text"></p>
+        </div>
+
+        <div class="dialog-footer">
+          <button id="btn-updated-close" type="button" class="btn btn-primary btn-full">Entendido</button>
+        </div>
+      </div>
     </div>
   </div>
 

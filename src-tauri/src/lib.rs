@@ -1,6 +1,7 @@
 mod crypto;
 mod db;
 mod mail;
+mod updater;
 mod webdav;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -8,14 +9,16 @@ use chrono::Datelike;
 use db::{Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, UserSettings};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::SystemTime;
 use tauri::{
     image::Image,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, State, WindowEvent,
+    AppHandle, Emitter, Manager, State, WindowEvent,
 };
+use updater::{JustUpdatedInfo, StartupAction, UpdateStatus};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_dialog::DialogExt;
 #[cfg(not(target_os = "windows"))]
@@ -103,6 +106,12 @@ struct AppState {
     session_creds: Mutex<Option<(String, String)>>,
     /// Academic year resolved from roa.es for the current session
     cached_academic_year: Mutex<Option<i32>>,
+    /// Live status of the silent GitHub auto-updater
+    update_status: Mutex<UpdateStatus>,
+    /// Populated once after the app starts on a newly updated version
+    just_updated: Mutex<Option<JustUpdatedInfo>>,
+    /// Guards against spawning the installer twice on exit
+    update_spawned_on_exit: AtomicBool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1328,9 +1337,47 @@ fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+#[tauri::command]
+fn get_update_status(state: State<'_, AppState>) -> UpdateStatus {
+    state.update_status.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn consume_just_updated(state: State<'_, AppState>) -> Option<JustUpdatedInfo> {
+    state.just_updated.lock().unwrap().take()
+}
+
+#[tauri::command]
+async fn check_for_updates(app: AppHandle, state: State<'_, AppState>) -> Result<UpdateStatus, String> {
+    let data_dir = state.db.app_data_dir().to_path_buf();
+    let app_clone = app.clone();
+    let status = updater::check_and_download_update(&data_dir, move |st| {
+        if let Some(s) = app_clone.try_state::<AppState>() {
+            *s.update_status.lock().unwrap() = st.clone();
+        }
+        let _ = app_clone.emit("update-status-changed", &st);
+    })
+    .await;
+    Ok(status)
+}
+
+#[tauri::command]
+fn restart_and_apply_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+    if state.update_spawned_on_exit.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    if updater::apply_pending_update_if_ready(state.db.app_data_dir(), true) {
+        app.exit(0);
+        Ok(())
+    } else {
+        state.update_spawned_on_exit.store(false, Ordering::SeqCst);
+        Err("No hay ninguna actualización descargada lista para instalar.".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !args.iter().any(|a| a == "--minimized") {
                 if let Some(window) = app.get_webview_window("main") {
@@ -1352,6 +1399,16 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .expect("No se pudo resolver el directorio de datos");
+
+            let just_updated = match updater::handle_startup(&app_data_dir) {
+                StartupAction::ExitForUpdate => {
+                    std::process::exit(0);
+                }
+                StartupAction::Continue(info) => info,
+            };
+
+            let initial_update_status =
+                updater::get_staged_status(&app_data_dir).unwrap_or_default();
 
             #[cfg(target_os = "windows")]
             register_windows_aumid(&app_data_dir);
@@ -1384,6 +1441,9 @@ pub fn run() {
                 db,
                 session_creds: Mutex::new(None),
                 cached_academic_year: Mutex::new(None),
+                update_status: Mutex::new(initial_update_status),
+                just_updated: Mutex::new(just_updated),
+                update_spawned_on_exit: AtomicBool::new(false),
             });
 
             setup_tray(app)?;
@@ -1393,6 +1453,25 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+
+            // Silent background update checker (5s after start, then every 3 hours)
+            let bg_handle = app.handle().clone();
+            let bg_data_dir = app_data_dir.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                loop {
+                    let emit_handle = bg_handle.clone();
+                    let _ = updater::check_and_download_update(&bg_data_dir, move |st| {
+                        if let Some(s) = emit_handle.try_state::<AppState>() {
+                            *s.update_status.lock().unwrap() = st.clone();
+                        }
+                        let _ = emit_handle.emit("update-status-changed", &st);
+                    })
+                    .await;
+                    tokio::time::sleep(std::time::Duration::from_secs(3 * 60 * 60)).await;
+                }
+            });
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1444,9 +1523,23 @@ pub fn run() {
             mail_pick_attachments,
             mail_send_message,
             mail_check_new,
+            get_update_status,
+            consume_just_updated,
+            check_for_updates,
+            restart_and_apply_update,
         ])
-        .run(tauri::generate_context!())
-        .expect("Error ejecutando Recursos UPNA");
+        .build(tauri::generate_context!())
+        .expect("Error construyendo Recursos UPNA");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(state) = app_handle.try_state::<AppState>() {
+                if !state.update_spawned_on_exit.swap(true, Ordering::SeqCst) {
+                    updater::apply_pending_update_if_ready(state.db.app_data_dir(), false);
+                }
+            }
+        }
+    });
 }
 
 #[cfg(test)]
