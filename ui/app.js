@@ -11,12 +11,19 @@ const state = {
   fileSort: { key: "name", dir: "asc" },
   activePreview: null,
   activeBlobUrls: [],
+  imageZoomCleanup: null,
   mail: {
     initialized: false,
     account: null,
     folders: [],
     activeFolder: "INBOX",
     messages: [],
+    totalCount: 0,
+    hasMore: false,
+    loadingMore: false,
+    pageSize: 50,
+    selectedUids: new Set(),
+    lastSelectedUid: null,
     activeMessage: null,
     unreadOnly: false,
     composeAttachments: [],
@@ -84,6 +91,21 @@ const SVG_ICONS = {
   mail: `<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>`,
   mailOpen: `<path d="M21.2 8.4c.5.38.8.97.8 1.6v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 .8-1.6l8-6a2 2 0 0 1 2.4 0l8 6Z"/><path d="m22 10-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 10"/>`,
   x: `<path d="M18 6 6 18"/><path d="m6 6 12 12"/>`,
+  eye: `<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>`,
+  externalLink: `<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>`,
+  download: `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>`,
+  copy: `<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>`,
+  folderPlus: `<path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>`,
+  folderMove: `<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><path d="M12 11v6"/><path d="m15 14-3 3-3-3"/>`,
+  edit: `<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>`,
+  refresh: `<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>`,
+  reply: `<polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/>`,
+  replyAll: `<polyline points="7 17 2 12 7 7"/><polyline points="12 17 7 12 12 7"/><path d="M22 18v-2a4 4 0 0 0-4-4H7"/>`,
+  forward: `<polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/>`,
+  checkSquare: `<polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>`,
+  zoomIn: `<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>`,
+  zoomOut: `<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/>`,
+  rotateCcw: `<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>`,
 };
 
 function svgIcon(name, size = 16, cls = "") {
@@ -152,6 +174,230 @@ function revokePreviewBlobs() {
     URL.revokeObjectURL(url);
   }
   state.activeBlobUrls = [];
+}
+
+// ==========================================
+// CUSTOM CONTEXT MENU & PROMPT MODAL
+// ==========================================
+
+function hideContextMenu() {
+  const menu = $("custom-context-menu");
+  if (!menu) return;
+  menu.classList.add("hidden");
+  menu.innerHTML = "";
+}
+
+function buildContextMenuNodes(container, items) {
+  for (const item of items) {
+    if (!item) continue;
+    if (item.type === "separator") {
+      const sep = document.createElement("div");
+      sep.className = "context-menu-sep";
+      container.appendChild(sep);
+      continue;
+    }
+    if (item.type === "header") {
+      const hdr = document.createElement("div");
+      hdr.className = "context-menu-header";
+      hdr.textContent = item.label || "";
+      container.appendChild(hdr);
+      continue;
+    }
+
+    if (item.submenu && item.submenu.length > 0) {
+      const wrap = document.createElement("div");
+      wrap.className = "context-menu-subwrap";
+
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "context-menu-item";
+      if (item.disabled) btn.disabled = true;
+      btn.innerHTML = `
+        <span class="context-menu-item-icon">${item.icon ? svgIcon(item.icon, 15) : ""}</span>
+        <span class="context-menu-item-label">${escapeHtml(item.label)}</span>
+        <span class="context-menu-item-arrow">▸</span>
+      `;
+
+      const sub = document.createElement("div");
+      sub.className = "context-submenu";
+      buildContextMenuNodes(sub, item.submenu);
+
+      wrap.addEventListener("mouseenter", () => {
+        const rect = wrap.getBoundingClientRect();
+        sub.classList.remove("flip-left", "flip-up");
+        if (rect.right + 230 > window.innerWidth) {
+          sub.classList.add("flip-left");
+        }
+        if (rect.top + 280 > window.innerHeight) {
+          sub.classList.add("flip-up");
+        }
+      });
+
+      wrap.append(btn, sub);
+      container.appendChild(wrap);
+      continue;
+    }
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "context-menu-item" + (item.danger ? " danger" : "");
+    if (item.disabled) btn.disabled = true;
+    btn.innerHTML = `
+      <span class="context-menu-item-icon">${item.icon ? svgIcon(item.icon, 15) : ""}</span>
+      <span class="context-menu-item-label">${escapeHtml(item.label)}</span>
+    `;
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      hideContextMenu();
+      if (typeof item.action === "function") {
+        item.action();
+      }
+    });
+    container.appendChild(btn);
+  }
+}
+
+function showContextMenu(x, y, items, headerText = null) {
+  const menu = $("custom-context-menu");
+  if (!menu) return;
+  const fullItems = headerText
+    ? [{ type: "header", label: headerText }, { type: "separator" }, ...items]
+    : items;
+
+  menu.innerHTML = "";
+  buildContextMenuNodes(menu, fullItems);
+  menu.classList.remove("hidden");
+
+  // Position and clamp to viewport
+  menu.style.left = "0px";
+  menu.style.top = "0px";
+  const rect = menu.getBoundingClientRect();
+  const pad = 8;
+  let left = x;
+  let top = y;
+  if (left + rect.width > window.innerWidth - pad) {
+    left = Math.max(pad, window.innerWidth - rect.width - pad);
+  }
+  if (top + rect.height > window.innerHeight - pad) {
+    top = Math.max(pad, window.innerHeight - rect.height - pad);
+  }
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function openCustomContextMenu(event, items, headerText = null) {
+  event.preventDefault();
+  event.stopPropagation();
+  showContextMenu(event.clientX, event.clientY, items, headerText);
+}
+
+function copyTextToClipboard(text, toastMsg = "Copiado al portapapeles") {
+  if (!text) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard
+      .writeText(text)
+      .then(() => showToast(toastMsg, "success"))
+      .catch(() => showToast("No se pudo copiar al portapapeles", "error"));
+  }
+}
+
+function openPromptModal({
+  title = "Acción",
+  message = "",
+  label = "Nombre",
+  placeholder = "",
+  defaultValue = "",
+  confirmText = "Aceptar",
+  danger = false,
+  inputMode = true,
+} = {}) {
+  return new Promise((resolve) => {
+    const modal = $("app-prompt-modal");
+    const form = $("app-prompt-form");
+    const titleEl = $("prompt-modal-title");
+    const msgEl = $("prompt-modal-message");
+    const inputWrap = $("prompt-modal-input-wrap");
+    const labelEl = $("prompt-modal-label");
+    const inputEl = $("prompt-modal-input");
+    const confirmBtn = $("btn-prompt-confirm");
+    const cancelBtn = $("btn-prompt-cancel");
+    const closeBtn = $("btn-prompt-close");
+
+    titleEl.textContent = title;
+    confirmBtn.textContent = confirmText;
+    confirmBtn.className = danger ? "btn btn-primary" : "btn btn-primary";
+    if (danger) {
+      confirmBtn.style.background = "var(--danger)";
+    } else {
+      confirmBtn.style.background = "";
+    }
+
+    if (message) {
+      msgEl.textContent = message;
+      msgEl.classList.remove("hidden");
+    } else {
+      msgEl.classList.add("hidden");
+    }
+
+    if (inputMode) {
+      inputWrap.classList.remove("hidden");
+      labelEl.textContent = label;
+      inputEl.placeholder = placeholder;
+      inputEl.value = defaultValue;
+      inputEl.required = true;
+    } else {
+      inputWrap.classList.add("hidden");
+      inputEl.required = false;
+    }
+
+    modal.classList.remove("hidden");
+    if (inputMode) {
+      setTimeout(() => {
+        inputEl.focus();
+        inputEl.select();
+      }, 20);
+    } else {
+      setTimeout(() => confirmBtn.focus(), 20);
+    }
+
+    const cleanup = (result) => {
+      modal.classList.add("hidden");
+      confirmBtn.style.background = "";
+      form.removeEventListener("submit", onSubmit);
+      cancelBtn.removeEventListener("click", onCancel);
+      closeBtn.removeEventListener("click", onCancel);
+      modal.removeEventListener("click", onBackdrop);
+      document.removeEventListener("keydown", onKey);
+      resolve(result);
+    };
+
+    const onSubmit = (e) => {
+      e.preventDefault();
+      if (inputMode) {
+        const val = inputEl.value.trim();
+        if (!val) return;
+        cleanup(val);
+      } else {
+        cleanup(true);
+      }
+    };
+    const onCancel = () => cleanup(inputMode ? null : false);
+    const onBackdrop = (e) => {
+      if (e.target === modal) onCancel();
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onCancel();
+      }
+    };
+
+    form.addEventListener("submit", onSubmit);
+    cancelBtn.addEventListener("click", onCancel);
+    closeBtn.addEventListener("click", onCancel);
+    modal.addEventListener("click", onBackdrop);
+    document.addEventListener("keydown", onKey, true);
+  });
 }
 
 // --- Auto-Updater UI ---
@@ -535,6 +781,91 @@ function renderFilesTable() {
 
     actTd.appendChild(acts);
     tr.append(nameTd, typeTd, sizeTd, dateTd, actTd);
+
+    tr.addEventListener("contextmenu", (e) => {
+      if (item.is_dir) {
+        openCustomContextMenu(
+          e,
+          [
+            {
+              label: "Abrir carpeta",
+              icon: "folder",
+              action: () => loadDirectory(item.rel_path),
+            },
+            {
+              label: "Descargar carpeta...",
+              icon: "download",
+              action: () => downloadFolder(item.rel_path, item.name),
+            },
+            { type: "separator" },
+            {
+              label: "Copiar nombre",
+              icon: "copy",
+              action: () => copyTextToClipboard(item.name, "Nombre copiado"),
+            },
+          ],
+          item.name
+        );
+      } else {
+        const msFile = isMicrosoftFile(item);
+        const menuItems = msFile
+          ? [
+              {
+                label: "Abrir en la aplicación",
+                icon: "externalLink",
+                action: () => openExternalFile(item),
+              },
+              { type: "separator" },
+              {
+                label: "Guardar archivo como...",
+                icon: "download",
+                action: () => downloadFile(item.rel_path, item.name, true),
+              },
+              {
+                label: "Guardar en carpeta de descargas",
+                icon: "download",
+                action: () => downloadFile(item.rel_path, item.name, false),
+              },
+              { type: "separator" },
+              {
+                label: "Copiar nombre",
+                icon: "copy",
+                action: () => copyTextToClipboard(item.name, "Nombre copiado"),
+              },
+            ]
+          : [
+              {
+                label: "Abrir",
+                icon: "eye",
+                action: () => openPreview(item),
+              },
+              {
+                label: "Abrir en la aplicación",
+                icon: "externalLink",
+                action: () => openExternalFile(item),
+              },
+              { type: "separator" },
+              {
+                label: "Guardar archivo como...",
+                icon: "download",
+                action: () => downloadFile(item.rel_path, item.name, true),
+              },
+              {
+                label: "Guardar en carpeta de descargas",
+                icon: "download",
+                action: () => downloadFile(item.rel_path, item.name, false),
+              },
+              { type: "separator" },
+              {
+                label: "Copiar nombre",
+                icon: "copy",
+                action: () => copyTextToClipboard(item.name, "Nombre copiado"),
+              },
+            ];
+        openCustomContextMenu(e, menuItems, item.name);
+      }
+    });
+
     tbody.appendChild(tr);
   }
 }
@@ -657,9 +988,9 @@ async function renderPreviewContent(payload) {
     return;
   }
 
-  // 2. Images
+  // 2. Images (with interactive zoom & pan)
   if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"].includes(ext)) {
-    body.innerHTML = `<div class="preview-media-wrap"><img src="${blobUrl}" alt="${payload.file_name}" /></div>`;
+    renderZoomableImagePreview(body, blobUrl, payload);
     return;
   }
 
@@ -703,7 +1034,185 @@ async function renderPreviewContent(payload) {
   </div>`;
 }
 
+function renderZoomableImagePreview(body, blobUrl, payload) {
+  if (state.imageZoomCleanup) {
+    state.imageZoomCleanup();
+    state.imageZoomCleanup = null;
+  }
+
+  const stage = document.createElement("div");
+  stage.className = "image-viewer-stage";
+
+  const img = document.createElement("img");
+  img.className = "image-viewer-img";
+  img.src = blobUrl;
+  img.alt = payload.file_name || "Imagen";
+  img.draggable = false;
+
+  const controls = document.createElement("div");
+  controls.className = "image-zoom-controls";
+  controls.innerHTML = `
+    <button type="button" class="zoom-btn" data-zoom="out" title="Alejar (-)">${svgIcon("zoomOut", 15)}</button>
+    <button type="button" class="zoom-level-btn" data-zoom="reset" title="Restablecer zoom (0)">100%</button>
+    <button type="button" class="zoom-btn" data-zoom="in" title="Acercar (+)">${svgIcon("zoomIn", 15)}</button>
+    <button type="button" class="zoom-btn" data-zoom="reset" title="Ajustar a la ventana (0)">${svgIcon("rotateCcw", 14)}</button>
+  `;
+
+  stage.append(img, controls);
+  body.appendChild(stage);
+
+  let scale = 1;
+  let tx = 0;
+  let ty = 0;
+  let isPanning = false;
+  let panStartX = 0;
+  let panStartY = 0;
+  const MIN_SCALE = 0.25;
+  const MAX_SCALE = 6;
+
+  const levelBtn = controls.querySelector(".zoom-level-btn");
+
+  const applyTransform = () => {
+    if (scale <= 1) {
+      tx = 0;
+      ty = 0;
+    }
+    img.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+    levelBtn.textContent = `${Math.round(scale * 100)}%`;
+    stage.classList.toggle("is-zoomed", scale > 1);
+  };
+
+  const setZoom = (nextScale) => {
+    scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, nextScale));
+    applyTransform();
+  };
+
+  const zoomIn = () => setZoom(scale * 1.25);
+  const zoomOut = () => setZoom(scale / 1.25);
+  const resetZoom = () => {
+    scale = 1;
+    tx = 0;
+    ty = 0;
+    applyTransform();
+  };
+
+  controls.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const btn = e.target.closest("[data-zoom]");
+    if (!btn) return;
+    const action = btn.dataset.zoom;
+    if (action === "in") zoomIn();
+    else if (action === "out") zoomOut();
+    else resetZoom();
+  });
+
+  stage.addEventListener(
+    "wheel",
+    (e) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      setZoom(scale * factor);
+    },
+    { passive: false }
+  );
+
+  stage.addEventListener("dblclick", (e) => {
+    if (e.target.closest(".image-zoom-controls")) return;
+    if (scale > 1.05) {
+      resetZoom();
+    } else {
+      setZoom(2.2);
+    }
+  });
+
+  stage.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || e.target.closest(".image-zoom-controls")) return;
+    if (scale <= 1) {
+      zoomIn();
+      return;
+    }
+    isPanning = true;
+    panStartX = e.clientX - tx;
+    panStartY = e.clientY - ty;
+    stage.classList.add("is-panning");
+  });
+
+  const onMouseMove = (e) => {
+    if (!isPanning) return;
+    tx = e.clientX - panStartX;
+    ty = e.clientY - panStartY;
+    applyTransform();
+  };
+
+  const onMouseUp = () => {
+    if (!isPanning) return;
+    isPanning = false;
+    stage.classList.remove("is-panning");
+  };
+
+  const onKeyDown = (e) => {
+    if ($("preview-modal").classList.contains("hidden")) return;
+    if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      zoomIn();
+    } else if (e.key === "-") {
+      e.preventDefault();
+      zoomOut();
+    } else if (e.key === "0") {
+      e.preventDefault();
+      resetZoom();
+    }
+  };
+
+  stage.addEventListener("contextmenu", (e) => {
+    openCustomContextMenu(
+      e,
+      [
+        { label: "Acercar (+)", icon: "zoomIn", action: zoomIn },
+        { label: "Alejar (-)", icon: "zoomOut", action: zoomOut },
+        { label: "Restablecer zoom (100%)", icon: "rotateCcw", action: resetZoom },
+        { type: "separator" },
+        {
+          label: "Abrir en la aplicación",
+          icon: "externalLink",
+          action: () => {
+            if (state.activePreview?.local_path) {
+              invoke("open_local_file", { path: state.activePreview.local_path }).catch((err) =>
+                showToast(String(err), "error")
+              );
+            }
+          },
+        },
+        {
+          label: "Guardar imagen como...",
+          icon: "download",
+          action: () => {
+            if (state.activePreview) {
+              downloadFile(state.activePreview.relPath, state.activePreview.file_name, true);
+            }
+          },
+        },
+      ],
+      payload.file_name
+    );
+  });
+
+  window.addEventListener("mousemove", onMouseMove);
+  window.addEventListener("mouseup", onMouseUp);
+  window.addEventListener("keydown", onKeyDown);
+
+  state.imageZoomCleanup = () => {
+    window.removeEventListener("mousemove", onMouseMove);
+    window.removeEventListener("mouseup", onMouseUp);
+    window.removeEventListener("keydown", onKeyDown);
+  };
+}
+
 function closePreview() {
+  if (state.imageZoomCleanup) {
+    state.imageZoomCleanup();
+    state.imageZoomCleanup = null;
+  }
   $("preview-modal").classList.add("hidden");
   $("preview-body").innerHTML = "";
   state.activePreview = null;
@@ -901,6 +1410,10 @@ function bindEvents() {
     state.mail.messages = [];
     state.mail.folders = [];
     state.mail.activeMessage = null;
+    state.mail.selectedUids.clear();
+    state.mail.lastSelectedUid = null;
+    state.mail.hasMore = false;
+    state.mail.totalCount = 0;
     updateMailRailBadge(0);
     showLogin();
   });
@@ -938,13 +1451,111 @@ function bindEvents() {
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (!$("preview-modal").classList.contains("hidden")) {
+      if (!$("custom-context-menu").classList.contains("hidden")) {
+        hideContextMenu();
+      } else if (!$("preview-modal").classList.contains("hidden")) {
         closePreview();
       } else if (!$("mail-compose-modal").classList.contains("hidden")) {
         closeComposeModal();
       }
     }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      const tag = (document.activeElement?.tagName || "").toLowerCase();
+      const isEditable = tag === "input" || tag === "textarea" || document.activeElement?.isContentEditable;
+      if (!isEditable && $("view-mail").classList.contains("active")) {
+        e.preventDefault();
+        selectAllVisibleMail();
+      }
+    }
   });
+
+  // Global WebView context menu blocker + custom text menu fallback
+  document.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    const target = e.target;
+    const isInput =
+      target &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA") &&
+      !["checkbox", "radio", "button", "submit"].includes((target.type || "").toLowerCase());
+
+    if (isInput) {
+      const hasSel = target.selectionStart !== target.selectionEnd;
+      const selectedText = hasSel ? target.value.slice(target.selectionStart, target.selectionEnd) : "";
+      showContextMenu(e.clientX, e.clientY, [
+        {
+          label: "Copiar",
+          icon: "copy",
+          disabled: !hasSel,
+          action: () => copyTextToClipboard(selectedText, "Texto copiado"),
+        },
+        {
+          label: "Cortar",
+          icon: "copy",
+          disabled: !hasSel || target.readOnly || target.disabled,
+          action: () => {
+            if (!hasSel) return;
+            copyTextToClipboard(selectedText, "Texto cortado");
+            const start = target.selectionStart;
+            const end = target.selectionEnd;
+            target.value = target.value.slice(0, start) + target.value.slice(end);
+            target.setSelectionRange(start, start);
+            target.dispatchEvent(new Event("input", { bubbles: true }));
+          },
+        },
+        {
+          label: "Pegar",
+          icon: "fileText",
+          disabled: target.readOnly || target.disabled,
+          action: async () => {
+            try {
+              const clip = await navigator.clipboard.readText();
+              const start = target.selectionStart ?? target.value.length;
+              const end = target.selectionEnd ?? target.value.length;
+              target.value = target.value.slice(0, start) + clip + target.value.slice(end);
+              const pos = start + clip.length;
+              target.setSelectionRange(pos, pos);
+              target.dispatchEvent(new Event("input", { bubbles: true }));
+            } catch (_) {
+              showToast("No se pudo leer el portapapeles", "error");
+            }
+          },
+        },
+        { type: "separator" },
+        {
+          label: "Seleccionar todo",
+          icon: "checkSquare",
+          action: () => {
+            target.focus();
+            target.select();
+          },
+        },
+      ]);
+      return;
+    }
+
+    const sel = window.getSelection()?.toString() || "";
+    if (sel.trim()) {
+      showContextMenu(e.clientX, e.clientY, [
+        {
+          label: "Copiar selección",
+          icon: "copy",
+          action: () => copyTextToClipboard(sel, "Texto copiado"),
+        },
+      ]);
+      return;
+    }
+
+    hideContextMenu();
+  });
+
+  document.addEventListener("click", (e) => {
+    const menu = $("custom-context-menu");
+    if (menu && !menu.classList.contains("hidden") && !menu.contains(e.target)) {
+      hideContextMenu();
+    }
+  });
+  window.addEventListener("blur", hideContextMenu);
+  window.addEventListener("resize", hideContextMenu);
 
   $("btn-preview-open-system").addEventListener("click", async () => {
     if (!state.activePreview) return;
@@ -1305,6 +1916,34 @@ async function loadMailFolders(refresh) {
   }
 }
 
+function isSystemMailFolder(folder) {
+  const lower = (folder.name || "").toLowerCase();
+  const attrs = (folder.attributes || "").toLowerCase();
+  return (
+    lower === "inbox" ||
+    attrs.includes("sent") ||
+    attrs.includes("drafts") ||
+    attrs.includes("junk") ||
+    attrs.includes("trash") ||
+    lower.includes("sent") ||
+    lower.includes("enviado") ||
+    lower.includes("draft") ||
+    lower.includes("borrador") ||
+    lower.includes("spam") ||
+    lower.includes("junk") ||
+    lower.includes("trash") ||
+    lower.includes("papelera") ||
+    lower.includes("deleted")
+  );
+}
+
+function isTrashFolder(folderName) {
+  const f = state.mail.folders.find((x) => x.name === folderName);
+  const lower = (folderName || "").toLowerCase();
+  const attrs = (f?.attributes || "").toLowerCase();
+  return attrs.includes("trash") || lower.includes("trash") || lower.includes("papelera") || lower.includes("deleted");
+}
+
 function renderMailFolders() {
   const container = $("mail-folder-list");
   container.innerHTML = "";
@@ -1327,6 +1966,49 @@ function renderMailFolders() {
       ${folder.unread_count > 0 ? `<span class="mail-folder-unread">${folder.unread_count}</span>` : ""}
     `;
     el.addEventListener("click", () => selectMailFolder(folder.name));
+    el.addEventListener("contextmenu", (e) => {
+      const systemFolder = isSystemMailFolder(folder);
+      const items = [
+        {
+          label: "Actualizar carpeta",
+          icon: "refresh",
+          action: async () => {
+            if (state.mail.activeFolder !== folder.name) {
+              await selectMailFolder(folder.name);
+            } else {
+              await loadMailMessages(folder.name, true);
+            }
+          },
+        },
+        {
+          label: "Marcar todo como leído",
+          icon: "mailOpen",
+          action: () => markFolderAllRead(folder.name),
+        },
+        { type: "separator" },
+        {
+          label: "Nueva carpeta...",
+          icon: "folderPlus",
+          action: () => promptCreateMailFolder(),
+        },
+      ];
+      if (!systemFolder) {
+        items.push(
+          {
+            label: "Renombrar carpeta...",
+            icon: "edit",
+            action: () => promptRenameMailFolder(folder),
+          },
+          {
+            label: "Eliminar carpeta",
+            icon: "trash",
+            danger: true,
+            action: () => promptDeleteMailFolder(folder),
+          }
+        );
+      }
+      openCustomContextMenu(e, items, label);
+    });
     container.appendChild(el);
   }
 }
@@ -1334,6 +2016,11 @@ function renderMailFolders() {
 async function selectMailFolder(folderName) {
   state.mail.activeFolder = folderName;
   state.mail.activeMessage = null;
+  state.mail.selectedUids.clear();
+  state.mail.lastSelectedUid = null;
+  state.mail.hasMore = false;
+  state.mail.loadingMore = false;
+  state.mail.totalCount = 0;
   renderMailFolders();
   const folderObj = state.mail.folders.find((f) => f.name === folderName);
   $("mail-current-folder-title").textContent = folderObj
@@ -1342,9 +2029,23 @@ async function selectMailFolder(folderName) {
 
   $("mail-reader-content").classList.add("hidden");
   $("mail-reader-empty").classList.remove("hidden");
+  $("mail-message-list").scrollTop = 0;
 
   await loadMailMessages(folderName, false);
   await loadMailMessages(folderName, true);
+}
+
+function mergeMailMessages(existing, incoming) {
+  const byUid = new Map();
+  for (const m of existing) {
+    byUid.set(m.uid, m);
+  }
+  for (const m of incoming) {
+    byUid.set(m.uid, m);
+  }
+  return Array.from(byUid.values()).sort(
+    (a, b) => (b.date_ts || 0) - (a.date_ts || 0) || b.uid - a.uid
+  );
 }
 
 async function loadMailMessages(folder, refresh) {
@@ -1355,13 +2056,26 @@ async function loadMailMessages(folder, refresh) {
   }
 
   try {
+    const keepLoadedCount =
+      state.mail.activeFolder === folder && state.mail.messages.length > state.mail.pageSize
+        ? Math.min(state.mail.messages.length, 200)
+        : state.mail.pageSize;
+
     const res = await invoke("mail_list_messages", {
       folder,
-      limit: 60,
+      limit: keepLoadedCount,
+      offset: 0,
       refresh,
     });
     if (state.mail.activeFolder === folder) {
       state.mail.messages = res.messages || [];
+      state.mail.totalCount = res.total_count ?? state.mail.messages.length;
+      state.mail.hasMore = Boolean(res.has_more);
+      // Drop any selected UIDs no longer in the list
+      const validUids = new Set(state.mail.messages.map((m) => m.uid));
+      for (const uid of Array.from(state.mail.selectedUids)) {
+        if (!validUids.has(uid)) state.mail.selectedUids.delete(uid);
+      }
       renderMailMessages();
     }
     const fObj = state.mail.folders.find((f) => f.name === folder);
@@ -1383,12 +2097,52 @@ async function loadMailMessages(folder, refresh) {
   }
 }
 
-function renderMailMessages() {
-  const container = $("mail-message-list");
-  container.innerHTML = "";
+async function loadMoreMailMessages() {
+  if (state.mail.loadingMore || !state.mail.hasMore) return;
+  const folder = state.mail.activeFolder;
+  const offset = state.mail.messages.length;
+  state.mail.loadingMore = true;
+  renderMailLoadMoreFooter();
 
+  try {
+    const res = await invoke("mail_list_messages", {
+      folder,
+      limit: state.mail.pageSize,
+      offset,
+      refresh: true,
+    });
+    if (state.mail.activeFolder === folder) {
+      const incoming = res.messages || [];
+      const prevLen = state.mail.messages.length;
+      state.mail.messages = mergeMailMessages(state.mail.messages, incoming);
+      state.mail.totalCount = res.total_count ?? state.mail.messages.length;
+      state.mail.hasMore =
+        Boolean(res.has_more) &&
+        incoming.length > 0 &&
+        state.mail.messages.length > prevLen;
+
+      const listEl = $("mail-message-list");
+      const prevScrollTop = listEl.scrollTop;
+      renderMailMessages();
+      listEl.scrollTop = prevScrollTop;
+    }
+    const fObj = state.mail.folders.find((f) => f.name === folder);
+    if (fObj) {
+      fObj.total_count = res.total_count;
+      fObj.unread_count = res.unread_count;
+      renderMailFolders();
+    }
+  } catch (err) {
+    showToast(`Error cargando más correos: ${err}`, "error");
+  } finally {
+    state.mail.loadingMore = false;
+    renderMailLoadMoreFooter();
+  }
+}
+
+function getVisibleMailMessages() {
   const q = ($("mail-search-input").value || "").toLowerCase().trim();
-  const filtered = state.mail.messages.filter((m) => {
+  return state.mail.messages.filter((m) => {
     if (state.mail.unreadOnly && m.is_seen) return false;
     if (!q) return true;
     return (
@@ -1397,9 +2151,118 @@ function renderMailMessages() {
       (m.snippet || "").toLowerCase().includes(q)
     );
   });
+}
+
+function updateMailSelectionUI() {
+  const selectAllEl = $("mail-select-all");
+  const labelEl = $("mail-selection-label");
+  const clearBtn = $("btn-mail-clear-selection");
+  if (!selectAllEl || !labelEl || !clearBtn) return;
+
+  const visible = getVisibleMailMessages();
+  const visibleSelectedCount = visible.filter((m) => state.mail.selectedUids.has(m.uid)).length;
+  const totalSelected = state.mail.selectedUids.size;
+
+  if (visible.length === 0) {
+    selectAllEl.checked = false;
+    selectAllEl.indeterminate = false;
+  } else if (visibleSelectedCount === visible.length) {
+    selectAllEl.checked = true;
+    selectAllEl.indeterminate = false;
+  } else if (visibleSelectedCount > 0) {
+    selectAllEl.checked = false;
+    selectAllEl.indeterminate = true;
+  } else {
+    selectAllEl.checked = false;
+    selectAllEl.indeterminate = false;
+  }
+
+  if (totalSelected > 0) {
+    labelEl.textContent = `${totalSelected} seleccionado${totalSelected === 1 ? "" : "s"}`;
+    clearBtn.classList.remove("hidden");
+  } else {
+    labelEl.textContent = "Seleccionar todos";
+    clearBtn.classList.add("hidden");
+  }
+}
+
+function selectAllVisibleMail() {
+  const visible = getVisibleMailMessages();
+  for (const m of visible) {
+    state.mail.selectedUids.add(m.uid);
+  }
+  if (visible.length > 0) {
+    state.mail.lastSelectedUid = visible[visible.length - 1].uid;
+  }
+  renderMailMessages();
+}
+
+function clearMailSelection() {
+  state.mail.selectedUids.clear();
+  state.mail.lastSelectedUid = null;
+  renderMailMessages();
+}
+
+function selectMailRange(targetUid, visibleList) {
+  const anchorUid = state.mail.lastSelectedUid ?? state.mail.activeMessage?.uid ?? targetUid;
+  const anchorIdx = visibleList.findIndex((x) => x.uid === anchorUid);
+  const targetIdx = visibleList.findIndex((x) => x.uid === targetUid);
+  if (anchorIdx === -1 || targetIdx === -1) {
+    state.mail.selectedUids.add(targetUid);
+    state.mail.lastSelectedUid = targetUid;
+    return;
+  }
+  const start = Math.min(anchorIdx, targetIdx);
+  const end = Math.max(anchorIdx, targetIdx);
+  for (let i = start; i <= end; i++) {
+    state.mail.selectedUids.add(visibleList[i].uid);
+  }
+}
+
+function renderMailLoadMoreFooter() {
+  const listEl = $("mail-message-list");
+  if (!listEl) return;
+  const existing = listEl.querySelector(".mail-load-more-footer");
+  if (existing) existing.remove();
+
+  if (state.mail.messages.length === 0) return;
+
+  const footer = document.createElement("div");
+  footer.className = "mail-load-more-footer";
+
+  if (state.mail.loadingMore) {
+    footer.innerHTML = `<span class="mail-load-more-info">Cargando más correos...</span>`;
+  } else if (state.mail.hasMore) {
+    const info = document.createElement("span");
+    info.className = "mail-load-more-info";
+    info.textContent = `Mostrando ${state.mail.messages.length} de ${state.mail.totalCount} correos`;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary btn-sm";
+    btn.textContent = "Cargar más correos";
+    btn.addEventListener("click", () => loadMoreMailMessages());
+
+    footer.append(info, btn);
+  } else if (state.mail.totalCount > 0) {
+    footer.innerHTML = `<span class="mail-load-more-info">Mostrando todos los correos (${state.mail.messages.length})</span>`;
+  }
+
+  listEl.appendChild(footer);
+}
+
+function renderMailMessages() {
+  const container = $("mail-message-list");
+  container.innerHTML = "";
+
+  const filtered = getVisibleMailMessages();
+  updateMailSelectionUI();
 
   if (filtered.length === 0) {
     container.innerHTML = `<div class="muted" style="padding: 20px; text-align: center;">No hay correos que mostrar.</div>`;
+    if (state.mail.hasMore) {
+      renderMailLoadMoreFooter();
+    }
     return;
   }
 
@@ -1408,32 +2271,499 @@ function renderMailMessages() {
       state.mail.activeMessage &&
       state.mail.activeMessage.folder === m.folder &&
       state.mail.activeMessage.uid === m.uid;
+    const isSelected = state.mail.selectedUids.has(m.uid);
 
     const el = document.createElement("div");
     el.className =
       "mail-item" +
       (!m.is_seen ? " unread" : "") +
-      (isActive ? " active" : "");
+      (isActive ? " active" : "") +
+      (isSelected ? " selected" : "");
 
     const sender = extractDisplaySender(m.from_addr);
     const shortDate = formatMailShortDate(m.date_raw, m.date_ts);
 
     el.innerHTML = `
-      <div class="mail-item-top">
-        <span class="mail-item-from">${escapeHtml(sender)}</span>
-        <span class="mail-item-date">${escapeHtml(shortDate)}</span>
+      <div class="mail-item-check-wrap">
+        <input type="checkbox" class="mail-item-check" ${isSelected ? "checked" : ""} title="Seleccionar correo" />
       </div>
-      <div class="mail-item-subject-row">
-        <span class="mail-item-subject">${escapeHtml(m.subject || "(Sin asunto)")}</span>
-        <span class="mail-item-icons">
-          ${m.has_attachments ? `<span title="Tiene adjuntos">${svgIcon("paperclip", 13)}</span>` : ""}
-          ${m.is_flagged ? `<span class="flagged" title="Destacado">${svgIcon("starFilled", 13)}</span>` : ""}
-        </span>
+      <div class="mail-item-content">
+        <div class="mail-item-top">
+          <span class="mail-item-from">${escapeHtml(sender)}</span>
+          <span class="mail-item-date">${escapeHtml(shortDate)}</span>
+        </div>
+        <div class="mail-item-subject-row">
+          <span class="mail-item-subject">${escapeHtml(m.subject || "(Sin asunto)")}</span>
+          <span class="mail-item-icons">
+            ${m.has_attachments ? `<span title="Tiene adjuntos">${svgIcon("paperclip", 13)}</span>` : ""}
+            ${m.is_flagged ? `<span class="flagged" title="Destacado">${svgIcon("starFilled", 13)}</span>` : ""}
+          </span>
+        </div>
+        ${m.snippet ? `<div class="mail-item-snippet">${escapeHtml(m.snippet)}</div>` : ""}
       </div>
-      ${m.snippet ? `<div class="mail-item-snippet">${escapeHtml(m.snippet)}</div>` : ""}
     `;
-    el.addEventListener("click", () => openMailMessage(m));
+
+    const checkEl = el.querySelector(".mail-item-check");
+    checkEl.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.shiftKey) {
+        selectMailRange(m.uid, filtered);
+      } else {
+        if (checkEl.checked) {
+          state.mail.selectedUids.add(m.uid);
+        } else {
+          state.mail.selectedUids.delete(m.uid);
+        }
+        state.mail.lastSelectedUid = m.uid;
+      }
+      renderMailMessages();
+    });
+
+    el.addEventListener("click", (e) => {
+      if (e.shiftKey) {
+        e.preventDefault();
+        selectMailRange(m.uid, filtered);
+        renderMailMessages();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (state.mail.selectedUids.has(m.uid)) {
+          state.mail.selectedUids.delete(m.uid);
+        } else {
+          state.mail.selectedUids.add(m.uid);
+        }
+        state.mail.lastSelectedUid = m.uid;
+        renderMailMessages();
+        return;
+      }
+      state.mail.selectedUids.clear();
+      state.mail.lastSelectedUid = m.uid;
+      openMailMessage(m);
+    });
+
+    el.addEventListener("contextmenu", (e) => {
+      if (!state.mail.selectedUids.has(m.uid)) {
+        state.mail.selectedUids.clear();
+        state.mail.selectedUids.add(m.uid);
+        state.mail.lastSelectedUid = m.uid;
+        renderMailMessages();
+      }
+      const targetUids = Array.from(state.mail.selectedUids);
+      const targets = state.mail.messages.filter((x) => targetUids.includes(x.uid));
+      showMailItemContextMenu(e, m, targets);
+    });
+
     container.appendChild(el);
+  }
+
+  renderMailLoadMoreFooter();
+}
+
+function showMailItemContextMenu(e, clickedMsg, targets) {
+  const count = targets.length;
+  const uids = targets.map((t) => t.uid);
+  const folder = state.mail.activeFolder;
+  const anyUnread = targets.some((t) => !t.is_seen);
+  const anyRead = targets.some((t) => t.is_seen);
+  const anyUnflagged = targets.some((t) => !t.is_flagged);
+  const anyFlagged = targets.some((t) => t.is_flagged);
+  const inTrash = isTrashFolder(folder);
+  const suffix = count > 1 ? ` (${count})` : "";
+
+  const otherFolders = state.mail.folders.filter((f) => f.name !== folder);
+  const moveSubmenu = otherFolders.map((f) => ({
+    label: getFolderDisplay(f).label,
+    icon: "folder",
+    action: () => moveMailUids(uids, f.name),
+  }));
+  if (moveSubmenu.length > 0) {
+    moveSubmenu.push({ type: "separator" });
+  }
+  moveSubmenu.push({
+    label: "Nueva carpeta...",
+    icon: "folderPlus",
+    action: async () => {
+      const created = await promptCreateMailFolder();
+      if (created) {
+        await moveMailUids(uids, created);
+      }
+    },
+  });
+
+  const items = [];
+
+  if (count === 1) {
+    items.push(
+      {
+        label: "Responder",
+        icon: "reply",
+        action: async () => {
+          await openMailMessage(clickedMsg);
+          $("btn-mail-reply").click();
+        },
+      },
+      {
+        label: "Responder a todos",
+        icon: "replyAll",
+        action: async () => {
+          await openMailMessage(clickedMsg);
+          $("btn-mail-reply-all").click();
+        },
+      },
+      {
+        label: "Reenviar",
+        icon: "forward",
+        action: async () => {
+          await openMailMessage(clickedMsg);
+          $("btn-mail-forward").click();
+        },
+      },
+      { type: "separator" }
+    );
+  }
+
+  if (anyUnread) {
+    items.push({
+      label: `Marcar como leído${suffix}`,
+      icon: "mailOpen",
+      action: () => setMailFlagsForUids(uids, true, null),
+    });
+  }
+  if (anyRead) {
+    items.push({
+      label: `Marcar como no leído${suffix}`,
+      icon: "mail",
+      action: () => setMailFlagsForUids(uids, false, null),
+    });
+  }
+  if (anyUnflagged) {
+    items.push({
+      label: `Destacar${suffix}`,
+      icon: "star",
+      action: () => setMailFlagsForUids(uids, null, true),
+    });
+  }
+  if (anyFlagged) {
+    items.push({
+      label: `Quitar destacado${suffix}`,
+      icon: "starFilled",
+      action: () => setMailFlagsForUids(uids, null, false),
+    });
+  }
+
+  items.push(
+    { type: "separator" },
+    {
+      label: `Mover a carpeta${suffix}`,
+      icon: "folderMove",
+      submenu: moveSubmenu,
+    },
+    {
+      label: "Crear carpeta...",
+      icon: "folderPlus",
+      action: () => promptCreateMailFolder(),
+    },
+    { type: "separator" },
+    {
+      label: "Seleccionar todos",
+      icon: "checkSquare",
+      action: () => selectAllVisibleMail(),
+    },
+    {
+      label: inTrash ? `Eliminar definitivamente${suffix}` : `Eliminar${suffix}`,
+      icon: "trash",
+      danger: true,
+      action: () => deleteMailUids(uids, inTrash),
+    }
+  );
+
+  const header = count > 1 ? `${count} correos seleccionados` : clickedMsg.subject || "(Sin asunto)";
+  openCustomContextMenu(e, items, header);
+}
+
+async function setMailFlagsForUids(uids, seen, flagged) {
+  if (!uids.length) return;
+  const folder = state.mail.activeFolder;
+  try {
+    await invoke("mail_set_flags_batch", {
+      folder,
+      uids,
+      seen,
+      flagged,
+    });
+
+    let unreadDelta = 0;
+    const uidSet = new Set(uids);
+    for (const m of state.mail.messages) {
+      if (!uidSet.has(m.uid)) continue;
+      if (seen !== null && m.is_seen !== seen) {
+        unreadDelta += seen ? -1 : 1;
+        m.is_seen = seen;
+      }
+      if (flagged !== null) {
+        m.is_flagged = flagged;
+      }
+    }
+
+    if (
+      state.mail.activeMessage &&
+      state.mail.activeMessage.folder === folder &&
+      uidSet.has(state.mail.activeMessage.uid)
+    ) {
+      if (seen !== null) state.mail.activeMessage.is_seen = seen;
+      if (flagged !== null) state.mail.activeMessage.is_flagged = flagged;
+      renderMailDetail(state.mail.activeMessage);
+    }
+
+    if (unreadDelta !== 0) {
+      const fObj = state.mail.folders.find((f) => f.name === folder);
+      if (fObj) {
+        fObj.unread_count = Math.max(0, (fObj.unread_count || 0) + unreadDelta);
+        renderMailFolders();
+        if (folder.toLowerCase() === "inbox") {
+          updateMailRailBadge(fObj.unread_count);
+        }
+      }
+    }
+
+    renderMailMessages();
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+async function deleteMailUids(uids, permanent = false) {
+  if (!uids.length) return;
+  const folder = state.mail.activeFolder;
+  if (permanent) {
+    const ok = await openPromptModal({
+      title: "Eliminar definitivamente",
+      message:
+        uids.length === 1
+          ? "¿Seguro que quieres eliminar este correo permanentemente? Esta acción no se puede deshacer."
+          : `¿Seguro que quieres eliminar estos ${uids.length} correos permanentemente? Esta acción no se puede deshacer.`,
+      confirmText: "Eliminar",
+      danger: true,
+      inputMode: false,
+    });
+    if (!ok) return;
+  }
+
+  try {
+    await invoke("mail_delete_messages", {
+      folder,
+      uids,
+      permanent,
+    });
+
+    const uidSet = new Set(uids);
+    let removedUnread = 0;
+    for (const m of state.mail.messages) {
+      if (uidSet.has(m.uid) && !m.is_seen) removedUnread += 1;
+    }
+
+    state.mail.messages = state.mail.messages.filter((x) => !uidSet.has(x.uid));
+    state.mail.totalCount = Math.max(0, state.mail.totalCount - uids.length);
+    for (const u of uids) state.mail.selectedUids.delete(u);
+
+    if (
+      state.mail.activeMessage &&
+      state.mail.activeMessage.folder === folder &&
+      uidSet.has(state.mail.activeMessage.uid)
+    ) {
+      state.mail.activeMessage = null;
+      $("mail-reader-content").classList.add("hidden");
+      $("mail-reader-empty").classList.remove("hidden");
+    }
+
+    const fObj = state.mail.folders.find((f) => f.name === folder);
+    if (fObj) {
+      fObj.total_count = Math.max(0, (fObj.total_count || 0) - uids.length);
+      fObj.unread_count = Math.max(0, (fObj.unread_count || 0) - removedUnread);
+      renderMailFolders();
+      if (folder.toLowerCase() === "inbox") {
+        updateMailRailBadge(fObj.unread_count);
+      }
+    }
+
+    renderMailMessages();
+    showToast(
+      uids.length === 1 ? "Correo eliminado" : `${uids.length} correos eliminados`,
+      "success"
+    );
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+async function moveMailUids(uids, targetFolder) {
+  if (!uids.length || !targetFolder) return;
+  const fromFolder = state.mail.activeFolder;
+  if (fromFolder === targetFolder) return;
+
+  try {
+    await invoke("mail_move_messages", {
+      fromFolder,
+      toFolder: targetFolder,
+      uids,
+    });
+
+    const uidSet = new Set(uids);
+    let movedUnread = 0;
+    for (const m of state.mail.messages) {
+      if (uidSet.has(m.uid) && !m.is_seen) movedUnread += 1;
+    }
+
+    state.mail.messages = state.mail.messages.filter((x) => !uidSet.has(x.uid));
+    state.mail.totalCount = Math.max(0, state.mail.totalCount - uids.length);
+    for (const u of uids) state.mail.selectedUids.delete(u);
+
+    if (
+      state.mail.activeMessage &&
+      state.mail.activeMessage.folder === fromFolder &&
+      uidSet.has(state.mail.activeMessage.uid)
+    ) {
+      state.mail.activeMessage = null;
+      $("mail-reader-content").classList.add("hidden");
+      $("mail-reader-empty").classList.remove("hidden");
+    }
+
+    const srcObj = state.mail.folders.find((f) => f.name === fromFolder);
+    if (srcObj) {
+      srcObj.total_count = Math.max(0, (srcObj.total_count || 0) - uids.length);
+      srcObj.unread_count = Math.max(0, (srcObj.unread_count || 0) - movedUnread);
+    }
+    const dstObj = state.mail.folders.find((f) => f.name === targetFolder);
+    if (dstObj) {
+      dstObj.total_count = (dstObj.total_count || 0) + uids.length;
+      dstObj.unread_count = (dstObj.unread_count || 0) + movedUnread;
+    }
+    renderMailFolders();
+    const inbox = state.mail.folders.find((f) => f.name.toLowerCase() === "inbox");
+    if (inbox) updateMailRailBadge(inbox.unread_count || 0);
+
+    renderMailMessages();
+    const targetLabel = dstObj ? getFolderDisplay(dstObj).label : targetFolder;
+    showToast(
+      uids.length === 1
+        ? `Correo movido a ${targetLabel}`
+        : `${uids.length} correos movidos a ${targetLabel}`,
+      "success"
+    );
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+async function promptCreateMailFolder() {
+  const name = await openPromptModal({
+    title: "Nueva carpeta de correo",
+    label: "Nombre de la carpeta",
+    placeholder: "Ej: Universidad, Proyectos...",
+    confirmText: "Crear carpeta",
+    inputMode: true,
+  });
+  if (!name) return null;
+
+  try {
+    setMailStatus(`Creando carpeta '${name}'...`);
+    const folders = await invoke("mail_create_folder", { folderName: name });
+    state.mail.folders = folders;
+    renderMailFolders();
+    setMailStatus("");
+    showToast(`Carpeta '${name}' creada`, "success");
+    return name;
+  } catch (err) {
+    setMailStatus("");
+    showToast(String(err), "error");
+    return null;
+  }
+}
+
+async function promptRenameMailFolder(folder) {
+  const newName = await openPromptModal({
+    title: "Renombrar carpeta",
+    label: "Nuevo nombre",
+    defaultValue: folder.name,
+    confirmText: "Renombrar",
+    inputMode: true,
+  });
+  if (!newName || newName === folder.name) return;
+
+  try {
+    setMailStatus(`Renombrando carpeta '${folder.name}'...`);
+    const folders = await invoke("mail_rename_folder", {
+      oldName: folder.name,
+      newName,
+    });
+    state.mail.folders = folders;
+    if (state.mail.activeFolder === folder.name) {
+      state.mail.activeFolder = newName;
+      $("mail-current-folder-title").textContent = newName;
+    }
+    renderMailFolders();
+    setMailStatus("");
+    showToast(`Carpeta renombrada a '${newName}'`, "success");
+  } catch (err) {
+    setMailStatus("");
+    showToast(String(err), "error");
+  }
+}
+
+async function promptDeleteMailFolder(folder) {
+  const ok = await openPromptModal({
+    title: "Eliminar carpeta",
+    message: `¿Seguro que quieres eliminar la carpeta '${folder.name}' y su contenido del servidor? Esta acción no se puede deshacer.`,
+    confirmText: "Eliminar carpeta",
+    danger: true,
+    inputMode: false,
+  });
+  if (!ok) return;
+
+  try {
+    setMailStatus(`Eliminando carpeta '${folder.name}'...`);
+    const folders = await invoke("mail_delete_folder", { folderName: folder.name });
+    state.mail.folders = folders;
+    renderMailFolders();
+    setMailStatus("");
+    if (state.mail.activeFolder === folder.name) {
+      await selectMailFolder("INBOX");
+    }
+    showToast(`Carpeta '${folder.name}' eliminada`, "success");
+  } catch (err) {
+    setMailStatus("");
+    showToast(String(err), "error");
+  }
+}
+
+async function markFolderAllRead(folderName) {
+  try {
+    setMailStatus("Marcando correos como leídos...");
+    await invoke("mail_mark_folder_all_read", { folder: folderName });
+    if (state.mail.activeFolder === folderName) {
+      for (const m of state.mail.messages) {
+        m.is_seen = true;
+      }
+      if (state.mail.activeMessage && state.mail.activeMessage.folder === folderName) {
+        state.mail.activeMessage.is_seen = true;
+        renderMailDetail(state.mail.activeMessage);
+      }
+      renderMailMessages();
+    }
+    const fObj = state.mail.folders.find((f) => f.name === folderName);
+    if (fObj) {
+      fObj.unread_count = 0;
+      renderMailFolders();
+      if (folderName.toLowerCase() === "inbox") {
+        updateMailRailBadge(0);
+      }
+    }
+    setMailStatus("");
+    showToast("Todos los correos marcados como leídos", "success");
+  } catch (err) {
+    setMailStatus("");
+    showToast(String(err), "error");
   }
 }
 
@@ -1559,12 +2889,55 @@ function renderMailDetail(detail) {
       const doc = iframe.contentDocument;
       if (!doc) return;
       doc.addEventListener("click", (e) => {
+        hideContextMenu();
         const link = e.target.closest("a[href]");
         if (!link) return;
         const href = link.getAttribute("href")?.trim();
         if (href && (/^https?:\/\//i.test(href) || /^mailto:/i.test(href))) {
           e.preventDefault();
           invoke("open_external_url", { url: href }).catch((err) => showToast(String(err), "error"));
+        }
+      });
+      doc.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        const iframeRect = iframe.getBoundingClientRect();
+        const x = iframeRect.left + e.clientX;
+        const y = iframeRect.top + e.clientY;
+        const link = e.target.closest("a[href]");
+        const sel = doc.getSelection()?.toString() || "";
+        const items = [];
+        if (link) {
+          const href = link.getAttribute("href")?.trim();
+          if (href && (/^https?:\/\//i.test(href) || /^mailto:/i.test(href))) {
+            items.push(
+              {
+                label: "Abrir enlace en el navegador",
+                icon: "externalLink",
+                action: () =>
+                  invoke("open_external_url", { url: href }).catch((err) =>
+                    showToast(String(err), "error")
+                  ),
+              },
+              {
+                label: "Copiar enlace",
+                icon: "copy",
+                action: () => copyTextToClipboard(href, "Enlace copiado"),
+              }
+            );
+          }
+        }
+        if (sel.trim()) {
+          if (items.length) items.push({ type: "separator" });
+          items.push({
+            label: "Copiar selección",
+            icon: "copy",
+            action: () => copyTextToClipboard(sel, "Texto copiado"),
+          });
+        }
+        if (items.length) {
+          showContextMenu(x, y, items);
+        } else {
+          hideContextMenu();
         }
       });
     });
@@ -1643,9 +3016,47 @@ function renderComposeAttachments() {
 
 function bindMailEvents() {
   $("btn-mail-compose").addEventListener("click", () => openComposeModal());
+  $("btn-mail-new-folder").addEventListener("click", () => promptCreateMailFolder());
   $("btn-mail-refresh-folders").addEventListener("click", () => loadMailFolders(true));
   $("btn-mail-sync").addEventListener("click", () => loadMailMessages(state.mail.activeFolder, true));
   $("mail-search-input").addEventListener("input", renderMailMessages);
+
+  $("mail-folder-list").addEventListener("contextmenu", (e) => {
+    if (e.target.closest(".mail-folder-item")) return;
+    openCustomContextMenu(e, [
+      {
+        label: "Nueva carpeta...",
+        icon: "folderPlus",
+        action: () => promptCreateMailFolder(),
+      },
+      {
+        label: "Sincronizar carpetas",
+        icon: "refresh",
+        action: () => loadMailFolders(true),
+      },
+    ]);
+  });
+
+  $("mail-select-all").addEventListener("change", (e) => {
+    if (e.target.checked) {
+      selectAllVisibleMail();
+    } else {
+      clearMailSelection();
+    }
+  });
+
+  $("btn-mail-clear-selection").addEventListener("click", clearMailSelection);
+
+  $("mail-message-list").addEventListener("scroll", () => {
+    const el = $("mail-message-list");
+    if (
+      state.mail.hasMore &&
+      !state.mail.loadingMore &&
+      el.scrollTop + el.clientHeight >= el.scrollHeight - 140
+    ) {
+      loadMoreMailMessages();
+    }
+  });
 
   $("btn-mail-filter-unread").addEventListener("click", () => {
     state.mail.unreadOnly = !state.mail.unreadOnly;
@@ -1704,61 +3115,19 @@ function bindMailEvents() {
   $("btn-mail-toggle-seen").addEventListener("click", async () => {
     const m = state.mail.activeMessage;
     if (!m) return;
-    const nextSeen = !m.is_seen;
-    try {
-      await invoke("mail_set_flags", {
-        folder: m.folder,
-        uid: m.uid,
-        seen: nextSeen,
-        flagged: null,
-      });
-      m.is_seen = nextSeen;
-      const item = state.mail.messages.find((x) => x.folder === m.folder && x.uid === m.uid);
-      if (item) item.is_seen = nextSeen;
-      renderMailDetail(m);
-      renderMailMessages();
-    } catch (err) {
-      showToast(String(err), "error");
-    }
+    await setMailFlagsForUids([m.uid], !m.is_seen, null);
   });
 
   $("btn-mail-toggle-flag").addEventListener("click", async () => {
     const m = state.mail.activeMessage;
     if (!m) return;
-    const nextFlag = !m.is_flagged;
-    try {
-      await invoke("mail_set_flags", {
-        folder: m.folder,
-        uid: m.uid,
-        seen: null,
-        flagged: nextFlag,
-      });
-      m.is_flagged = nextFlag;
-      const item = state.mail.messages.find((x) => x.folder === m.folder && x.uid === m.uid);
-      if (item) item.is_flagged = nextFlag;
-      renderMailDetail(m);
-      renderMailMessages();
-    } catch (err) {
-      showToast(String(err), "error");
-    }
+    await setMailFlagsForUids([m.uid], null, !m.is_flagged);
   });
 
   $("btn-mail-delete").addEventListener("click", async () => {
     const m = state.mail.activeMessage;
     if (!m) return;
-    try {
-      await invoke("mail_delete_message", { folder: m.folder, uid: m.uid });
-      state.mail.messages = state.mail.messages.filter(
-        (x) => !(x.folder === m.folder && x.uid === m.uid)
-      );
-      state.mail.activeMessage = null;
-      $("mail-reader-content").classList.add("hidden");
-      $("mail-reader-empty").classList.remove("hidden");
-      renderMailMessages();
-      showToast("Correo eliminado", "success");
-    } catch (err) {
-      showToast(String(err), "error");
-    }
+    await deleteMailUids([m.uid], isTrashFolder(m.folder));
   });
 
   // Compose modal events

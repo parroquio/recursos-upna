@@ -207,6 +207,7 @@ pub async fn sync_folder_summaries(
     password: &str,
     folder: &str,
     limit: usize,
+    offset: usize,
 ) -> Result<(Vec<MailSummary>, u32, u32), String> {
     let mut session = connect_imap(username, password).await?;
 
@@ -221,9 +222,20 @@ pub async fn sync_folder_summaries(
         return Ok((Vec::new(), 0, 0));
     }
 
-    let count = (limit.max(1) as u32).min(total);
-    let start = total.saturating_sub(count) + 1;
-    let seq_set = format!("{start}:{total}");
+    let off = offset as u32;
+    if off >= total {
+        let unread_count = match session.uid_search("UNSEEN").await {
+            Ok(set) => set.len() as u32,
+            Err(_) => 0,
+        };
+        let _ = session.logout().await;
+        return Ok((Vec::new(), total, unread_count));
+    }
+
+    let end = total - off;
+    let count = (limit.max(1) as u32).min(end);
+    let start = end.saturating_sub(count) + 1;
+    let seq_set = format!("{start}:{end}");
 
     let query = "(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT FROM TO CC DATE CONTENT-TYPE)])";
     let fetch_stream = session
@@ -502,14 +514,25 @@ pub async fn fetch_attachment_bytes(
     Ok((filename, bytes))
 }
 
-pub async fn set_message_flags(
+fn format_uid_set(uids: &[u32]) -> String {
+    uids.iter()
+        .map(|u| u.to_string())
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+pub async fn set_messages_flags(
     username: &str,
     password: &str,
     folder: &str,
-    uid: u32,
+    uids: &[u32],
     seen: Option<bool>,
     flagged: Option<bool>,
 ) -> Result<(), String> {
+    if uids.is_empty() {
+        return Ok(());
+    }
+    let uid_set = format_uid_set(uids);
     let mut session = connect_imap(username, password).await?;
     session
         .select(folder)
@@ -523,7 +546,7 @@ pub async fn set_message_flags(
             "-FLAGS.SILENT (\\Seen)"
         };
         let st = session
-            .uid_store(uid.to_string(), query)
+            .uid_store(&uid_set, query)
             .await
             .map_err(|e| format!("Error actualizando estado leído: {e}"))?;
         let _: Vec<_> = st.try_collect().await.map_err(|e| e.to_string())?;
@@ -536,11 +559,67 @@ pub async fn set_message_flags(
             "-FLAGS.SILENT (\\Flagged)"
         };
         let st = session
-            .uid_store(uid.to_string(), query)
+            .uid_store(&uid_set, query)
             .await
             .map_err(|e| format!("Error actualizando destacado: {e}"))?;
         let _: Vec<_> = st.try_collect().await.map_err(|e| e.to_string())?;
     }
+
+    let _ = session.logout().await;
+    Ok(())
+}
+
+pub async fn set_message_flags(
+    username: &str,
+    password: &str,
+    folder: &str,
+    uid: u32,
+    seen: Option<bool>,
+    flagged: Option<bool>,
+) -> Result<(), String> {
+    set_messages_flags(username, password, folder, &[uid], seen, flagged).await
+}
+
+pub async fn delete_messages(
+    username: &str,
+    password: &str,
+    folder: &str,
+    uids: &[u32],
+    trash_folder: Option<&str>,
+    permanent: bool,
+) -> Result<(), String> {
+    if uids.is_empty() {
+        return Ok(());
+    }
+    let uid_set = format_uid_set(uids);
+    let mut session = connect_imap(username, password).await?;
+    session
+        .select(folder)
+        .await
+        .map_err(|e| format!("No se pudo abrir la carpeta '{folder}': {e}"))?;
+
+    let should_move_to_trash = !permanent
+        && trash_folder
+            .map(|t| !t.eq_ignore_ascii_case(folder))
+            .unwrap_or(false);
+
+    if should_move_to_trash {
+        if let Some(trash) = trash_folder {
+            let _ = session.uid_copy(&uid_set, trash).await;
+        }
+    }
+
+    let st = session
+        .uid_store(&uid_set, "+FLAGS.SILENT (\\Deleted)")
+        .await
+        .map_err(|e| format!("Error marcando mensajes como eliminados: {e}"))?;
+    let _: Vec<_> = st.try_collect().await.map_err(|e| e.to_string())?;
+
+    let exp = session
+        .expunge()
+        .await
+        .map_err(|e| format!("Error purgando mensajes eliminados: {e}"))?;
+    let _: Vec<_> = exp.try_collect().await.map_err(|e| e.to_string())?;
 
     let _ = session.logout().await;
     Ok(())
@@ -553,33 +632,133 @@ pub async fn delete_message(
     uid: u32,
     trash_folder: Option<&str>,
 ) -> Result<(), String> {
+    delete_messages(username, password, folder, &[uid], trash_folder, false).await
+}
+
+pub async fn move_messages(
+    username: &str,
+    password: &str,
+    from_folder: &str,
+    to_folder: &str,
+    uids: &[u32],
+) -> Result<(), String> {
+    if uids.is_empty() || from_folder.eq_ignore_ascii_case(to_folder) {
+        return Ok(());
+    }
+    let uid_set = format_uid_set(uids);
+    let mut session = connect_imap(username, password).await?;
+    session
+        .select(from_folder)
+        .await
+        .map_err(|e| format!("No se pudo abrir la carpeta '{from_folder}': {e}"))?;
+
+    session
+        .uid_copy(&uid_set, to_folder)
+        .await
+        .map_err(|e| format!("No se pudieron copiar los correos a '{to_folder}': {e}"))?;
+
+    let st = session
+        .uid_store(&uid_set, "+FLAGS.SILENT (\\Deleted)")
+        .await
+        .map_err(|e| format!("Error moviendo correos: {e}"))?;
+    let _: Vec<_> = st.try_collect().await.map_err(|e| e.to_string())?;
+
+    let exp = session
+        .expunge()
+        .await
+        .map_err(|e| format!("Error completando movimiento de correos: {e}"))?;
+    let _: Vec<_> = exp.try_collect().await.map_err(|e| e.to_string())?;
+
+    let _ = session.logout().await;
+    Ok(())
+}
+
+pub async fn create_folder(
+    username: &str,
+    password: &str,
+    folder_name: &str,
+) -> Result<(), String> {
+    let clean = folder_name.trim();
+    if clean.is_empty() {
+        return Err("El nombre de la carpeta no puede estar vacío.".to_string());
+    }
+    let mut session = connect_imap(username, password).await?;
+    session
+        .create(clean)
+        .await
+        .map_err(|e| format!("No se pudo crear la carpeta '{clean}': {e}"))?;
+    let _ = session.subscribe(clean).await;
+    let _ = session.logout().await;
+    Ok(())
+}
+
+pub async fn rename_folder(
+    username: &str,
+    password: &str,
+    old_name: &str,
+    new_name: &str,
+) -> Result<(), String> {
+    let clean_new = new_name.trim();
+    if clean_new.is_empty() {
+        return Err("El nuevo nombre de la carpeta no puede estar vacío.".to_string());
+    }
+    let mut session = connect_imap(username, password).await?;
+    session
+        .rename(old_name, clean_new)
+        .await
+        .map_err(|e| format!("No se pudo renombrar la carpeta '{old_name}': {e}"))?;
+    let _ = session.unsubscribe(old_name).await;
+    let _ = session.subscribe(clean_new).await;
+    let _ = session.logout().await;
+    Ok(())
+}
+
+pub async fn delete_folder(
+    username: &str,
+    password: &str,
+    folder_name: &str,
+) -> Result<(), String> {
+    if folder_name.eq_ignore_ascii_case("INBOX") {
+        return Err("No se puede eliminar la Bandeja de entrada.".to_string());
+    }
+    let mut session = connect_imap(username, password).await?;
+    let _ = session.unsubscribe(folder_name).await;
+    session
+        .delete(folder_name)
+        .await
+        .map_err(|e| format!("No se pudo eliminar la carpeta '{folder_name}': {e}"))?;
+    let _ = session.logout().await;
+    Ok(())
+}
+
+pub async fn mark_folder_all_read(
+    username: &str,
+    password: &str,
+    folder: &str,
+) -> Result<(), String> {
     let mut session = connect_imap(username, password).await?;
     session
         .select(folder)
         .await
         .map_err(|e| format!("No se pudo abrir la carpeta '{folder}': {e}"))?;
 
-    let should_move_to_trash = trash_folder
-        .map(|t| !t.eq_ignore_ascii_case(folder))
-        .unwrap_or(false);
+    let unseen = session
+        .uid_search("UNSEEN")
+        .await
+        .map_err(|e| format!("Error buscando correos sin leer en '{folder}': {e}"))?;
 
-    if should_move_to_trash {
-        if let Some(trash) = trash_folder {
-            let _ = session.uid_copy(uid.to_string(), trash).await;
+    if !unseen.is_empty() {
+        let mut uids: Vec<u32> = unseen.into_iter().collect();
+        uids.sort_unstable();
+        for chunk in uids.chunks(200) {
+            let uid_set = format_uid_set(chunk);
+            let st = session
+                .uid_store(&uid_set, "+FLAGS.SILENT (\\Seen)")
+                .await
+                .map_err(|e| format!("Error marcando correos como leídos: {e}"))?;
+            let _: Vec<_> = st.try_collect().await.map_err(|e| e.to_string())?;
         }
     }
-
-    let st = session
-        .uid_store(uid.to_string(), "+FLAGS.SILENT (\\Deleted)")
-        .await
-        .map_err(|e| format!("Error marcando mensaje como eliminado: {e}"))?;
-    let _: Vec<_> = st.try_collect().await.map_err(|e| e.to_string())?;
-
-    let exp = session
-        .expunge()
-        .await
-        .map_err(|e| format!("Error purgando mensaje eliminado: {e}"))?;
-    let _: Vec<_> = exp.try_collect().await.map_err(|e| e.to_string())?;
 
     let _ = session.logout().await;
     Ok(())

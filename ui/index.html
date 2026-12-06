@@ -253,12 +253,19 @@
 
           <div class="mail-folders-header">
             <span>Carpetas</span>
-            <button id="btn-mail-refresh-folders" class="icon-btn" title="Sincronizar carpetas">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
-                <path d="M21 3v6h-6"/>
-              </svg>
-            </button>
+            <div class="mail-folders-header-actions">
+              <button id="btn-mail-new-folder" class="icon-btn" title="Nueva carpeta">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 5v14"/><path d="M5 12h14"/>
+                </svg>
+              </button>
+              <button id="btn-mail-refresh-folders" class="icon-btn" title="Sincronizar carpetas">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                  <path d="M21 3v6h-6"/>
+                </svg>
+              </button>
+            </div>
           </div>
 
           <div id="mail-folder-list" class="mail-folder-list">
@@ -283,6 +290,13 @@
               </div>
             </div>
             <input id="mail-search-input" type="text" placeholder="Buscar por asunto o remitente..." />
+            <div class="mail-select-bar">
+              <label class="mail-select-all-label">
+                <input id="mail-select-all" type="checkbox" />
+                <span id="mail-selection-label">Seleccionar todos</span>
+              </label>
+              <button id="btn-mail-clear-selection" type="button" class="mail-clear-sel-btn hidden">Deseleccionar</button>
+            </div>
           </div>
 
           <div id="mail-status" class="status-bar hidden"></div>
@@ -471,7 +485,7 @@
           <section class="card">
             <div class="update-card-header">
               <h3>Actualizaciones</h3>
-              <span id="set-update-version" class="badge">v1.1.0</span>
+              <span id="set-update-version" class="badge">v1.3.0</span>
             </div>
             <p id="set-update-status" class="muted update-status-text">
               Las actualizaciones se descargan silenciosamente en segundo plano y se aplican al reiniciar.
@@ -653,6 +667,34 @@
           <button id="btn-updated-close" type="button" class="btn btn-primary btn-full">Entendido</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- CUSTOM CONTEXT MENU -->
+  <div id="custom-context-menu" class="context-menu hidden" role="menu"></div>
+
+  <!-- GENERIC INPUT / CONFIRM MODAL (for Mail folders, etc.) -->
+  <div id="app-prompt-modal" class="modal-overlay hidden">
+    <div class="dialog-card prompt-dialog">
+      <div class="dialog-header">
+        <h3 id="prompt-modal-title">Acción</h3>
+        <button id="btn-prompt-close" type="button" class="icon-btn" title="Cerrar (Esc)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <form id="app-prompt-form" class="dialog-body">
+        <p id="prompt-modal-message" class="muted hidden"></p>
+        <div id="prompt-modal-input-wrap" class="field">
+          <label id="prompt-modal-label" for="prompt-modal-input">Nombre</label>
+          <input id="prompt-modal-input" type="text" autocomplete="off" />
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-prompt-cancel" type="button" class="btn btn-secondary">Cancelar</button>
+          <button id="btn-prompt-confirm" type="submit" class="btn btn-primary">Aceptar</button>
+        </div>
+      </form>
     </div>
   </div>
 

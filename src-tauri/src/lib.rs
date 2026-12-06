@@ -949,6 +949,7 @@ struct MailSyncResult {
     messages: Vec<MailSummary>,
     total_count: u32,
     unread_count: u32,
+    has_more: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -1033,36 +1034,55 @@ async fn mail_list_messages(
     state: State<'_, AppState>,
     folder: String,
     limit: Option<usize>,
+    offset: Option<usize>,
     refresh: bool,
 ) -> Result<MailSyncResult, String> {
     let lim = limit.unwrap_or(50).clamp(1, 200);
+    let off = offset.unwrap_or(0);
     if !refresh {
-        let cached = state.db.list_cached_mail_messages(&folder, lim)?;
+        let cached = state.db.list_cached_mail_messages(&folder, lim, off)?;
         if !cached.is_empty() {
-            let unread = cached.iter().filter(|m| !m.is_seen).count() as u32;
-            let total = cached.len() as u32;
+            let folder_meta = state.db.get_cached_mail_folder(&folder).ok().flatten();
+            let total_count = folder_meta
+                .as_ref()
+                .map(|f| f.total_count)
+                .unwrap_or((off + cached.len()) as u32)
+                .max((off + cached.len()) as u32);
+            let unread_count = folder_meta
+                .as_ref()
+                .map(|f| f.unread_count)
+                .unwrap_or_else(|| cached.iter().filter(|m| !m.is_seen).count() as u32);
+            let has_more = ((off + cached.len()) as u32) < total_count;
             return Ok(MailSyncResult {
                 messages: cached,
-                total_count: total,
-                unread_count: unread,
+                total_count,
+                unread_count,
+                has_more,
             });
         }
     }
 
     let (user, pass) = get_active_credentials(&state)?;
     let (summaries, total_count, unread_count) =
-        mail::sync_folder_summaries(&user, &pass, &folder, lim).await?;
+        mail::sync_folder_summaries(&user, &pass, &folder, lim, off).await?;
 
     state.db.upsert_mail_summaries(&folder, &summaries)?;
     let _ = state
         .db
         .update_mail_folder_counts(&folder, total_count, unread_count);
 
-    let merged = state.db.list_cached_mail_messages(&folder, lim)?;
+    let merged = state.db.list_cached_mail_messages(&folder, lim, off)?;
+    let returned = if merged.is_empty() && !summaries.is_empty() {
+        summaries
+    } else {
+        merged
+    };
+    let has_more = ((off + returned.len()) as u32) < total_count;
     Ok(MailSyncResult {
-        messages: merged,
+        messages: returned,
         total_count,
         unread_count,
+        has_more,
     })
 }
 
@@ -1144,6 +1164,22 @@ async fn mail_set_flags(
 }
 
 #[tauri::command]
+async fn mail_set_flags_batch(
+    state: State<'_, AppState>,
+    folder: String,
+    uids: Vec<u32>,
+    seen: Option<bool>,
+    flagged: Option<bool>,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    mail::set_messages_flags(&user, &pass, &folder, &uids, seen, flagged).await?;
+    state
+        .db
+        .update_mail_flags_cache_batch(&folder, &uids, seen, flagged)?;
+    Ok(())
+}
+
+#[tauri::command]
 async fn mail_delete_message(
     state: State<'_, AppState>,
     folder: String,
@@ -1154,6 +1190,92 @@ async fn mail_delete_message(
     let trash = find_special_folder(&folders, "trash");
     mail::delete_message(&user, &pass, &folder, uid, trash.as_deref()).await?;
     state.db.delete_mail_from_cache(&folder, uid)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn mail_delete_messages(
+    state: State<'_, AppState>,
+    folder: String,
+    uids: Vec<u32>,
+    permanent: Option<bool>,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let folders = state.db.list_cached_mail_folders().unwrap_or_default();
+    let trash = find_special_folder(&folders, "trash");
+    mail::delete_messages(
+        &user,
+        &pass,
+        &folder,
+        &uids,
+        trash.as_deref(),
+        permanent.unwrap_or(false),
+    )
+    .await?;
+    state.db.delete_mails_from_cache(&folder, &uids)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn mail_move_messages(
+    state: State<'_, AppState>,
+    from_folder: String,
+    to_folder: String,
+    uids: Vec<u32>,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    mail::move_messages(&user, &pass, &from_folder, &to_folder, &uids).await?;
+    state.db.delete_mails_from_cache(&from_folder, &uids)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn mail_create_folder(
+    state: State<'_, AppState>,
+    folder_name: String,
+) -> Result<Vec<MailFolder>, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    mail::create_folder(&user, &pass, &folder_name).await?;
+    let folders = mail::list_folders(&user, &pass).await?;
+    state.db.save_mail_folders(&folders)?;
+    Ok(folders)
+}
+
+#[tauri::command]
+async fn mail_rename_folder(
+    state: State<'_, AppState>,
+    old_name: String,
+    new_name: String,
+) -> Result<Vec<MailFolder>, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    mail::rename_folder(&user, &pass, &old_name, &new_name).await?;
+    let _ = state.db.rename_mail_folder_cache(&old_name, &new_name);
+    let folders = mail::list_folders(&user, &pass).await?;
+    state.db.save_mail_folders(&folders)?;
+    Ok(folders)
+}
+
+#[tauri::command]
+async fn mail_delete_folder(
+    state: State<'_, AppState>,
+    folder_name: String,
+) -> Result<Vec<MailFolder>, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    mail::delete_folder(&user, &pass, &folder_name).await?;
+    let _ = state.db.delete_mail_folder_cache(&folder_name);
+    let folders = mail::list_folders(&user, &pass).await?;
+    state.db.save_mail_folders(&folders)?;
+    Ok(folders)
+}
+
+#[tauri::command]
+async fn mail_mark_folder_all_read(
+    state: State<'_, AppState>,
+    folder: String,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    mail::mark_folder_all_read(&user, &pass, &folder).await?;
+    let _ = state.db.mark_folder_all_read_cache(&folder);
     Ok(())
 }
 
@@ -1529,7 +1651,14 @@ pub fn run() {
             mail_list_messages,
             mail_get_message,
             mail_set_flags,
+            mail_set_flags_batch,
             mail_delete_message,
+            mail_delete_messages,
+            mail_move_messages,
+            mail_create_folder,
+            mail_rename_folder,
+            mail_delete_folder,
+            mail_mark_folder_all_read,
             mail_download_attachment,
             mail_pick_attachments,
             mail_send_message,

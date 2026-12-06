@@ -1739,3 +1739,350 @@ input:focus, select:focus, textarea:focus {
   color: var(--text);
   white-space: pre-wrap;
 }
+
+/* ==========================================
+   CUSTOM CONTEXT MENU
+   ========================================== */
+.context-menu {
+  position: fixed;
+  z-index: 3000;
+  min-width: 210px;
+  max-width: 290px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  animation: ctxMenuIn 0.1s ease-out;
+}
+
+@keyframes ctxMenuIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.context-menu-header {
+  padding: 5px 10px 4px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.context-menu-item {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 7px 10px;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  transition: background 0.1s, color 0.1s;
+  position: relative;
+}
+
+.context-menu-item:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.context-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.context-menu-item-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.context-menu-item:hover:not(:disabled) .context-menu-item-icon {
+  color: var(--text);
+}
+
+.context-menu-item-label {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.context-menu-item-arrow {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-left: 6px;
+}
+
+.context-menu-item.danger {
+  color: var(--danger);
+}
+
+.context-menu-item.danger .context-menu-item-icon {
+  color: var(--danger);
+}
+
+.context-menu-item.danger:hover:not(:disabled) {
+  background: rgba(224, 82, 96, 0.14);
+}
+
+.context-menu-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+
+.context-menu-subwrap {
+  position: relative;
+}
+
+.context-submenu {
+  position: absolute;
+  top: -5px;
+  left: calc(100% + 4px);
+  min-width: 195px;
+  max-width: 260px;
+  max-height: 320px;
+  overflow-y: auto;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  padding: 5px;
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 3001;
+}
+
+.context-submenu.flip-left {
+  left: auto;
+  right: calc(100% + 4px);
+}
+
+.context-submenu.flip-up {
+  top: auto;
+  bottom: -5px;
+}
+
+.context-menu-subwrap:hover > .context-submenu,
+.context-menu-subwrap.open > .context-submenu {
+  display: flex;
+}
+
+/* Prompt Modal */
+.prompt-dialog {
+  max-width: 420px;
+}
+
+/* ==========================================
+   IMAGE ZOOM VIEWER
+   ========================================== */
+.image-viewer-stage {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-main);
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.image-viewer-stage.is-zoomed {
+  cursor: grab;
+}
+
+.image-viewer-stage.is-panning {
+  cursor: grabbing;
+}
+
+.image-viewer-img {
+  max-width: 92%;
+  max-height: 86%;
+  border-radius: 6px;
+  box-shadow: var(--shadow);
+  transform-origin: center center;
+  transition: transform 0.08s ease-out;
+  will-change: transform;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.image-viewer-stage.is-panning .image-viewer-img {
+  transition: none;
+}
+
+.image-zoom-controls {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: var(--bg-sidebar);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  z-index: 10;
+}
+
+.zoom-btn {
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s;
+}
+
+.zoom-btn:hover {
+  background: var(--bg-hover);
+}
+
+.zoom-level-btn {
+  min-width: 54px;
+  height: 28px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.zoom-level-btn:hover {
+  background: var(--bg-hover);
+}
+
+/* ==========================================
+   MAIL MULTI-SELECT, FOLDERS & INFINITE SCROLL
+   ========================================== */
+.mail-folders-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mail-select-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.mail-select-all-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.mail-select-all-label input[type="checkbox"],
+.mail-item-check {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-bright);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.mail-clear-sel-btn {
+  background: transparent;
+  border: none;
+  color: var(--accent-bright);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.mail-clear-sel-btn:hover {
+  background: rgba(192, 42, 34, 0.12);
+}
+
+.mail-item {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.mail-item-check-wrap {
+  padding-top: 2px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.mail-item-content {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mail-item.selected {
+  background: rgba(192, 42, 34, 0.22);
+}
+
+.mail-item.selected.active {
+  background: rgba(192, 42, 34, 0.28);
+}
+
+.mail-load-more-footer {
+  padding: 14px 12px;
+  text-align: center;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.mail-load-more-info {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}

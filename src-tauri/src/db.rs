@@ -595,6 +595,26 @@ impl Database {
         Ok(out)
     }
 
+    pub fn get_cached_mail_folder(&self, folder: &str) -> Result<Option<MailFolder>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT name, delimiter, attributes, total_count, unread_count
+             FROM mail_folders WHERE name = ?1",
+            params![folder],
+            |r| {
+                Ok(MailFolder {
+                    name: r.get(0)?,
+                    delimiter: r.get(1)?,
+                    attributes: r.get(2)?,
+                    total_count: r.get::<_, i64>(3)?.max(0) as u32,
+                    unread_count: r.get::<_, i64>(4)?.max(0) as u32,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
     pub fn update_mail_folder_counts(
         &self,
         folder: &str,
@@ -674,6 +694,7 @@ impl Database {
         &self,
         folder: &str,
         limit: usize,
+        offset: usize,
     ) -> Result<Vec<MailSummary>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
@@ -683,11 +704,11 @@ impl Database {
                  FROM mail_messages
                  WHERE folder = ?1
                  ORDER BY date_ts DESC, uid DESC
-                 LIMIT ?2",
+                 LIMIT ?2 OFFSET ?3",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
-            .query_map(params![folder, limit as i64], |r| {
+            .query_map(params![folder, limit as i64, offset as i64], |r| {
                 Ok(MailSummary {
                     folder: r.get(0)?,
                     uid: r.get::<_, i64>(1)?.max(0) as u32,
@@ -795,6 +816,38 @@ impl Database {
         Ok(())
     }
 
+    pub fn update_mail_flags_cache_batch(
+        &self,
+        folder: &str,
+        uids: &[u32],
+        is_seen: Option<bool>,
+        is_flagged: Option<bool>,
+    ) -> Result<(), String> {
+        if uids.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for &uid in uids {
+            if let Some(seen) = is_seen {
+                tx.execute(
+                    "UPDATE mail_messages SET is_seen = ?1 WHERE folder = ?2 AND uid = ?3",
+                    params![seen as i32, folder, uid as i64],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            if let Some(flagged) = is_flagged {
+                tx.execute(
+                    "UPDATE mail_messages SET is_flagged = ?1 WHERE folder = ?2 AND uid = ?3",
+                    params![flagged as i32, folder, uid as i64],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     pub fn update_mail_flags_cache(
         &self,
         folder: &str,
@@ -802,31 +855,72 @@ impl Database {
         is_seen: Option<bool>,
         is_flagged: Option<bool>,
     ) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        if let Some(seen) = is_seen {
-            conn.execute(
-                "UPDATE mail_messages SET is_seen = ?1 WHERE folder = ?2 AND uid = ?3",
-                params![seen as i32, folder, uid as i64],
+        self.update_mail_flags_cache_batch(folder, &[uid], is_seen, is_flagged)
+    }
+
+    pub fn delete_mails_from_cache(&self, folder: &str, uids: &[u32]) -> Result<(), String> {
+        if uids.is_empty() {
+            return Ok(());
+        }
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for &uid in uids {
+            tx.execute(
+                "DELETE FROM mail_messages WHERE folder = ?1 AND uid = ?2",
+                params![folder, uid as i64],
             )
             .map_err(|e| e.to_string())?;
         }
-        if let Some(flagged) = is_flagged {
-            conn.execute(
-                "UPDATE mail_messages SET is_flagged = ?1 WHERE folder = ?2 AND uid = ?3",
-                params![flagged as i32, folder, uid as i64],
-            )
-            .map_err(|e| e.to_string())?;
-        }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
     pub fn delete_mail_from_cache(&self, folder: &str, uid: u32) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            "DELETE FROM mail_messages WHERE folder = ?1 AND uid = ?2",
-            params![folder, uid as i64],
+        self.delete_mails_from_cache(folder, &[uid])
+    }
+
+    pub fn rename_mail_folder_cache(&self, old_name: &str, new_name: &str) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE mail_messages SET folder = ?1 WHERE folder = ?2",
+            params![new_name, old_name],
         )
         .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE mail_folders SET name = ?1 WHERE name = ?2",
+            params![new_name, old_name],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn delete_mail_folder_cache(&self, folder: &str) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM mail_messages WHERE folder = ?1", params![folder])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM mail_folders WHERE name = ?1", params![folder])
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn mark_folder_all_read_cache(&self, folder: &str) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE mail_messages SET is_seen = 1 WHERE folder = ?1",
+            params![folder],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE mail_folders SET unread_count = 0 WHERE name = ?1",
+            params![folder],
+        )
+        .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     }
 
