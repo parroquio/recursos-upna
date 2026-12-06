@@ -163,7 +163,6 @@ async function init() {
     await applyTheme(session.settings?.theme || "system", session.system_theme);
     if (session.settings) {
       $("login-username").value = session.settings.username || "";
-      $("login-keep-session").checked = session.settings.keep_session;
     }
 
     if (session.logged_in) {
@@ -795,8 +794,8 @@ function bindEvents() {
       await invoke("login", {
         username: $("login-username").value,
         password: $("login-password").value,
-        keepSession: $("login-keep-session").checked,
-        verifyConnection: $("login-verify").checked,
+        keepSession: true,
+        verifyConnection: true,
       });
       $("login-password").value = "";
       await enterApp();
@@ -1072,8 +1071,67 @@ function stopMailBackgroundPolling() {
   }
 }
 
+function ensureMailProfileConfigured() {
+  const first = (state.settings?.mail_first_name || "").trim();
+  const last = (state.settings?.mail_last_name || "").trim();
+  if (first && last) return Promise.resolve();
+
+  return new Promise((resolve) => {
+    const modal = $("mail-onboarding-modal");
+    const form = $("mail-onboarding-form");
+    const firstInput = $("onboard-first-name");
+    const lastInput = $("onboard-last-name");
+    const roleSelect = $("onboard-role");
+    const saveBtn = $("btn-onboard-save");
+
+    firstInput.value = first;
+    lastInput.value = last;
+    roleSelect.value = state.settings?.mail_domain === "unavarra.es" ? "unavarra.es" : "e.unavarra.es";
+    modal.classList.remove("hidden");
+    firstInput.focus();
+
+    const onSubmit = async (e) => {
+      e.preventDefault();
+      const newFirst = firstInput.value.trim();
+      const newLast = lastInput.value.trim();
+      const newDomain = roleSelect.value;
+      if (!newFirst || !newLast) return;
+
+      saveBtn.disabled = true;
+      saveBtn.textContent = "Guardando...";
+      try {
+        const updated = await invoke("save_settings", {
+          settings: {
+            ...state.settings,
+            mail_first_name: newFirst,
+            mail_last_name: newLast,
+            mail_domain: newDomain,
+          },
+          newPassword: null,
+        });
+        state.settings = updated;
+        $("set-mail-first-name").value = updated.mail_first_name || "";
+        $("set-mail-last-name").value = updated.mail_last_name || "";
+        $("set-mail-domain").value = updated.mail_domain === "unavarra.es" ? "unavarra.es" : "e.unavarra.es";
+        updateMailSettingsPreview();
+        modal.classList.add("hidden");
+        form.removeEventListener("submit", onSubmit);
+        resolve();
+      } catch (err) {
+        showToast(String(err), "error");
+      } finally {
+        saveBtn.disabled = false;
+        saveBtn.textContent = "Guardar y continuar";
+      }
+    };
+
+    form.addEventListener("submit", onSubmit);
+  });
+}
+
 async function initMailView() {
   if (state.mail.initialized) return;
+  await ensureMailProfileConfigured();
   state.mail.initialized = true;
 
   try {

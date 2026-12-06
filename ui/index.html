@@ -39,16 +39,6 @@
           <input id="login-password" type="password" placeholder="Tu contraseña" autocomplete="current-password" required />
         </div>
 
-        <label class="checkbox-row">
-          <input id="login-keep-session" type="checkbox" checked />
-          <span>Mantener la sesión iniciada</span>
-        </label>
-
-        <label class="checkbox-row">
-          <input id="login-verify" type="checkbox" checked />
-          <span>Comprobar credenciales al entrar</span>
-        </label>
-
         <div id="login-error" class="error-banner hidden"></div>
 
         <button id="login-submit" type="submit" class="btn btn-primary btn-full">
@@ -550,6 +540,40 @@
         <div class="dialog-footer">
           <button id="btn-compose-cancel" type="button" class="btn btn-secondary">Cancelar</button>
           <button id="btn-compose-send" type="submit" class="btn btn-primary">Enviar correo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIL ONBOARDING MODAL -->
+  <div id="mail-onboarding-modal" class="modal-backdrop hidden">
+    <div class="modal-dialog" style="max-width: 440px;">
+      <header class="preview-header">
+        <div class="preview-title-wrap">
+          <h3>Configura tu correo universitario</h3>
+        </div>
+      </header>
+      <form id="mail-onboarding-form" class="compose-form">
+        <p class="muted" style="margin: 0 0 12px 0;">
+          Para enviar correos correctamente necesitamos saber tu nombre, apellidos y si eres estudiante o profesor/personal.
+        </p>
+        <div class="field">
+          <label for="onboard-first-name">Nombre</label>
+          <input id="onboard-first-name" type="text" placeholder="Ej: Ana" required />
+        </div>
+        <div class="field">
+          <label for="onboard-last-name">Apellidos</label>
+          <input id="onboard-last-name" type="text" placeholder="Ej: García López" required />
+        </div>
+        <div class="field">
+          <label for="onboard-role">Perfil</label>
+          <select id="onboard-role" required>
+            <option value="e.unavarra.es">Estudiante (@e.unavarra.es)</option>
+            <option value="unavarra.es">Profesor / Personal (@unavarra.es)</option>
+          </select>
+        </div>
+        <div class="dialog-footer">
+          <button id="btn-onboard-save" type="submit" class="btn btn-primary">Guardar y continuar</button>
         </div>
       </form>
     </div>
