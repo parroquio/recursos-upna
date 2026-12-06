@@ -597,30 +597,48 @@ fn ps_escape(s: &str) -> String {
 }
 
 #[cfg(target_os = "windows")]
+fn strip_verbatim_prefix(p: &str) -> String {
+    p.strip_prefix(r"\\?\").unwrap_or(p).to_string()
+}
+
+#[cfg(target_os = "windows")]
 fn spawn_installer(installer_path: &Path, relaunch: bool) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x08000000;
-    const DETACHED_PROCESS: u32 = 0x00000008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
 
     let current_exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let current_exe_str = current_exe.to_string_lossy().to_string();
-    let installer_str = installer_path.to_string_lossy().to_string();
+    let current_exe_str = strip_verbatim_prefix(&current_exe.to_string_lossy());
+    let installer_str = strip_verbatim_prefix(&installer_path.to_string_lossy());
     let pid = std::process::id();
 
-    let (scope_flag, verb_arg) = if current_exe_str.to_lowercase().contains("program files") {
-        ("/ALLUSERS", " -Verb RunAs")
+    let is_program_files = current_exe_str.to_lowercase().contains("program files");
+    let scope_flag = if is_program_files {
+        "/ALLUSERS"
     } else {
-        ("/CURRENTUSER", "")
+        "/CURRENTUSER"
     };
+    let verb_arg = if is_program_files { " -Verb RunAs" } else { "" };
 
     let exe_dir = current_exe
         .parent()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| strip_verbatim_prefix(&p.to_string_lossy()))
         .unwrap_or_default();
 
-    let relaunch_cmd = if relaunch {
+    let script_path = installer_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("apply_update.ps1");
+
+    let relaunch_block = if relaunch {
         format!(
-            "; Start-Sleep -Milliseconds 600; if (Test-Path '{exe}') {{ Start-Process -FilePath '{exe}' -WorkingDirectory '{dir}' }}",
+            "  Start-Sleep -Milliseconds 800\r\n\
+             \x20 if (Test-Path '{exe}') {{\r\n\
+             \x20   Log \"Relaunching {exe}\"\r\n\
+             \x20   Start-Process -FilePath '{exe}' -WorkingDirectory '{dir}'\r\n\
+             \x20 }} else {{\r\n\
+             \x20   Log \"Executable not found for relaunch: {exe}\"\r\n\
+             \x20 }}\r\n",
             exe = ps_escape(&current_exe_str),
             dir = ps_escape(&exe_dir),
         )
@@ -628,29 +646,41 @@ fn spawn_installer(installer_path: &Path, relaunch: bool) -> Result<(), String> 
         String::new()
     };
 
-    let script = format!(
-        "try {{ \
-           Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue; \
-           Start-Sleep -Milliseconds 500; \
-           Start-Process -FilePath '{installer}' -ArgumentList '/S','{scope_flag}'{verb_arg} -Wait{relaunch_cmd} \
-         }} catch {{ \
-           $_ | Out-String | Out-File -FilePath (Join-Path $env:TEMP 'recursos-upna-updater.log') -Append -Encoding utf8 \
-         }}",
+    let ps_script = format!(
+        "$ErrorActionPreference = 'Stop'\r\n\
+         $logPath = Join-Path $env:TEMP 'recursos-upna-updater.log'\r\n\
+         function Log($msg) {{\r\n\
+         \x20 $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'\r\n\
+         \x20 \"[$ts] $msg\" | Out-File -FilePath $logPath -Append -Encoding utf8\r\n\
+         }}\r\n\
+         try {{\r\n\
+         \x20 Log \"Updater started (pid={pid}, scope={scope_flag}, relaunch={relaunch})\"\r\n\
+         \x20 Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue\r\n\
+         \x20 Start-Sleep -Milliseconds 500\r\n\
+         \x20 Log \"Launching installer: {installer}\"\r\n\
+         \x20 $proc = Start-Process -FilePath '{installer}' -ArgumentList '/S','{scope_flag}'{verb_arg} -PassThru -Wait\r\n\
+         \x20 Log \"Installer finished (exit=$($proc.ExitCode))\"\r\n\
+         {relaunch_block}\
+         }} catch {{\r\n\
+         \x20 Log (\"ERROR: \" + ($_ | Out-String).Trim())\r\n\
+         }}\r\n",
         installer = ps_escape(&installer_str),
     );
+
+    std::fs::write(&script_path, &ps_script)
+        .map_err(|e| format!("Error escribiendo script de actualización: {e}"))?;
 
     std::process::Command::new("powershell.exe")
         .args([
             "-NoProfile",
-            "-NonInteractive",
             "-WindowStyle",
             "Hidden",
             "-ExecutionPolicy",
             "Bypass",
-            "-Command",
-            &script,
+            "-File",
+            &strip_verbatim_prefix(&script_path.to_string_lossy()),
         ])
-        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
         .spawn()
         .map_err(|e| format!("Error ejecutando instalador silencioso: {e}"))?;
 
