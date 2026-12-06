@@ -34,6 +34,10 @@ pub struct UserSettings {
     pub mail_last_name: String,
     #[serde(default = "default_mail_domain")]
     pub mail_domain: String,
+    #[serde(default)]
+    pub mail_signature_enabled: bool,
+    #[serde(default)]
+    pub mail_signature: String,
 }
 
 fn default_true() -> bool {
@@ -152,6 +156,14 @@ impl Database {
             "ALTER TABLE user_config ADD COLUMN mail_domain TEXT NOT NULL DEFAULT 'e.unavarra.es'",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN mail_signature_enabled INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN mail_signature TEXT NOT NULL DEFAULT ''",
+            [],
+        );
 
         // Seed default languages if table is empty
         let lang_count: i64 = conn
@@ -216,7 +228,8 @@ impl Database {
         conn.query_row(
             "SELECT username, academic_year, keep_session, autostart, autostart_minimized,
                     minimize_to_tray, notifications, theme, download_dir,
-                    mail_first_name, mail_last_name, mail_domain
+                    mail_first_name, mail_last_name, mail_domain,
+                    mail_signature_enabled, mail_signature
              FROM user_config WHERE id = 1",
             [],
             |row| {
@@ -233,6 +246,8 @@ impl Database {
                     mail_first_name: row.get(9)?,
                     mail_last_name: row.get(10)?,
                     mail_domain: row.get(11)?,
+                    mail_signature_enabled: row.get::<_, i32>(12)? != 0,
+                    mail_signature: row.get(13)?,
                 })
             },
         )
@@ -308,6 +323,8 @@ impl Database {
                 mail_first_name = ?10,
                 mail_last_name = ?11,
                 mail_domain = ?12,
+                mail_signature_enabled = ?13,
+                mail_signature = ?14,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -323,6 +340,8 @@ impl Database {
                 settings.mail_first_name.trim(),
                 settings.mail_last_name.trim(),
                 domain,
+                settings.mail_signature_enabled as i32,
+                settings.mail_signature.trim_end(),
             ],
         )
         .map_err(|e| format!("Error actualizando ajustes: {e}"))?;

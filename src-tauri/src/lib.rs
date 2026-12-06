@@ -232,8 +232,32 @@ fn register_windows_aumid(app_data_dir: &Path) {
     const REG_SZ: u32 = 1;
     const AUMID: &str = "com.recursosupna.app";
 
-    let icon_path = app_data_dir.join("notif_icon.png");
-    let _ = std::fs::write(&icon_path, include_bytes!("../icons/icon.png"));
+    // Use a content-hashed filename so Windows Action Center invalidates its IconUri cache
+    // whenever the bundled app icon changes (e.g. old cyan icon -> red UPNA logo).
+    let icon_bytes = include_bytes!("../icons/icon.png");
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in icon_bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    let icon_filename = format!("notif_icon_{hash:016x}.png");
+    let icon_path = app_data_dir.join(&icon_filename);
+    if !icon_path.exists() {
+        let _ = std::fs::write(&icon_path, icon_bytes);
+    }
+    // Remove stale notification icon files
+    if let Ok(entries) = std::fs::read_dir(app_data_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with("notif_icon")
+                && name_str.ends_with(".png")
+                && name_str != icon_filename
+            {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
 
     let aumid_w = to_wide_null(AUMID);
     unsafe {

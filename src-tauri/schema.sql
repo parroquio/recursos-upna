@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS user_config (
     mail_first_name     TEXT NOT NULL DEFAULT '',
     mail_last_name      TEXT NOT NULL DEFAULT '',
     mail_domain         TEXT NOT NULL DEFAULT 'e.unavarra.es',
+    mail_signature_enabled INTEGER NOT NULL DEFAULT 0,
+    mail_signature      TEXT NOT NULL DEFAULT '',
     updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

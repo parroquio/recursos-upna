@@ -427,6 +427,18 @@
               <span class="mail-preview-label">Remitente al enviar</span>
               <strong id="set-mail-preview">—</strong>
             </div>
+
+            <label class="toggle-row" style="margin-top: 14px;">
+              <div>
+                <strong>Añadir firma en los correos</strong>
+                <small>Inserta automáticamente tu firma al redactar, responder o reenviar</small>
+              </div>
+              <input id="set-mail-signature-enabled" type="checkbox" />
+            </label>
+            <div id="field-mail-signature" class="field" style="margin-top: 8px;">
+              <label for="set-mail-signature">Texto de la firma</label>
+              <textarea id="set-mail-signature" rows="4" placeholder="Ej: Un saludo,&#10;Nombre Apellidos&#10;Estudiante de la UPNA" style="resize: vertical;"></textarea>
+            </div>
           </section>
 
           <section class="card">
@@ -485,7 +497,7 @@
           <section class="card">
             <div class="update-card-header">
               <h3>Actualizaciones</h3>
-              <span id="set-update-version" class="badge">v1.4.4</span>
+              <span id="set-update-version" class="badge">v1.4.5</span>
             </div>
             <p id="set-update-status" class="muted update-status-text">
               Las actualizaciones se descargan silenciosamente en segundo plano y se aplican al reiniciar.

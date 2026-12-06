@@ -1630,6 +1630,8 @@ function populateSettingsForm() {
   $("set-mail-first-name").value = s.mail_first_name || "";
   $("set-mail-last-name").value = s.mail_last_name || "";
   $("set-mail-domain").value = s.mail_domain === "unavarra.es" ? "unavarra.es" : "e.unavarra.es";
+  $("set-mail-signature-enabled").checked = Boolean(s.mail_signature_enabled);
+  $("set-mail-signature").value = s.mail_signature || "";
   $("set-keep-session").checked = s.keep_session;
   $("set-autostart").checked = s.autostart;
   $("set-autostart-minimized").checked = s.autostart_minimized ?? true;
@@ -1637,7 +1639,16 @@ function populateSettingsForm() {
   $("set-notifications").checked = s.notifications;
   $("set-theme").value = s.theme || "system";
   syncAutostartDependentControls();
+  syncMailSignatureControls();
   updateMailSettingsPreview();
+}
+
+function syncMailSignatureControls() {
+  const enabled = $("set-mail-signature-enabled")?.checked;
+  const wrap = $("field-mail-signature");
+  const ta = $("set-mail-signature");
+  if (wrap) wrap.style.opacity = enabled ? "1" : "0.55";
+  if (ta) ta.disabled = !enabled;
 }
 
 // --- Events ---
@@ -1887,6 +1898,8 @@ function bindEvents() {
     $(id).addEventListener("change", updateMailSettingsPreview);
   });
 
+  $("set-mail-signature-enabled").addEventListener("change", syncMailSignatureControls);
+
   $("btn-save-settings").addEventListener("click", async () => {
     try {
       const autostartOn = $("set-autostart").checked;
@@ -1904,6 +1917,8 @@ function bindEvents() {
           mail_first_name: $("set-mail-first-name").value.trim(),
           mail_last_name: $("set-mail-last-name").value.trim(),
           mail_domain: $("set-mail-domain").value,
+          mail_signature_enabled: $("set-mail-signature-enabled").checked,
+          mail_signature: $("set-mail-signature").value.trimEnd(),
         },
         newPassword: $("set-new-password").value || null,
       });
@@ -3324,7 +3339,16 @@ function openComposeModal({ title = "Nuevo correo", to = "", cc = "", subject = 
   $("compose-to").value = to;
   $("compose-cc").value = cc;
   $("compose-subject").value = subject;
-  $("compose-body").value = body;
+
+  let initialBody = body || "";
+  const sig = (state.settings?.mail_signature || "").trimEnd();
+  if (state.settings?.mail_signature_enabled && sig.trim()) {
+    const sigBlock = `\n\n--\n${sig}`;
+    initialBody = initialBody ? `${sigBlock}${initialBody}` : sigBlock;
+  }
+  const bodyEl = $("compose-body");
+  bodyEl.value = initialBody;
+
   state.mail.composeInReplyTo = inReplyTo;
   state.mail.composeAttachments = [];
   renderComposeAttachments();
@@ -3332,7 +3356,8 @@ function openComposeModal({ title = "Nuevo correo", to = "", cc = "", subject = 
   if (!to) {
     $("compose-to").focus();
   } else {
-    $("compose-body").focus();
+    bodyEl.focus();
+    bodyEl.setSelectionRange(0, 0);
   }
 }
 
