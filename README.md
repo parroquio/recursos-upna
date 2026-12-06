@@ -108,3 +108,19 @@ El workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) com
 * **Core y UI:** Tauri v2, Rust, HTML5, CSS3, JavaScript vanilla
 * **Red y protocolos:** `reqwest` (WebDAV), `async-imap` + `tokio-rustls` (IMAP), `lettre` (SMTP), `mail-parser` (MIME)
 * **Datos y seguridad:** `rusqlite` (SQLite embebido), `aes-gcm`, `keyring`
+
+---
+
+## Aviso legal y descargo de responsabilidad
+
+**Recursos UPNA** es una aplicación **no oficial**, desarrollada de forma independiente **por y para estudiantes**.
+
+* **Sin vinculación institucional:** Este proyecto no está afiliado, patrocinado, respaldado ni mantenido por la **Universidad Pública de Navarra (UPNA)**.
+* **Soporte y mantenimiento:** El desarrollo, mantenimiento, actualizaciones y soporte técnico de la aplicación dependen exclusivamente de su comunidad y autores en este repositorio, **en ningún caso de la UPNA** ni de sus servicios informáticos.
+* **Uso de marcas:** Cualquier mención a *UPNA*, *MiAulario* o nombres de titulaciones y asignaturas tiene carácter meramente descriptivo e informativo para facilitar el acceso a los recursos académicos por parte del alumnado.
+
+---
+
+## Licencia
+
+Este proyecto se distribuye bajo la licencia **GNU General Public License v3.0 (GPLv3)**. Consulta el archivo [`LICENSE`](LICENSE) para más detalles.

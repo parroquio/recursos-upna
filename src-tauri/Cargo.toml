@@ -2,7 +2,8 @@
 name = "recursos-upna"
 version = "1.4.0"
 description = "Cliente WebDAV multiplataforma para asignaturas universitarias"
-authors = ["Usuario"]
+license = "GPL-3.0-or-later"
+authors = ["parroquio"]
 edition = "2021"
 
 [lib]
