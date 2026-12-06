@@ -607,26 +607,35 @@ fn spawn_installer(installer_path: &Path, relaunch: bool) -> Result<(), String> 
     let installer_str = installer_path.to_string_lossy().to_string();
     let pid = std::process::id();
 
-    let scope_flag = if current_exe_str.to_lowercase().contains("program files") {
-        "/ALLUSERS"
+    let (scope_flag, verb_arg) = if current_exe_str.to_lowercase().contains("program files") {
+        ("/ALLUSERS", " -Verb RunAs")
     } else {
-        "/CURRENTUSER"
+        ("/CURRENTUSER", "")
     };
+
+    let exe_dir = current_exe
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
 
     let relaunch_cmd = if relaunch {
         format!(
-            "; Start-Sleep -Milliseconds 400; if (Test-Path '{}') {{ Start-Process -FilePath '{}' }}",
-            ps_escape(&current_exe_str),
-            ps_escape(&current_exe_str)
+            "; Start-Sleep -Milliseconds 600; if (Test-Path '{exe}') {{ Start-Process -FilePath '{exe}' -WorkingDirectory '{dir}' }}",
+            exe = ps_escape(&current_exe_str),
+            dir = ps_escape(&exe_dir),
         )
     } else {
         String::new()
     };
 
     let script = format!(
-        "Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue; \
-         Start-Sleep -Milliseconds 500; \
-         Start-Process -FilePath '{installer}' -ArgumentList '/S','{scope_flag}' -Wait{relaunch_cmd}",
+        "try {{ \
+           Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue; \
+           Start-Sleep -Milliseconds 500; \
+           Start-Process -FilePath '{installer}' -ArgumentList '/S','{scope_flag}'{verb_arg} -Wait{relaunch_cmd} \
+         }} catch {{ \
+           $_ | Out-String | Out-File -FilePath (Join-Path $env:TEMP 'recursos-upna-updater.log') -Append -Encoding utf8 \
+         }}",
         installer = ps_escape(&installer_str),
     );
 
