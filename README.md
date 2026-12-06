@@ -4,6 +4,9 @@ Aplicación de escritorio multiplataforma para estudiantes de la **Universidad P
 
 Combina el acceso directo a los recursos de **MiAulario (WebDAV)** y un **cliente nativo de correo universitario (IMAP/SMTP)** en una interfaz ligera, sin dependencias de Node.js y con almacenamiento local cifrado.
 
+> [!NOTE]
+> **Asignaturas en inglés y euskera:** De momento, la aplicación solo funciona para asignaturas en **castellano**. Necesito a algún estudiante que curse asignaturas en **inglés** o **euskera** para hacer una consulta rápida sobre los enlaces WebDAV y poder añadir soporte completo. Si es tu caso y puedes echar una mano, escríbeme a [info@parroquio.com](mailto:info@parroquio.com).
+
 ### Consumo de memoria
 Frente a los **938 MB** de un navegador tradicional, **Recursos UPNA** consume apenas **6,5 MB de RAM**, un ahorro de más del **99%** y unas 144 veces menos:
 
