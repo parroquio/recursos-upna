@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../models/models.dart';
 import '../services/notifications_service.dart';
+import '../services/updater_service.dart';
 import '../state/app_state.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -286,11 +288,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+
+          // Updates
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(i18n.t('settings.updatesSection'), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                      Chip(label: Text('v${widget.appState.updateInfo.currentVersion}')),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(() {
+                    final u = widget.appState.updateInfo;
+                    switch (u.state) {
+                      case 'checking':
+                        return i18n.t('settings.checkingUpdates');
+                      case 'downloading':
+                        return i18n.t('settings.downloadingUpdate', {'version': u.availableVersion ?? ''});
+                      case 'ready':
+                        return i18n.t('settings.updateReady', {'version': u.availableVersion ?? ''});
+                      case 'up_to_date':
+                        return i18n.t('settings.upToDate', {'version': u.currentVersion});
+                      case 'error':
+                        return u.error ?? 'Error';
+                      default:
+                        return i18n.t('settings.upToDate', {'version': u.currentVersion});
+                    }
+                  }(), style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: widget.appState.updateInfo.state == 'checking' ||
+                                  widget.appState.updateInfo.state == 'downloading'
+                              ? null
+                              : () {
+                                  HapticFeedback.lightImpact();
+                                  widget.appState.checkForUpdates();
+                                },
+                          child: Text(i18n.t('settings.checkUpdates')),
+                        ),
+                      ),
+                      if (widget.appState.updateInfo.state == 'ready' &&
+                          widget.appState.updateInfo.downloadedApkPath != null) ...[
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: () {
+                              HapticFeedback.mediumImpact();
+                              AndroidUpdaterService.installApk(widget.appState.updateInfo.downloadedApkPath!);
+                            },
+                            child: Text(i18n.t('settings.installUpdate')),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 16),
           OutlinedButton.icon(
             icon: const Icon(Icons.logout, color: Colors.redAccent),
             label: Text(i18n.t('settings.logout'), style: const TextStyle(color: Colors.redAccent)),
-            onPressed: () => widget.appState.logout(),
+            onPressed: () {
+              HapticFeedback.mediumImpact();
+              widget.appState.logout();
+            },
           ),
           const SizedBox(height: 24),
         ],

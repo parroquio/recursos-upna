@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../state/app_state.dart';
 
@@ -141,6 +142,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                           return SwitchListTile(
                             value: s.isEnrolled,
                             onChanged: (val) async {
+                              HapticFeedback.selectionClick();
                               try {
                                 await widget.appState.setSubjectEnrolled(s.id, val);
                               } catch (e) {

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../services/updater_service.dart';
 import '../state/app_state.dart';
 import 'catalog_screen.dart';
 import 'files_screen.dart';
@@ -142,11 +144,58 @@ class _HomeShellState extends State<HomeShell> {
       SettingsScreen(appState: widget.appState),
     ];
 
+    final showUpdateBanner = widget.appState.updateInfo.state == 'ready' &&
+        widget.appState.updateInfo.downloadedApkPath != null &&
+        !widget.appState.updateBannerDismissed;
+
     return Scaffold(
-      body: IndexedStack(index: _index, children: pages),
+      body: Column(
+        children: [
+          if (showUpdateBanner)
+            Material(
+              color: Theme.of(context).colorScheme.primaryContainer,
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.system_update, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          i18n.t('settings.updateReady', {'version': widget.appState.updateInfo.availableVersion ?? ''}),
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () {
+                          HapticFeedback.mediumImpact();
+                          AndroidUpdaterService.installApk(widget.appState.updateInfo.downloadedApkPath!);
+                        },
+                        child: Text(i18n.t('settings.installUpdate')),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () {
+                          HapticFeedback.selectionClick();
+                          widget.appState.dismissUpdateBanner();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          Expanded(child: IndexedStack(index: _index, children: pages)),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: (i) {
+          HapticFeedback.selectionClick();
+          setState(() => _index = i);
+        },
         destinations: [
           NavigationDestination(
             icon: const Icon(Icons.folder_outlined),

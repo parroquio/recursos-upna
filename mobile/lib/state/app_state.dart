@@ -6,6 +6,7 @@ import '../i18n/app_i18n.dart';
 import '../models/models.dart';
 import '../services/notifications_service.dart';
 import '../services/rust_bridge.dart';
+import '../services/updater_service.dart';
 
 class AppState extends ChangeNotifier {
   final AppI18n i18n = AppI18n();
@@ -18,6 +19,8 @@ class AppState extends ChangeNotifier {
   List<Subject> allSubjects = [];
   List<Subject> enrolledSubjects = [];
   int mailUnreadCount = 0;
+  AndroidUpdateInfo updateInfo = const AndroidUpdateInfo(currentVersion: AndroidUpdaterService.currentVersion);
+  bool updateBannerDismissed = false;
 
   Timer? _mailPollTimer;
 
@@ -48,6 +51,7 @@ class AppState extends ChangeNotifier {
         await refreshCatalogData();
         _startForegroundMailPolling();
         unawaited(_verifyCredentialsOnStartup());
+        unawaited(checkForUpdates());
       }
     } finally {
       loading = false;
@@ -135,6 +139,20 @@ class AppState extends ChangeNotifier {
       settings = settings!.copyWith(uiLanguage: i18n.lang);
       unawaited(RustBridge.invoke('set_app_language', {'lang': i18n.lang}).catchError((_) => null));
     }
+    notifyListeners();
+  }
+
+  Future<void> checkForUpdates() async {
+    await AndroidUpdaterService.checkAndDownload(
+      onProgress: (info) {
+        updateInfo = info;
+        notifyListeners();
+      },
+    );
+  }
+
+  void dismissUpdateBanner() {
+    updateBannerDismissed = true;
     notifyListeners();
   }
 

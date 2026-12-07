@@ -768,10 +768,97 @@ function showLogin() {
   }
 }
 
+const RAIL_ORDER_KEY = "recursos_upna_rail_order";
+const DEFAULT_VIEW_KEY = "recursos_upna_default_view";
+const DEFAULT_RAIL_ORDER = ["misitio", "files", "mail", "catalog"];
+
+function getSavedDefaultView() {
+  try {
+    const v = window.localStorage?.getItem(DEFAULT_VIEW_KEY);
+    if (v && DEFAULT_RAIL_ORDER.includes(v)) return v;
+  } catch (_) {}
+  return "files";
+}
+
+function applySavedRailOrder() {
+  const nav = $("rail-nav");
+  if (!nav) return;
+  let order = DEFAULT_RAIL_ORDER;
+  try {
+    const raw = window.localStorage?.getItem(RAIL_ORDER_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length === DEFAULT_RAIL_ORDER.length) {
+        order = parsed;
+      }
+    }
+  } catch (_) {}
+  for (const view of order) {
+    const btn = nav.querySelector(`.rail-btn[data-view="${view}"]`);
+    if (btn) nav.appendChild(btn);
+  }
+}
+
+function initRailDragAndDrop() {
+  const nav = $("rail-nav");
+  if (!nav) return;
+  let draggedBtn = null;
+
+  nav.querySelectorAll(".rail-btn[data-view]").forEach((btn) => {
+    btn.addEventListener("dragstart", (e) => {
+      draggedBtn = btn;
+      btn.classList.add("dragging");
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", btn.dataset.view || "");
+      }
+    });
+
+    btn.addEventListener("dragend", () => {
+      btn.classList.remove("dragging");
+      nav.querySelectorAll(".rail-btn").forEach((b) => b.classList.remove("drag-over"));
+      draggedBtn = null;
+    });
+
+    btn.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      if (!draggedBtn || draggedBtn === btn) return;
+      btn.classList.add("drag-over");
+    });
+
+    btn.addEventListener("dragleave", () => {
+      btn.classList.remove("drag-over");
+    });
+
+    btn.addEventListener("drop", (e) => {
+      e.preventDefault();
+      btn.classList.remove("drag-over");
+      if (!draggedBtn || draggedBtn === btn) return;
+      const children = Array.from(nav.querySelectorAll(".rail-btn[data-view]"));
+      const fromIdx = children.indexOf(draggedBtn);
+      const toIdx = children.indexOf(btn);
+      if (fromIdx < toIdx) {
+        nav.insertBefore(draggedBtn, btn.nextSibling);
+      } else {
+        nav.insertBefore(draggedBtn, btn);
+      }
+      const newOrder = Array.from(nav.querySelectorAll(".rail-btn[data-view]"))
+        .map((b) => b.dataset.view)
+        .filter(Boolean);
+      try {
+        window.localStorage?.setItem(RAIL_ORDER_KEY, JSON.stringify(newOrder));
+      } catch (_) {}
+    });
+  });
+}
+
 async function enterApp({ verifyAuth = false } = {}) {
   $("login-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
+  applySavedRailOrder();
   await refreshAllData();
+  const startView = getSavedDefaultView();
+  switchView(startView, { recordHistory: false });
   initNavHistory();
   initMailSyncListener();
   startInitialMailFullSync();
@@ -1994,6 +2081,7 @@ function populateSettingsForm() {
   $("set-tray").checked = s.minimize_to_tray;
   $("set-notifications").checked = s.notifications;
   $("set-language").value = window.I18N.normalizeLang(s.ui_language || window.I18N.getLang());
+  if ($("set-default-view")) $("set-default-view").value = getSavedDefaultView();
   $("set-theme").value = s.theme || "system";
   syncAutostartDependentControls();
   syncMailSignatureControls();
@@ -2045,7 +2133,8 @@ function bindEvents() {
     }
   });
 
-  // Rail navigation
+  // Rail navigation & drag-and-drop reordering
+  initRailDragAndDrop();
   document.querySelectorAll(".rail-btn[data-view]").forEach((btn) => {
     btn.addEventListener("click", () => switchView(btn.dataset.view));
   });
@@ -2341,6 +2430,12 @@ function bindEvents() {
   $("set-language").addEventListener("change", () => {
     applyLanguage($("set-language").value, { syncBackend: true });
     persistSettings();
+  });
+
+  $("set-default-view")?.addEventListener("change", () => {
+    try {
+      window.localStorage?.setItem(DEFAULT_VIEW_KEY, $("set-default-view").value);
+    } catch (_) {}
   });
 
   $("set-theme").addEventListener("change", () => {

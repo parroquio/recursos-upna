@@ -525,8 +525,14 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
                                       icon: const Icon(Icons.more_vert),
                                       onPressed: () => _showItemSheet(item),
                                     ),
-                                    onTap: () => _openItem(item),
-                                    onLongPress: () => _showItemSheet(item),
+                                    onTap: () {
+                                      HapticFeedback.selectionClick();
+                                      _openItem(item);
+                                    },
+                                    onLongPress: () {
+                                      HapticFeedback.mediumImpact();
+                                      _showItemSheet(item);
+                                    },
                                   );
                                 },
                               ),
