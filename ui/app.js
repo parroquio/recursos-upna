@@ -4,6 +4,7 @@ const { t, getLocale, translateCatalogLang } = window.I18N;
 const state = {
   settings: null,
   lastUpdateStatus: null,
+  updateBannerDismissedVersion: null,
   languages: [],
   allSubjects: [],
   enrolledSubjects: [],
@@ -503,6 +504,21 @@ function renderUpdateStatus(status) {
     default:
       statusEl.textContent = t("settings.updatesDefault");
       break;
+  }
+
+  const topBanner = $("update-top-banner");
+  const topBannerText = $("update-top-banner-text");
+  if (topBanner && topBannerText) {
+    if (
+      status.state === "ready" &&
+      status.available_version &&
+      state.updateBannerDismissedVersion !== status.available_version
+    ) {
+      topBannerText.textContent = t("updateBanner.readyText", { version: status.available_version });
+      topBanner.classList.remove("hidden");
+    } else {
+      topBanner.classList.add("hidden");
+    }
   }
 }
 
@@ -2317,12 +2333,18 @@ function bindEvents() {
     }
   });
 
-  $("btn-apply-update").addEventListener("click", async () => {
+  const applyUpdateNow = async () => {
     try {
       await invoke("restart_and_apply_update");
     } catch (err) {
       showToast(String(err), "error");
     }
+  };
+  $("btn-apply-update").addEventListener("click", applyUpdateNow);
+  $("btn-top-apply-update").addEventListener("click", applyUpdateNow);
+  $("btn-top-dismiss-update").addEventListener("click", () => {
+    state.updateBannerDismissedVersion = state.lastUpdateStatus?.available_version || "__dismissed__";
+    $("update-top-banner").classList.add("hidden");
   });
 
   $("btn-updated-close").addEventListener("click", () => {

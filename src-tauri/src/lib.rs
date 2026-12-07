@@ -1834,6 +1834,7 @@ fn setup_tray(app: &tauri::App, lang: &str) -> Result<(), Box<dyn std::error::Er
                 }
             }
             "quit" => {
+                spawn_pending_update_if_ready(app, false);
                 app.exit(0);
             }
             _ => {}
@@ -1892,16 +1893,27 @@ fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
         .map_err(|e| format!("No se pudo abrir el enlace: {e}"))
 }
 
-#[tauri::command]
-fn restart_and_apply_update(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
+fn spawn_pending_update_if_ready(app: &AppHandle, relaunch: bool) -> bool {
+    let Some(state) = app.try_state::<AppState>() else {
+        return false;
+    };
     if state.update_spawned_on_exit.swap(true, Ordering::SeqCst) {
-        return Ok(());
+        return false;
     }
-    if updater::apply_pending_update_if_ready(state.db.app_data_dir(), true) {
+    if updater::apply_pending_update_if_ready(state.db.app_data_dir(), relaunch) {
+        true
+    } else {
+        state.update_spawned_on_exit.store(false, Ordering::SeqCst);
+        false
+    }
+}
+
+#[tauri::command]
+fn restart_and_apply_update(app: AppHandle, _state: State<'_, AppState>) -> Result<(), String> {
+    if spawn_pending_update_if_ready(&app, true) {
         app.exit(0);
         Ok(())
     } else {
-        state.update_spawned_on_exit.store(false, Ordering::SeqCst);
         Err("No hay ninguna actualización descargada lista para instalar.".to_string())
     }
 }
@@ -2013,6 +2025,21 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                let app_handle = window.app_handle();
+                let has_pending_update = window
+                    .try_state::<AppState>()
+                    .and_then(|s| updater::get_staged_status(s.db.app_data_dir()))
+                    .is_some();
+
+                if has_pending_update {
+                    // Apply staged update and exit so the installer can replace the binary cleanly
+                    if spawn_pending_update_if_ready(app_handle, false) {
+                        api.prevent_close();
+                        app_handle.exit(0);
+                        return;
+                    }
+                }
+
                 let minimize = window
                     .try_state::<AppState>()
                     .and_then(|s| s.db.get_user_settings().ok().flatten())
@@ -2022,6 +2049,8 @@ pub fn run() {
                 if minimize {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    spawn_pending_update_if_ready(app_handle, false);
                 }
             }
         })
@@ -2080,14 +2109,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("Error construyendo Recursos UPNA");
 
-    app.run(|app_handle, event| {
-        if let tauri::RunEvent::Exit = event {
-            if let Some(state) = app_handle.try_state::<AppState>() {
-                if !state.update_spawned_on_exit.swap(true, Ordering::SeqCst) {
-                    updater::apply_pending_update_if_ready(state.db.app_data_dir(), false);
-                }
-            }
-        }
+    app.run(|_app_handle, _event| {
+        // Do not spawn the installer on RunEvent::Exit (e.g. Windows shutdown/restart),
+        // because Windows terminates child processes during shutdown and would block
+        // the pending update from running cleanly on next startup via handle_startup().
     });
 }
 

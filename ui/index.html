@@ -112,6 +112,27 @@
       </div>
     </nav>
 
+    <div class="app-main-column">
+      <!-- TOP UPDATE READY BANNER -->
+      <div id="update-top-banner" class="update-top-banner hidden" role="status">
+        <div class="update-top-banner-left">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span id="update-top-banner-text"></span>
+        </div>
+        <div class="update-top-banner-actions">
+          <button id="btn-top-apply-update" type="button" class="btn btn-primary btn-sm" data-i18n="updateBanner.restartBtn">Reiniciar y actualizar</button>
+          <button id="btn-top-dismiss-update" type="button" class="icon-btn" data-i18n-title="updateBanner.dismissTitle" title="Ocultar aviso">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
     <!-- VIEW 1: FILES / SUBJECTS (Teams Channel Layout) -->
     <main id="view-files" class="view-pane active">
       <aside class="subject-sidebar">
@@ -506,7 +527,7 @@
           <section class="card">
             <div class="update-card-header">
               <h3 data-i18n="settings.updatesCardTitle">Actualizaciones</h3>
-              <span id="set-update-version" class="badge">v1.5.0</span>
+              <span id="set-update-version" class="badge">v1.5.1</span>
             </div>
             <p id="set-update-status" class="muted update-status-text" data-i18n="settings.updatesDefault">
               Las actualizaciones se descargan silenciosamente en segundo plano y se aplican al reiniciar.
@@ -519,6 +540,7 @@
         </div>
       </div>
     </main>
+    </div>
   </div>
 
   <!-- INTEGRATED FILE PREVIEW MODAL -->

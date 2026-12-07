@@ -292,6 +292,9 @@
       "settings.applyUpdate": "Reiniciar y actualizar ahora",
       "settings.toastUpdateReady": "Actualización v{version} descargada y lista para el próximo reinicio",
       "settings.toastUpToDate": "Ya tienes la última versión instalada",
+      "updateBanner.readyText": "Nueva versión v{version} descargada y lista para instalar.",
+      "updateBanner.restartBtn": "Reiniciar y actualizar",
+      "updateBanner.dismissTitle": "Ocultar aviso",
 
       // Preview modal
       "preview.title": "Vista previa",
@@ -622,6 +625,9 @@
       "settings.applyUpdate": "Berrabiarazi eta eguneratu orain",
       "settings.toastUpdateReady": "v{version} eguneraketa deskargatuta eta prest hurrengo berrabiarazterako",
       "settings.toastUpToDate": "Azken bertsioa instalatuta duzu dagoeneko",
+      "updateBanner.readyText": "v{version} bertsio berria deskargatuta eta instalatzeko prest.",
+      "updateBanner.restartBtn": "Berrabiarazi eta eguneratu",
+      "updateBanner.dismissTitle": "Ezkutatu oharra",
 
       // Preview modal
       "preview.title": "Aurrebista",
@@ -952,6 +958,9 @@
       "settings.applyUpdate": "Restart and update now",
       "settings.toastUpdateReady": "Update v{version} downloaded and ready for next restart",
       "settings.toastUpToDate": "You already have the latest version installed",
+      "updateBanner.readyText": "New version v{version} downloaded and ready to install.",
+      "updateBanner.restartBtn": "Restart and update",
+      "updateBanner.dismissTitle": "Dismiss notice",
 
       // Preview modal
       "preview.title": "Preview",

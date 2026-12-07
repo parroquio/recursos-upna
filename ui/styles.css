@@ -312,6 +312,48 @@ input:focus, select:focus, textarea:focus {
   width: 100vw;
 }
 
+.app-main-column {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+
+.update-top-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 16px;
+  background: rgba(227, 37, 38, 0.12);
+  border-bottom: 1px solid rgba(227, 37, 38, 0.3);
+  color: var(--text);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.update-top-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 500;
+}
+
+.update-top-banner-left svg {
+  color: var(--accent-bright);
+  flex-shrink: 0;
+}
+
+.update-top-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .app-rail {
   width: 68px;
   background: var(--bg-rail);
@@ -386,7 +428,7 @@ input:focus, select:focus, textarea:focus {
   display: none;
   flex: 1;
   min-width: 0;
-  height: 100vh;
+  min-height: 0;
 }
 
 .view-pane.active {

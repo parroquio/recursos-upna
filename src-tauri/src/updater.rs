@@ -217,10 +217,12 @@ pub fn handle_startup(app_data_dir: &Path) -> StartupAction {
     StartupAction::Continue(None)
 }
 
-/// Called on graceful app exit (or when the user clicks "Reiniciar y actualizar ahora").
+/// Called on manual app close / tray quit (or when the user clicks "Reiniciar y actualizar ahora").
+/// Does not mark `attempted_version` so that if UAC is dismissed or interrupted,
+/// `handle_startup` can still apply the update on the next PC/app startup.
 /// Returns `true` if a silent installer process was launched.
 pub fn apply_pending_update_if_ready(app_data_dir: &Path, relaunch: bool) -> bool {
-    let mut state = load_state(app_data_dir);
+    let state = load_state(app_data_dir);
     let (Some(pending_ver), Some(installer_str)) = (
         state.pending_version.clone(),
         state.pending_installer_path.clone(),
@@ -232,22 +234,12 @@ pub fn apply_pending_update_if_ready(app_data_dir: &Path, relaunch: bool) -> boo
         return false;
     }
 
-    if !relaunch && state.attempted_version.as_deref() == Some(pending_ver.as_str()) {
-        return false;
-    }
-
     let installer_path = PathBuf::from(&installer_str);
     if !installer_path.exists() {
         return false;
     }
 
-    if spawn_installer(&installer_path, relaunch).is_ok() {
-        state.attempted_version = Some(pending_ver);
-        save_state(app_data_dir, &state);
-        return true;
-    }
-
-    false
+    spawn_installer(&installer_path, relaunch).is_ok()
 }
 
 /// Checks if a downloaded update is already staged on disk and ready to apply.
