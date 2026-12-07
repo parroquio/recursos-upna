@@ -139,7 +139,7 @@ Para firmar el APK de Android con tu keystore permanente en GitHub Actions, conf
 
 * **Sin vinculación institucional:** Este proyecto no está afiliado, patrocinado, respaldado ni mantenido por la **Universidad Pública de Navarra (UPNA)**.
 * **Soporte y mantenimiento:** El desarrollo, mantenimiento, actualizaciones y soporte técnico de la aplicación dependen exclusivamente de su comunidad y autores en este repositorio, **en ningún caso de la UPNA** ni de sus servicios informáticos.
-* **Uso de marcas:** Cualquier mención a *UPNA*, *MiAulario* o nombres de titulaciones y asignaturas tiene carácter meramente descriptivo e informativo para facilitar el acceso a los recursos académicos por parte del alumnado.
+* **Uso de marcas:** Cualquier mención a *UPNA*, *MiAulario*, *MiSitio* o nombres de titulaciones y asignaturas tiene carácter meramente descriptivo e informativo para facilitar el acceso a los recursos académicos por parte del alumnado.
 
 ---
 
