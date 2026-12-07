@@ -1225,6 +1225,174 @@ async fn misitio_rename_item(
     webdav::rename_item_for_root(&user, &pass, &root, &old_rel_path, &new_rel_path, is_dir).await
 }
 
+#[derive(Debug, serde::Deserialize)]
+struct BatchWebDavItem {
+    rel_path: String,
+    name: String,
+    is_dir: bool,
+}
+
+#[tauri::command]
+async fn download_webdav_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    subject_id: i64,
+    items: Vec<BatchWebDavItem>,
+) -> Result<FolderDownloadSummary, String> {
+    if items.is_empty() {
+        return Err("No hay elementos seleccionados.".to_string());
+    }
+    let (user, pass) = get_active_credentials(&state)?;
+    let subject = state
+        .db
+        .get_subject(subject_id)?
+        .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+    let year = resolve_subject_year(&state, &subject).await;
+
+    let picked = app.dialog().file().blocking_pick_folder();
+    let base_dir: PathBuf = match picked {
+        Some(fp) => fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?,
+        None => return Err("Descarga cancelada".to_string()),
+    };
+
+    let mut files_downloaded = 0usize;
+    let mut folders_created = 0usize;
+    for item in &items {
+        let safe_name = webdav::sanitize_filename(&item.name);
+        let target = base_dir.join(&safe_name);
+        if item.is_dir {
+            let sub = webdav::download_folder_recursive(
+                &user,
+                &pass,
+                year,
+                &subject.code,
+                subject.language_code,
+                &item.rel_path,
+                &target,
+            )
+            .await?;
+            files_downloaded += sub.files_downloaded;
+            folders_created += sub.folders_created;
+        } else {
+            webdav::download_file_to_path(
+                &user,
+                &pass,
+                year,
+                &subject.code,
+                subject.language_code,
+                &item.rel_path,
+                &target,
+            )
+            .await?;
+            files_downloaded += 1;
+        }
+    }
+
+    let summary = FolderDownloadSummary {
+        files_downloaded,
+        folders_created,
+        target_path: base_dir.to_string_lossy().to_string(),
+    };
+    let (title, body) = match get_ui_lang(&state) {
+        "eu" => (
+            "Deskarga osatuta",
+            format!("{} fitxategi deskargatuta hemen: {}", summary.files_downloaded, summary.target_path),
+        ),
+        "en" => (
+            "Download completed",
+            format!("{} files downloaded to {}", summary.files_downloaded, summary.target_path),
+        ),
+        _ => (
+            "Descarga completada",
+            format!("{} archivos descargados en {}", summary.files_downloaded, summary.target_path),
+        ),
+    };
+    notify_if_enabled(&app, &state, title, &body);
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn misitio_download_batch(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    items: Vec<BatchWebDavItem>,
+) -> Result<FolderDownloadSummary, String> {
+    if items.is_empty() {
+        return Err("No hay elementos seleccionados.".to_string());
+    }
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+
+    let picked = app.dialog().file().blocking_pick_folder();
+    let base_dir: PathBuf = match picked {
+        Some(fp) => fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?,
+        None => return Err("Descarga cancelada".to_string()),
+    };
+
+    let mut files_downloaded = 0usize;
+    let mut folders_created = 0usize;
+    for item in &items {
+        let safe_name = webdav::sanitize_filename(&item.name);
+        let target = base_dir.join(&safe_name);
+        if item.is_dir {
+            let sub = webdav::download_folder_recursive_for_root(
+                &user,
+                &pass,
+                &root,
+                &item.rel_path,
+                &target,
+            )
+            .await?;
+            files_downloaded += sub.files_downloaded;
+            folders_created += sub.folders_created;
+        } else {
+            webdav::download_file_to_path_for_root(&user, &pass, &root, &item.rel_path, &target)
+                .await?;
+            files_downloaded += 1;
+        }
+    }
+
+    let summary = FolderDownloadSummary {
+        files_downloaded,
+        folders_created,
+        target_path: base_dir.to_string_lossy().to_string(),
+    };
+    let (title, body) = match get_ui_lang(&state) {
+        "eu" => (
+            "Deskarga osatuta",
+            format!("{} fitxategi deskargatuta hemen: {}", summary.files_downloaded, summary.target_path),
+        ),
+        "en" => (
+            "Download completed",
+            format!("{} files downloaded to {}", summary.files_downloaded, summary.target_path),
+        ),
+        _ => (
+            "Descarga completada",
+            format!("{} archivos descargados en {}", summary.files_downloaded, summary.target_path),
+        ),
+    };
+    notify_if_enabled(&app, &state, title, &body);
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn misitio_delete_batch(
+    state: State<'_, AppState>,
+    items: Vec<BatchWebDavItem>,
+) -> Result<usize, String> {
+    if items.is_empty() {
+        return Ok(0);
+    }
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    let mut deleted = 0usize;
+    for item in &items {
+        webdav::delete_item_for_root(&user, &pass, &root, &item.rel_path, item.is_dir).await?;
+        deleted += 1;
+    }
+    Ok(deleted)
+}
+
 #[tauri::command]
 fn send_test_notification(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
     let body = match get_ui_lang(&state) {
@@ -2348,15 +2516,18 @@ pub fn run() {
             open_local_file,
             download_webdav_file,
             download_webdav_folder,
+            download_webdav_batch,
             misitio_list_dir,
             misitio_preview_file,
             misitio_open_file_external,
             misitio_download_file,
             misitio_download_folder,
+            misitio_download_batch,
             misitio_upload_files,
             misitio_upload_folder,
             misitio_create_folder,
             misitio_delete_item,
+            misitio_delete_batch,
             misitio_rename_item,
             send_test_notification,
             get_system_theme,

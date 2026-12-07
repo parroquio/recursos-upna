@@ -774,6 +774,55 @@ input:focus, select:focus, textarea:focus {
   gap: 6px;
 }
 
+.file-select-th,
+.file-select-td {
+  width: 38px;
+  text-align: center;
+  padding-left: 10px !important;
+  padding-right: 4px !important;
+}
+
+.file-select-th input[type="checkbox"],
+.file-select-td input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent-bright);
+  cursor: pointer;
+  vertical-align: middle;
+}
+
+.files-table tbody tr.row-selected {
+  background: rgba(227, 37, 38, 0.12);
+}
+
+.files-table tbody tr.row-selected:hover {
+  background: rgba(227, 37, 38, 0.18);
+}
+
+.bulk-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  margin-bottom: 10px;
+  border-radius: 8px;
+  background: rgba(227, 37, 38, 0.1);
+  border: 1px solid rgba(227, 37, 38, 0.28);
+}
+
+.bulk-count {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.bulk-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* Catalog & Settings pages */
 .page-container {
   flex: 1;

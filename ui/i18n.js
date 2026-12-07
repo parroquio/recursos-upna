@@ -79,6 +79,11 @@
       "files.toastDownloadingFolder": "Descargando carpeta {name}...",
       "files.toastFolderDownloaded": "Carpeta descargada ({count} archivos)",
       "files.toastFolderDownloadError": "Error descargando carpeta: {err}",
+      "files.bulkDownload": "Descargar seleccionados",
+      "files.bulkDownloading": "Descargando {count} elemento(s)...",
+      "files.bulkDownloaded": "Descarga completada ({files} archivos)",
+      "files.ctxDownloadSelected": "Descargar seleccionados ({count})",
+      "files.ctxSelectedHeader": "{count} elementos seleccionados",
       "files.yearOrdinal": "{year}º",
 
       // MiSitio view
@@ -104,6 +109,10 @@
       "misitio.confirmDeleteTitle": "Eliminar elemento",
       "misitio.confirmDeleteMsg": "¿Seguro que quieres eliminar '{name}' de MiSitio? Esta acción no se puede deshacer.",
       "misitio.deleted": "'{name}' eliminado",
+      "misitio.bulkDelete": "Eliminar seleccionados",
+      "misitio.ctxDeleteSelected": "Eliminar seleccionados ({count})",
+      "misitio.confirmDeleteManyMsg": "¿Seguro que quieres eliminar estos {count} elementos de MiSitio? Esta acción no se puede deshacer.",
+      "misitio.deletedMany": "{count} elementos eliminados",
 
       // Catalog view
       "catalog.title": "Asignaturas",
@@ -439,6 +448,11 @@
       "files.toastDownloadingFolder": "{name} karpeta deskargatzen...",
       "files.toastFolderDownloaded": "Karpeta deskargatuta ({count} fitxategi)",
       "files.toastFolderDownloadError": "Errorea karpeta deskargatzean: {err}",
+      "files.bulkDownload": "Deskargatu hautatuak",
+      "files.bulkDownloading": "{count} elementu deskargatzen...",
+      "files.bulkDownloaded": "Deskarga osatuta ({files} fitxategi)",
+      "files.ctxDownloadSelected": "Deskargatu hautatuak ({count})",
+      "files.ctxSelectedHeader": "{count} elementu hautatuta",
       "files.yearOrdinal": "{year}.",
 
       // MiSitio view
@@ -464,6 +478,10 @@
       "misitio.confirmDeleteTitle": "Ezabatu elementua",
       "misitio.confirmDeleteMsg": "Ziur '{name}' MiSitiotik ezabatu nahi duzula? Ekintza hau ezin da desegin.",
       "misitio.deleted": "'{name}' ezabatuta",
+      "misitio.bulkDelete": "Ezabatu hautatuak",
+      "misitio.ctxDeleteSelected": "Ezabatu hautatuak ({count})",
+      "misitio.confirmDeleteManyMsg": "Ziur {count} elementu hauek MiSitiotik ezabatu nahi dituzula? Ekintza hau ezin da desegin.",
+      "misitio.deletedMany": "{count} elementu ezabatuta",
 
       // Catalog view
       "catalog.title": "Irakasgaiak",
@@ -799,6 +817,11 @@
       "files.toastDownloadingFolder": "Downloading folder {name}...",
       "files.toastFolderDownloaded": "Folder downloaded ({count} files)",
       "files.toastFolderDownloadError": "Error downloading folder: {err}",
+      "files.bulkDownload": "Download selected",
+      "files.bulkDownloading": "Downloading {count} item(s)...",
+      "files.bulkDownloaded": "Download complete ({files} files)",
+      "files.ctxDownloadSelected": "Download selected ({count})",
+      "files.ctxSelectedHeader": "{count} items selected",
       "files.yearOrdinal": "Y{year}",
 
       // MiSitio view
@@ -824,6 +847,10 @@
       "misitio.confirmDeleteTitle": "Delete item",
       "misitio.confirmDeleteMsg": "Are you sure you want to delete '{name}' from MiSitio? This action cannot be undone.",
       "misitio.deleted": "'{name}' deleted",
+      "misitio.bulkDelete": "Delete selected",
+      "misitio.ctxDeleteSelected": "Delete selected ({count})",
+      "misitio.confirmDeleteManyMsg": "Are you sure you want to delete these {count} items from MiSitio? This action cannot be undone.",
+      "misitio.deletedMany": "{count} items deleted",
 
       // Catalog view
       "catalog.title": "Courses",

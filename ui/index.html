@@ -186,10 +186,19 @@
 
           <div id="files-status" class="status-bar hidden"></div>
 
+          <div id="files-bulk-bar" class="bulk-action-bar hidden">
+            <span id="files-bulk-count" class="bulk-count"></span>
+            <div class="bulk-actions">
+              <button id="btn-files-bulk-download" type="button" class="btn btn-primary btn-sm" data-i18n="files.bulkDownload">Descargar seleccionados</button>
+              <button id="btn-files-bulk-clear" type="button" class="btn btn-secondary btn-sm" data-i18n="mail.clearSelection">Deseleccionar</button>
+            </div>
+          </div>
+
           <div class="files-table-wrap">
             <table class="files-table">
               <thead>
                 <tr>
+                  <th class="file-select-th"><input id="files-select-all" type="checkbox" data-i18n-title="mail.selectAll" title="Seleccionar todos" /></th>
                   <th class="sortable-th sort-active" data-sort="name"><span data-i18n="files.colName">Nombre</span> <span class="sort-indicator">▲</span></th>
                   <th class="sortable-th" data-sort="type" style="width: 110px;"><span data-i18n="files.colType">Tipo</span> <span class="sort-indicator"></span></th>
                   <th class="sortable-th" data-sort="size" style="width: 110px;"><span data-i18n="files.colSize">Tamaño</span> <span class="sort-indicator"></span></th>
@@ -231,10 +240,20 @@
 
           <div id="misitio-status" class="status-bar hidden"></div>
 
+          <div id="misitio-bulk-bar" class="bulk-action-bar hidden">
+            <span id="misitio-bulk-count" class="bulk-count"></span>
+            <div class="bulk-actions">
+              <button id="btn-misitio-bulk-download" type="button" class="btn btn-primary btn-sm" data-i18n="files.bulkDownload">Descargar seleccionados</button>
+              <button id="btn-misitio-bulk-delete" type="button" class="btn btn-danger btn-sm" data-i18n="misitio.bulkDelete">Eliminar seleccionados</button>
+              <button id="btn-misitio-bulk-clear" type="button" class="btn btn-secondary btn-sm" data-i18n="mail.clearSelection">Deseleccionar</button>
+            </div>
+          </div>
+
           <div id="misitio-table-wrap" class="files-table-wrap">
             <table class="files-table">
               <thead>
                 <tr>
+                  <th class="file-select-th"><input id="misitio-select-all" type="checkbox" data-i18n-title="mail.selectAll" title="Seleccionar todos" /></th>
                   <th class="sortable-th misitio-sort-th sort-active" data-misitio-sort="name"><span data-i18n="files.colName">Nombre</span> <span class="sort-indicator">▲</span></th>
                   <th class="sortable-th misitio-sort-th" data-misitio-sort="type" style="width: 110px;"><span data-i18n="files.colType">Tipo</span> <span class="sort-indicator"></span></th>
                   <th class="sortable-th misitio-sort-th" data-misitio-sort="size" style="width: 110px;"><span data-i18n="files.colSize">Tamaño</span> <span class="sort-indicator"></span></th>

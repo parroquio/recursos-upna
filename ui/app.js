@@ -13,11 +13,15 @@ const state = {
   currentRelPath: "",
   currentItems: [],
   fileSort: { key: "name", dir: "asc" },
+  selectedFiles: new Set(),
+  lastSelectedFilePath: null,
   misitio: {
     loaded: false,
     relPath: "",
     items: [],
     sort: { key: "name", dir: "asc" },
+    selectedPaths: new Set(),
+    lastSelectedPath: null,
   },
   activePreview: null,
   activeBlobUrls: [],
@@ -1271,10 +1275,14 @@ async function loadDirectory(relPath, { recordHistory = true } = {}) {
       relPath,
     });
     state.currentItems = items;
+    state.selectedFiles.clear();
+    state.lastSelectedFilePath = null;
     status.classList.add("hidden");
     renderFilesTable();
   } catch (err) {
     state.currentItems = [];
+    state.selectedFiles.clear();
+    state.lastSelectedFilePath = null;
     renderFilesTable();
     status.className = "status-bar error";
     status.textContent = String(err);
@@ -1349,18 +1357,107 @@ function compareItems(a, b, key, dir) {
   return cmp * mult;
 }
 
+function selectPathRange(selectedSet, anchorPath, targetPath, visibleItems) {
+  const anchor = anchorPath ?? targetPath;
+  const anchorIdx = visibleItems.findIndex((x) => x.rel_path === anchor);
+  const targetIdx = visibleItems.findIndex((x) => x.rel_path === targetPath);
+  if (anchorIdx === -1 || targetIdx === -1) {
+    selectedSet.add(targetPath);
+    return;
+  }
+  const start = Math.min(anchorIdx, targetIdx);
+  const end = Math.max(anchorIdx, targetIdx);
+  for (let i = start; i <= end; i++) {
+    selectedSet.add(visibleItems[i].rel_path);
+  }
+}
+
+function getVisibleFiles() {
+  const q = ($("file-search-input")?.value || "").toLowerCase().trim();
+  return state.currentItems
+    .filter((it) => it.name.toLowerCase().includes(q))
+    .sort((a, b) => compareItems(a, b, state.fileSort.key, state.fileSort.dir));
+}
+
+function updateFilesSelectionUI(visible = null) {
+  const selectAllEl = $("files-select-all");
+  const bulkBar = $("files-bulk-bar");
+  const bulkCount = $("files-bulk-count");
+  if (!selectAllEl || !bulkBar || !bulkCount) return;
+
+  const list = visible || getVisibleFiles();
+  const visibleSelected = list.filter((it) => state.selectedFiles.has(it.rel_path)).length;
+  const totalSelected = state.selectedFiles.size;
+
+  if (list.length === 0) {
+    selectAllEl.checked = false;
+    selectAllEl.indeterminate = false;
+  } else if (visibleSelected === list.length) {
+    selectAllEl.checked = true;
+    selectAllEl.indeterminate = false;
+  } else if (visibleSelected > 0) {
+    selectAllEl.checked = false;
+    selectAllEl.indeterminate = true;
+  } else {
+    selectAllEl.checked = false;
+    selectAllEl.indeterminate = false;
+  }
+
+  if (totalSelected > 0) {
+    bulkCount.textContent =
+      totalSelected === 1
+        ? t("mail.selectedCountOne", { count: totalSelected })
+        : t("mail.selectedCountMany", { count: totalSelected });
+    bulkBar.classList.remove("hidden");
+  } else {
+    bulkBar.classList.add("hidden");
+  }
+}
+
+function selectAllVisibleFiles() {
+  const list = getVisibleFiles();
+  for (const it of list) state.selectedFiles.add(it.rel_path);
+  if (list.length > 0) state.lastSelectedFilePath = list[list.length - 1].rel_path;
+  renderFilesTable();
+}
+
+function clearFilesSelection() {
+  state.selectedFiles.clear();
+  state.lastSelectedFilePath = null;
+  renderFilesTable();
+}
+
+async function downloadSelectedFiles() {
+  if (!state.activeSubject || state.selectedFiles.size === 0) return;
+  const selected = state.currentItems.filter((it) => state.selectedFiles.has(it.rel_path));
+  if (selected.length === 0) return;
+  try {
+    showToast(t("files.bulkDownloading", { count: selected.length }));
+    const summary = await invoke("download_webdav_batch", {
+      subjectId: state.activeSubject.id,
+      items: selected.map((it) => ({
+        rel_path: it.rel_path,
+        name: it.name,
+        is_dir: it.is_dir,
+      })),
+    });
+    showToast(t("files.bulkDownloaded", { files: summary.files_downloaded }), "success");
+  } catch (err) {
+    if (!String(err).includes("cancelada")) {
+      showToast(t("files.toastDownloadError", { err }), "error");
+    }
+  }
+}
+
 function renderFilesTable() {
   updateFileSortHeaders();
   const tbody = $("files-tbody");
   tbody.innerHTML = "";
-  const q = ($("file-search-input").value || "").toLowerCase().trim();
-
-  const filtered = state.currentItems
-    .filter((it) => it.name.toLowerCase().includes(q))
-    .sort((a, b) => compareItems(a, b, state.fileSort.key, state.fileSort.dir));
+  const filtered = getVisibleFiles();
+  updateFilesSelectionUI(filtered);
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center; padding: 28px;">
+    tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center; padding: 28px;">
       ${escapeHtml(t("files.emptyFolder"))}
     </td></tr>`;
     return;
@@ -1368,12 +1465,50 @@ function renderFilesTable() {
 
   for (const item of filtered) {
     const tr = document.createElement("tr");
+    const isSelected = state.selectedFiles.has(item.rel_path);
+    if (isSelected) tr.classList.add("row-selected");
+
+    const selTd = document.createElement("td");
+    selTd.className = "file-select-td";
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = isSelected;
+    chk.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.shiftKey) {
+        selectPathRange(state.selectedFiles, state.lastSelectedFilePath, item.rel_path, filtered);
+      } else {
+        if (chk.checked) state.selectedFiles.add(item.rel_path);
+        else state.selectedFiles.delete(item.rel_path);
+      }
+      state.lastSelectedFilePath = item.rel_path;
+      renderFilesTable();
+    });
+    selTd.appendChild(chk);
+
+    tr.addEventListener("click", (e) => {
+      if (e.target.closest("button") || e.target.closest("input")) return;
+      if (e.shiftKey) {
+        e.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        selectPathRange(state.selectedFiles, state.lastSelectedFilePath, item.rel_path, filtered);
+        state.lastSelectedFilePath = item.rel_path;
+        renderFilesTable();
+      } else if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (state.selectedFiles.has(item.rel_path)) state.selectedFiles.delete(item.rel_path);
+        else state.selectedFiles.add(item.rel_path);
+        state.lastSelectedFilePath = item.rel_path;
+        renderFilesTable();
+      }
+    });
 
     const nameTd = document.createElement("td");
     const nameWrap = document.createElement("div");
     nameWrap.className = "file-name-cell";
-    nameWrap.innerHTML = `${getFileIcon(item)}<span>${item.name}</span>`;
-    nameWrap.addEventListener("click", () => {
+    nameWrap.innerHTML = `${getFileIcon(item)}<span>${escapeHtml(item.name)}</span>`;
+    nameWrap.addEventListener("click", (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (item.is_dir) {
         loadDirectory(item.rel_path);
       } else if (isMicrosoftFile(item)) {
@@ -1441,9 +1576,27 @@ function renderFilesTable() {
     }
 
     actTd.appendChild(acts);
-    tr.append(nameTd, typeTd, sizeTd, dateTd, actTd);
+    tr.append(selTd, nameTd, typeTd, sizeTd, dateTd, actTd);
 
     tr.addEventListener("contextmenu", (e) => {
+      if (state.selectedFiles.has(item.rel_path) && state.selectedFiles.size > 1) {
+        const count = state.selectedFiles.size;
+        openCustomContextMenu(
+          e,
+          [
+            {
+              label: t("files.ctxDownloadSelected", { count }),
+              icon: "download",
+              action: downloadSelectedFiles,
+            },
+            { type: "separator" },
+            { label: t("mail.selectAll"), icon: "checkSquare", action: selectAllVisibleFiles },
+            { label: t("mail.clearSelection"), icon: "x", action: clearFilesSelection },
+          ],
+          t("files.ctxSelectedHeader", { count })
+        );
+        return;
+      }
       if (item.is_dir) {
         openCustomContextMenu(
           e,
@@ -2164,9 +2317,13 @@ function bindEvents() {
     stopMailBackgroundPolling();
     await invoke("logout", { clearSaved: false });
     state.activeSubject = null;
+    state.selectedFiles.clear();
+    state.lastSelectedFilePath = null;
     state.misitio.loaded = false;
     state.misitio.relPath = "";
     state.misitio.items = [];
+    state.misitio.selectedPaths.clear();
+    state.misitio.lastSelectedPath = null;
     state.mail.initialized = false;
     state.mail.messages = [];
     state.mail.folders = [];
@@ -2210,6 +2367,12 @@ function bindEvents() {
       : state.activeSubject?.name || "asignatura";
     downloadFolder(state.currentRelPath, folderName);
   });
+  $("files-select-all")?.addEventListener("change", (e) => {
+    if (e.target.checked) selectAllVisibleFiles();
+    else clearFilesSelection();
+  });
+  $("btn-files-bulk-download")?.addEventListener("click", downloadSelectedFiles);
+  $("btn-files-bulk-clear")?.addEventListener("click", clearFilesSelection);
 
   // Preview modal actions
   $("btn-preview-close").addEventListener("click", closePreview);
@@ -2245,14 +2408,26 @@ function bindEvents() {
         closePreview();
       } else if (!$("mail-compose-modal").classList.contains("hidden")) {
         closeComposeModal();
+      } else if ($("view-files").classList.contains("active") && state.selectedFiles.size > 0) {
+        clearFilesSelection();
+      } else if ($("view-misitio").classList.contains("active") && state.misitio.selectedPaths.size > 0) {
+        clearMisitioSelection();
       }
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
       const tag = (document.activeElement?.tagName || "").toLowerCase();
       const isEditable = tag === "input" || tag === "textarea" || document.activeElement?.isContentEditable;
-      if (!isEditable && $("view-mail").classList.contains("active")) {
-        e.preventDefault();
-        selectAllVisibleMail();
+      if (!isEditable) {
+        if ($("view-mail").classList.contains("active")) {
+          e.preventDefault();
+          selectAllVisibleMail();
+        } else if ($("view-files").classList.contains("active") && state.activeSubject) {
+          e.preventDefault();
+          selectAllVisibleFiles();
+        } else if ($("view-misitio").classList.contains("active")) {
+          e.preventDefault();
+          selectAllVisibleMisitio();
+        }
       }
     }
   });
@@ -2528,10 +2703,14 @@ async function loadMisitioDirectory(relPath, { recordHistory = true } = {}) {
   try {
     const items = await invoke("misitio_list_dir", { relPath });
     state.misitio.items = items;
+    state.misitio.selectedPaths.clear();
+    state.misitio.lastSelectedPath = null;
     status.classList.add("hidden");
     renderMisitioTable();
   } catch (err) {
     state.misitio.items = [];
+    state.misitio.selectedPaths.clear();
+    state.misitio.lastSelectedPath = null;
     renderMisitioTable();
     status.className = "status-bar error";
     status.textContent = String(err);
@@ -2580,19 +2759,128 @@ function updateMisitioSortHeaders() {
   });
 }
 
+function getVisibleMisitioItems() {
+  const q = ($("misitio-search-input")?.value || "").toLowerCase().trim();
+  return state.misitio.items
+    .filter((it) => it.name.toLowerCase().includes(q))
+    .sort((a, b) => compareItems(a, b, state.misitio.sort.key, state.misitio.sort.dir));
+}
+
+function updateMisitioSelectionUI(visible = null) {
+  const selectAllEl = $("misitio-select-all");
+  const bulkBar = $("misitio-bulk-bar");
+  const bulkCount = $("misitio-bulk-count");
+  if (!selectAllEl || !bulkBar || !bulkCount) return;
+
+  const list = visible || getVisibleMisitioItems();
+  const visibleSelected = list.filter((it) => state.misitio.selectedPaths.has(it.rel_path)).length;
+  const totalSelected = state.misitio.selectedPaths.size;
+
+  if (list.length === 0) {
+    selectAllEl.checked = false;
+    selectAllEl.indeterminate = false;
+  } else if (visibleSelected === list.length) {
+    selectAllEl.checked = true;
+    selectAllEl.indeterminate = false;
+  } else if (visibleSelected > 0) {
+    selectAllEl.checked = false;
+    selectAllEl.indeterminate = true;
+  } else {
+    selectAllEl.checked = false;
+    selectAllEl.indeterminate = false;
+  }
+
+  if (totalSelected > 0) {
+    bulkCount.textContent =
+      totalSelected === 1
+        ? t("mail.selectedCountOne", { count: totalSelected })
+        : t("mail.selectedCountMany", { count: totalSelected });
+    bulkBar.classList.remove("hidden");
+  } else {
+    bulkBar.classList.add("hidden");
+  }
+}
+
+function selectAllVisibleMisitio() {
+  const list = getVisibleMisitioItems();
+  for (const it of list) state.misitio.selectedPaths.add(it.rel_path);
+  if (list.length > 0) state.misitio.lastSelectedPath = list[list.length - 1].rel_path;
+  renderMisitioTable();
+}
+
+function clearMisitioSelection() {
+  state.misitio.selectedPaths.clear();
+  state.misitio.lastSelectedPath = null;
+  renderMisitioTable();
+}
+
+async function downloadSelectedMisitio() {
+  if (state.misitio.selectedPaths.size === 0) return;
+  const selected = state.misitio.items.filter((it) => state.misitio.selectedPaths.has(it.rel_path));
+  if (selected.length === 0) return;
+  try {
+    showToast(t("files.bulkDownloading", { count: selected.length }));
+    const summary = await invoke("misitio_download_batch", {
+      items: selected.map((it) => ({
+        rel_path: it.rel_path,
+        name: it.name,
+        is_dir: it.is_dir,
+      })),
+    });
+    showToast(t("files.bulkDownloaded", { files: summary.files_downloaded }), "success");
+  } catch (err) {
+    if (!String(err).includes("cancelada")) {
+      showToast(t("files.toastDownloadError", { err }), "error");
+    }
+  }
+}
+
+async function deleteSelectedMisitio() {
+  if (state.misitio.selectedPaths.size === 0) return;
+  const selected = state.misitio.items.filter((it) => state.misitio.selectedPaths.has(it.rel_path));
+  if (selected.length === 0) return;
+
+  const ok = await openPromptModal({
+    title: t("misitio.confirmDeleteTitle"),
+    message:
+      selected.length === 1
+        ? t("misitio.confirmDeleteMsg", { name: selected[0].name })
+        : t("misitio.confirmDeleteManyMsg", { count: selected.length }),
+    confirmText: t("misitio.ctxDelete"),
+    danger: true,
+    inputMode: false,
+  });
+  if (!ok) return;
+
+  try {
+    const deleted = await invoke("misitio_delete_batch", {
+      items: selected.map((it) => ({
+        rel_path: it.rel_path,
+        name: it.name,
+        is_dir: it.is_dir,
+      })),
+    });
+    if (selected.length === 1) {
+      showToast(t("misitio.deleted", { name: selected[0].name }), "success");
+    } else {
+      showToast(t("misitio.deletedMany", { count: deleted }), "success");
+    }
+    await loadMisitioDirectory(state.misitio.relPath, { recordHistory: false });
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
 function renderMisitioTable() {
   updateMisitioSortHeaders();
   const tbody = $("misitio-tbody");
   if (!tbody) return;
   tbody.innerHTML = "";
-  const q = ($("misitio-search-input")?.value || "").toLowerCase().trim();
-
-  const filtered = state.misitio.items
-    .filter((it) => it.name.toLowerCase().includes(q))
-    .sort((a, b) => compareItems(a, b, state.misitio.sort.key, state.misitio.sort.dir));
+  const filtered = getVisibleMisitioItems();
+  updateMisitioSelectionUI(filtered);
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center; padding: 28px;">
+    tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center; padding: 28px;">
       ${escapeHtml(t("files.emptyFolder"))}
     </td></tr>`;
     return;
@@ -2600,12 +2888,63 @@ function renderMisitioTable() {
 
   for (const item of filtered) {
     const tr = document.createElement("tr");
+    const isSelected = state.misitio.selectedPaths.has(item.rel_path);
+    if (isSelected) tr.classList.add("row-selected");
+
+    const selTd = document.createElement("td");
+    selTd.className = "file-select-td";
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = isSelected;
+    chk.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (e.shiftKey) {
+        selectPathRange(
+          state.misitio.selectedPaths,
+          state.misitio.lastSelectedPath,
+          item.rel_path,
+          filtered
+        );
+      } else {
+        if (chk.checked) state.misitio.selectedPaths.add(item.rel_path);
+        else state.misitio.selectedPaths.delete(item.rel_path);
+      }
+      state.misitio.lastSelectedPath = item.rel_path;
+      renderMisitioTable();
+    });
+    selTd.appendChild(chk);
+
+    tr.addEventListener("click", (e) => {
+      if (e.target.closest("button") || e.target.closest("input")) return;
+      if (e.shiftKey) {
+        e.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        selectPathRange(
+          state.misitio.selectedPaths,
+          state.misitio.lastSelectedPath,
+          item.rel_path,
+          filtered
+        );
+        state.misitio.lastSelectedPath = item.rel_path;
+        renderMisitioTable();
+      } else if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (state.misitio.selectedPaths.has(item.rel_path)) {
+          state.misitio.selectedPaths.delete(item.rel_path);
+        } else {
+          state.misitio.selectedPaths.add(item.rel_path);
+        }
+        state.misitio.lastSelectedPath = item.rel_path;
+        renderMisitioTable();
+      }
+    });
 
     const nameTd = document.createElement("td");
     const nameWrap = document.createElement("div");
     nameWrap.className = "file-name-cell";
     nameWrap.innerHTML = `${getFileIcon(item)}<span>${escapeHtml(item.name)}</span>`;
-    nameWrap.addEventListener("click", () => {
+    nameWrap.addEventListener("click", (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey) return;
       if (item.is_dir) {
         loadMisitioDirectory(item.rel_path);
       } else if (isMicrosoftFile(item)) {
@@ -2679,9 +3018,33 @@ function renderMisitioTable() {
     acts.appendChild(delBtn);
 
     actTd.appendChild(acts);
-    tr.append(nameTd, typeTd, sizeTd, dateTd, actTd);
+    tr.append(selTd, nameTd, typeTd, sizeTd, dateTd, actTd);
 
     tr.addEventListener("contextmenu", (e) => {
+      if (state.misitio.selectedPaths.has(item.rel_path) && state.misitio.selectedPaths.size > 1) {
+        const count = state.misitio.selectedPaths.size;
+        openCustomContextMenu(
+          e,
+          [
+            {
+              label: t("files.ctxDownloadSelected", { count }),
+              icon: "download",
+              action: downloadSelectedMisitio,
+            },
+            {
+              label: t("misitio.ctxDeleteSelected", { count }),
+              icon: "trash",
+              danger: true,
+              action: deleteSelectedMisitio,
+            },
+            { type: "separator" },
+            { label: t("mail.selectAll"), icon: "checkSquare", action: selectAllVisibleMisitio },
+            { label: t("mail.clearSelection"), icon: "x", action: clearMisitioSelection },
+          ],
+          t("files.ctxSelectedHeader", { count })
+        );
+        return;
+      }
       const menuItems = item.is_dir
         ? [
             { label: t("files.ctxOpenFolder"), icon: "folder", action: () => loadMisitioDirectory(item.rel_path) },
@@ -2875,6 +3238,13 @@ async function promptDeleteMisitioItem(item) {
 
 function bindMisitioEvents() {
   $("misitio-search-input")?.addEventListener("input", renderMisitioTable);
+  $("misitio-select-all")?.addEventListener("change", (e) => {
+    if (e.target.checked) selectAllVisibleMisitio();
+    else clearMisitioSelection();
+  });
+  $("btn-misitio-bulk-download")?.addEventListener("click", downloadSelectedMisitio);
+  $("btn-misitio-bulk-delete")?.addEventListener("click", deleteSelectedMisitio);
+  $("btn-misitio-bulk-clear")?.addEventListener("click", clearMisitioSelection);
   document.querySelectorAll(".misitio-sort-th[data-misitio-sort]").forEach((th) => {
     th.addEventListener("click", () => {
       const key = th.dataset.misitioSort;
