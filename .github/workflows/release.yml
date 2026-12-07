@@ -18,7 +18,7 @@ jobs:
             args: ""
           - platform: macos-latest
             args: "--target universal-apple-darwin"
-          - platform: windows-latest
+          - platform: self-hosted
             args: "--bundles nsis"
 
     runs-on: ${{ matrix.platform }}
@@ -59,69 +59,73 @@ jobs:
     needs: publish-tauri
     permissions:
       contents: write
-    runs-on: ubuntu-22.04
+    runs-on: self-hosted
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-
-      - name: Setup Rust with Android targets
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi
-
-      - name: Install cargo-ndk
-        run: cargo install cargo-ndk --locked
-
-      - name: Setup Android NDK
-        run: |
-          NDK_DIR=$(ls -d "$ANDROID_SDK_ROOT/ndk/"* 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$NDK_DIR" ]; then
-            yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
-            NDK_DIR="$ANDROID_SDK_ROOT/ndk/27.2.12479018"
-          fi
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
-
       - name: Build Rust Android shared libraries
         working-directory: mobile/rust
+        shell: powershell
         run: |
-          cargo ndk -t arm64-v8a -t armeabi-v7a -o ../android/app/src/main/jniLibs build --release
+          $ndk = "$env:ANDROID_HOME\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin"
+          if (-not (Test-Path $ndk)) {
+            $ndkRoot = Get-ChildItem "$env:ANDROID_HOME\ndk" | Sort-Object Name -Descending | Select-Object -First 1
+            $ndk = "$($ndkRoot.FullName)\toolchains\llvm\prebuilt\windows-x86_64\bin"
+          }
+          $env:CC_aarch64_linux_android = "$ndk\aarch64-linux-android24-clang.cmd"
+          $env:CXX_aarch64_linux_android = "$ndk\aarch64-linux-android24-clang++.cmd"
+          $env:AR_aarch64_linux_android = "$ndk\llvm-ar.exe"
+          $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = "$ndk\aarch64-linux-android24-clang.cmd"
+          $env:CC_armv7_linux_androideabi = "$ndk\armv7a-linux-androideabi24-clang.cmd"
+          $env:CXX_armv7_linux_androideabi = "$ndk\armv7a-linux-androideabi24-clang++.cmd"
+          $env:AR_armv7_linux_androideabi = "$ndk\llvm-ar.exe"
+          $env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER = "$ndk\armv7a-linux-androideabi24-clang.cmd"
+
+          cargo build --target aarch64-linux-android --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --target armv7-linux-androideabi --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Force -Path ..\android\app\src\main\jniLibs\arm64-v8a | Out-Null
+          New-Item -ItemType Directory -Force -Path ..\android\app\src\main\jniLibs\armeabi-v7a | Out-Null
+          Copy-Item -Force target\aarch64-linux-android\release\librecursos_upna_mobile.so ..\android\app\src\main\jniLibs\arm64-v8a\librecursos_upna_mobile.so
+          Copy-Item -Force target\armv7-linux-androideabi\release\librecursos_upna_mobile.so ..\android\app\src\main\jniLibs\armeabi-v7a\librecursos_upna_mobile.so
 
       - name: Decode Android Keystore (if configured)
+        shell: powershell
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
-            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-          fi
+          if ($env:ANDROID_KEYSTORE_BASE64) {
+            $bytes = [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64)
+            $ksPath = Join-Path $env:RUNNER_TEMP "release.keystore"
+            [IO.File]::WriteAllBytes($ksPath, $bytes)
+            "ANDROID_KEYSTORE_PATH=$ksPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
 
       - name: Build Android APK
         working-directory: mobile
+        shell: powershell
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter build apk --release --android-skip-build-dependency-validation
-          VERSION=$(grep -m1 '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
-          cp build/app/outputs/flutter-apk/app-release.apk "Recursos-UPNA_${VERSION}_android.apk"
-          echo "APK_PATH=mobile/Recursos-UPNA_${VERSION}_android.apk" >> "$GITHUB_ENV"
-          echo "RELEASE_TAG=v${VERSION}" >> "$GITHUB_ENV"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $verLine = (Select-String -Path pubspec.yaml -Pattern '^version:' | Select-Object -First 1).Line
+          $version = ($verLine -split ':')[1].Trim().Split('+')[0]
+          $apkName = "Recursos-UPNA_${version}_android.apk"
+          Copy-Item -Force "build\app\outputs\flutter-apk\app-release.apk" $apkName
+          "APK_PATH=mobile/$apkName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_TAG=v$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
       - name: Upload APK to GitHub Release
+        shell: powershell
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "$RELEASE_TAG" "$APK_PATH" --clobber
+          gh release upload $env:RELEASE_TAG $env:APK_PATH --clobber
