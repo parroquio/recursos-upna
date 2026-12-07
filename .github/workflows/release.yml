@@ -44,7 +44,8 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: Build & Upload Tauri Release
+      - name: Build & Upload Tauri Release (Linux / macOS)
+        if: matrix.platform != 'self-hosted'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -56,6 +57,27 @@ jobs:
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
+
+      - name: Build Tauri Release (self-hosted Windows)
+        if: matrix.platform == 'self-hosted'
+        working-directory: src-tauri
+        shell: powershell
+        run: |
+          cargo tauri build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ver = (Get-Content -Raw tauri.conf.json | ConvertFrom-Json).version
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "RELEASE_TAG=v$ver`n", [Text.UTF8Encoding]::new($false))
+
+      - name: Upload Windows Installer to GitHub Release
+        if: matrix.platform == 'self-hosted'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "Recursos UPNA ${{ env.RELEASE_TAG }}"
+          body: "Instaladores de Recursos UPNA para Windows (NSIS), macOS y Linux."
+          draft: true
+          prerelease: false
+          files: src-tauri/target/release/bundle/nsis/*.exe
 
   build-android:
     needs: publish-tauri
@@ -103,7 +125,7 @@ jobs:
             $bytes = [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64)
             $ksPath = Join-Path $env:RUNNER_TEMP "release.keystore"
             [IO.File]::WriteAllBytes($ksPath, $bytes)
-            "ANDROID_KEYSTORE_PATH=$ksPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            [IO.File]::AppendAllText($env:GITHUB_ENV, "ANDROID_KEYSTORE_PATH=$ksPath`n", [Text.UTF8Encoding]::new($false))
           }
 
       - name: Build Android APK
@@ -122,12 +144,11 @@ jobs:
           $version = ($verLine -split ':')[1].Trim().Split('+')[0]
           $apkName = "Recursos-UPNA_${version}_android.apk"
           Copy-Item -Force "build\app\outputs\flutter-apk\app-release.apk" $apkName
-          "APK_PATH=mobile/$apkName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "RELEASE_TAG=v$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "APK_PATH=mobile/$apkName`nRELEASE_TAG=v$version`n", [Text.UTF8Encoding]::new($false))
 
       - name: Upload APK to GitHub Release
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload $env:RELEASE_TAG $env:APK_PATH --clobber
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          draft: true
+          files: ${{ env.APK_PATH }}
