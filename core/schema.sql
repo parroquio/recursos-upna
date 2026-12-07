@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS user_config (
     notifications       INTEGER NOT NULL DEFAULT 1,
     theme               TEXT NOT NULL DEFAULT 'system',
     ui_language         TEXT NOT NULL DEFAULT 'es',
+    default_view        TEXT NOT NULL DEFAULT 'files',
     download_dir        TEXT,
     mail_first_name     TEXT NOT NULL DEFAULT '',
     mail_last_name      TEXT NOT NULL DEFAULT '',

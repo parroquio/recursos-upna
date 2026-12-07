@@ -13,6 +13,7 @@ class UserSettings {
   final bool notifications;
   final String theme;
   final String uiLanguage;
+  final String defaultView;
   final String? downloadDir;
   final String mailFirstName;
   final String mailLastName;
@@ -30,6 +31,7 @@ class UserSettings {
     required this.notifications,
     required this.theme,
     required this.uiLanguage,
+    this.defaultView = 'files',
     required this.downloadDir,
     required this.mailFirstName,
     required this.mailLastName,
@@ -50,6 +52,7 @@ class UserSettings {
       notifications: (j['notifications'] ?? true) as bool,
       theme: (j['theme'] ?? 'system') as String,
       uiLanguage: (j['ui_language'] ?? 'es') as String,
+      defaultView: (j['default_view'] ?? 'files') as String,
       downloadDir: j['download_dir'] as String?,
       mailFirstName: (j['mail_first_name'] ?? '') as String,
       mailLastName: (j['mail_last_name'] ?? '') as String,
@@ -69,6 +72,7 @@ class UserSettings {
         'notifications': notifications,
         'theme': theme,
         'ui_language': uiLanguage,
+        'default_view': defaultView,
         'download_dir': downloadDir,
         'mail_first_name': mailFirstName,
         'mail_last_name': mailLastName,
@@ -84,6 +88,7 @@ class UserSettings {
     bool? notifications,
     String? theme,
     String? uiLanguage,
+    String? defaultView,
     String? downloadDir,
     String? mailFirstName,
     String? mailLastName,
@@ -101,6 +106,7 @@ class UserSettings {
       notifications: notifications ?? this.notifications,
       theme: theme ?? this.theme,
       uiLanguage: uiLanguage ?? this.uiLanguage,
+      defaultView: defaultView ?? this.defaultView,
       downloadDir: downloadDir ?? this.downloadDir,
       mailFirstName: mailFirstName ?? this.mailFirstName,
       mailLastName: mailLastName ?? this.mailLastName,

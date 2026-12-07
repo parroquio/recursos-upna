@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../services/haptics.dart';
 import '../state/app_state.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -108,6 +109,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           selected: {i18n.lang},
                           onSelectionChanged: (sel) {
                             if (sel.isNotEmpty) {
+                              Haptics.selection();
                               widget.appState.setLanguage(sel.first);
                             }
                           },
@@ -153,7 +155,12 @@ class _LoginScreenState extends State<LoginScreen> {
                       ],
                       const SizedBox(height: 18),
                       FilledButton(
-                        onPressed: _submitting ? null : _submit,
+                        onPressed: _submitting
+                            ? null
+                            : () {
+                                Haptics.medium();
+                                _submit();
+                              },
                         style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 14)),
                         child: Text(_submitting ? i18n.t('login.submitting') : i18n.t('login.submit')),
                       ),

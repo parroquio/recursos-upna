@@ -4,12 +4,13 @@ import 'package:flutter/material.dart';
 
 import '../i18n/app_i18n.dart';
 import '../models/models.dart';
+import '../services/android_updater.dart';
 import '../services/notifications_service.dart';
 import '../services/rust_bridge.dart';
-import '../services/updater_service.dart';
 
 class AppState extends ChangeNotifier {
   final AppI18n i18n = AppI18n();
+  final AndroidUpdater updater = AndroidUpdater();
 
   bool loading = true;
   bool loggedIn = false;
@@ -19,8 +20,6 @@ class AppState extends ChangeNotifier {
   List<Subject> allSubjects = [];
   List<Subject> enrolledSubjects = [];
   int mailUnreadCount = 0;
-  AndroidUpdateInfo updateInfo = const AndroidUpdateInfo(currentVersion: AndroidUpdaterService.currentVersion);
-  bool updateBannerDismissed = false;
 
   Timer? _mailPollTimer;
 
@@ -38,6 +37,7 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     await i18n.loadSaved();
     i18n.addListener(notifyListeners);
+    updater.addListener(notifyListeners);
     try {
       await RustBridge.ensureInitialized();
       final session = await RustBridge.invoke('get_session_state') as Map<String, dynamic>;
@@ -51,8 +51,8 @@ class AppState extends ChangeNotifier {
         await refreshCatalogData();
         _startForegroundMailPolling();
         unawaited(_verifyCredentialsOnStartup());
-        unawaited(checkForUpdates());
       }
+      Future.delayed(const Duration(seconds: 4), () => updater.checkAndDownload());
     } finally {
       loading = false;
       notifyListeners();
@@ -142,20 +142,6 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> checkForUpdates() async {
-    await AndroidUpdaterService.checkAndDownload(
-      onProgress: (info) {
-        updateInfo = info;
-        notifyListeners();
-      },
-    );
-  }
-
-  void dismissUpdateBanner() {
-    updateBannerDismissed = true;
-    notifyListeners();
-  }
-
   void setMailUnreadCount(int count) {
     if (mailUnreadCount == count) return;
     mailUnreadCount = count;
@@ -195,6 +181,7 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _mailPollTimer?.cancel();
     i18n.removeListener(notifyListeners);
+    updater.removeListener(notifyListeners);
     super.dispose();
   }
 }

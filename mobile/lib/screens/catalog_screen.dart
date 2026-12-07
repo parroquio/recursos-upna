@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../services/haptics.dart';
 import '../state/app_state.dart';
 
 class CatalogScreen extends StatefulWidget {
@@ -142,7 +142,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                           return SwitchListTile(
                             value: s.isEnrolled,
                             onChanged: (val) async {
-                              HapticFeedback.selectionClick();
+                              Haptics.selection();
                               try {
                                 await widget.appState.setSubjectEnrolled(s.id, val);
                               } catch (e) {

@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 
 import '../models/models.dart';
+import '../services/haptics.dart';
 import '../services/notifications_service.dart';
 import '../services/rust_bridge.dart';
 import '../state/app_state.dart';
@@ -337,6 +338,7 @@ class _MiSitioScreenState extends State<MiSitioScreen> {
   }
 
   void _showAddSheet() {
+    Haptics.medium();
     final i18n = widget.appState.i18n;
     showModalBottomSheet<void>(
       context: context,
@@ -375,6 +377,7 @@ class _MiSitioScreenState extends State<MiSitioScreen> {
   }
 
   void _showItemSheet(WebDavItem item) {
+    Haptics.medium();
     final i18n = widget.appState.i18n;
     showModalBottomSheet<void>(
       context: context,
@@ -448,6 +451,7 @@ class _MiSitioScreenState extends State<MiSitioScreen> {
               leading: const Icon(Icons.delete_outline, color: Colors.red),
               title: Text(i18n.t('misitio.delete'), style: const TextStyle(color: Colors.red)),
               onTap: () {
+                Haptics.heavy();
                 Navigator.pop(ctx);
                 _deleteItem(item);
               },
@@ -590,13 +594,10 @@ class _MiSitioScreenState extends State<MiSitioScreen> {
                                     onPressed: () => _showItemSheet(item),
                                   ),
                                   onTap: () {
-                                    HapticFeedback.selectionClick();
+                                    Haptics.light();
                                     _openItem(item);
                                   },
-                                  onLongPress: () {
-                                    HapticFeedback.mediumImpact();
-                                    _showItemSheet(item);
-                                  },
+                                  onLongPress: () => _showItemSheet(item),
                                 );
                               },
                             ),

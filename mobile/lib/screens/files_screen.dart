@@ -7,6 +7,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
+import '../services/haptics.dart';
 import '../services/notifications_service.dart';
 import '../services/rust_bridge.dart';
 import '../state/app_state.dart';
@@ -128,6 +129,7 @@ class _FilesScreenState extends State<FilesScreen> {
                         ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () {
+                          Haptics.light();
                           Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) => SubjectFilesScreen(appState: widget.appState, subject: s),
@@ -329,6 +331,7 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
   }
 
   void _showItemSheet(WebDavItem item) {
+    Haptics.medium();
     final i18n = widget.appState.i18n;
     showModalBottomSheet<void>(
       context: context,
@@ -526,13 +529,10 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
                                       onPressed: () => _showItemSheet(item),
                                     ),
                                     onTap: () {
-                                      HapticFeedback.selectionClick();
+                                      Haptics.light();
                                       _openItem(item);
                                     },
-                                    onLongPress: () {
-                                      HapticFeedback.mediumImpact();
-                                      _showItemSheet(item);
-                                    },
+                                    onLongPress: () => _showItemSheet(item),
                                   );
                                 },
                               ),

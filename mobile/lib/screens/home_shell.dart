@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
-import '../services/updater_service.dart';
+import '../services/haptics.dart';
 import '../state/app_state.dart';
 import 'catalog_screen.dart';
 import 'files_screen.dart';
@@ -90,6 +89,7 @@ class _HomeShellState extends State<HomeShell> {
               onPressed: verifying
                   ? null
                   : () {
+                      Haptics.light();
                       Navigator.of(ctx).pop();
                       _passwordDialogShown = false;
                       widget.appState.logout();
@@ -100,6 +100,7 @@ class _HomeShellState extends State<HomeShell> {
               onPressed: verifying
                   ? null
                   : () async {
+                      Haptics.medium();
                       setDialogState(() {
                         verifying = true;
                         error = null;
@@ -132,21 +133,23 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final i18n = widget.appState.i18n;
     final unread = widget.appState.mailUnreadCount;
+    final updater = widget.appState.updater;
+    final showUpdateBanner =
+        updater.state == 'ready' && updater.availableVersion != null && !updater.bannerDismissed;
 
     final pages = [
       FilesScreen(
         appState: widget.appState,
-        onGoToCatalog: () => setState(() => _index = 2),
+        onGoToCatalog: () {
+          Haptics.selection();
+          setState(() => _index = 2);
+        },
       ),
       MiSitioScreen(appState: widget.appState),
       CatalogScreen(appState: widget.appState),
       MailScreen(appState: widget.appState),
       SettingsScreen(appState: widget.appState),
     ];
-
-    final showUpdateBanner = widget.appState.updateInfo.state == 'ready' &&
-        widget.appState.updateInfo.downloadedApkPath != null &&
-        !widget.appState.updateBannerDismissed;
 
     return Scaffold(
       body: Column(
@@ -160,26 +163,34 @@ class _HomeShellState extends State<HomeShell> {
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                   child: Row(
                     children: [
-                      const Icon(Icons.system_update, size: 18),
+                      Icon(Icons.system_update, size: 18, color: Theme.of(context).colorScheme.primary),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          i18n.t('settings.updateReady', {'version': widget.appState.updateInfo.availableVersion ?? ''}),
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                          i18n.t('updates.bannerText', {'version': updater.availableVersion}),
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
                         ),
                       ),
-                      TextButton(
-                        onPressed: () {
-                          HapticFeedback.mediumImpact();
-                          AndroidUpdaterService.installApk(widget.appState.updateInfo.downloadedApkPath!);
+                      FilledButton.tonal(
+                        onPressed: () async {
+                          Haptics.medium();
+                          try {
+                            await updater.installDownloadedApk();
+                          } catch (e) {
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                              );
+                            }
+                          }
                         },
-                        child: Text(i18n.t('settings.installUpdate')),
+                        child: Text(i18n.t('updates.bannerBtn')),
                       ),
                       IconButton(
                         icon: const Icon(Icons.close, size: 18),
                         onPressed: () {
-                          HapticFeedback.selectionClick();
-                          widget.appState.dismissUpdateBanner();
+                          Haptics.light();
+                          updater.dismissBanner();
                         },
                       ),
                     ],
@@ -193,7 +204,7 @@ class _HomeShellState extends State<HomeShell> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (i) {
-          HapticFeedback.selectionClick();
+          Haptics.selection();
           setState(() => _index = i);
         },
         destinations: [

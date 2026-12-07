@@ -29,6 +29,8 @@ pub struct UserSettings {
     pub theme: String,
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
+    #[serde(default = "default_view_value")]
+    pub default_view: String,
     pub download_dir: Option<String>,
     #[serde(default)]
     pub mail_first_name: String,
@@ -52,6 +54,19 @@ fn default_mail_domain() -> String {
 
 fn default_ui_language() -> String {
     "es".to_string()
+}
+
+fn default_view_value() -> String {
+    "files".to_string()
+}
+
+pub fn normalize_default_view(view: &str) -> &'static str {
+    match view.trim().to_ascii_lowercase().as_str() {
+        "misitio" => "misitio",
+        "mail" => "mail",
+        "catalog" => "catalog",
+        _ => "files",
+    }
 }
 
 pub fn normalize_ui_language(lang: &str) -> &'static str {
@@ -199,6 +214,10 @@ impl Database {
             "ALTER TABLE user_config ADD COLUMN ui_language TEXT NOT NULL DEFAULT 'es'",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN default_view TEXT NOT NULL DEFAULT 'files'",
+            [],
+        );
 
         // Seed default languages if table is empty
         let lang_count: i64 = conn
@@ -262,7 +281,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
             "SELECT username, academic_year, keep_session, autostart, autostart_minimized,
-                    minimize_to_tray, notifications, theme, ui_language, download_dir,
+                    minimize_to_tray, notifications, theme, ui_language, default_view, download_dir,
                     mail_first_name, mail_last_name, mail_domain,
                     mail_signature_enabled, mail_signature
              FROM user_config WHERE id = 1",
@@ -280,12 +299,13 @@ impl Database {
                     notifications: row.get::<_, i32>(6)? != 0,
                     theme: row.get(7)?,
                     ui_language: normalize_ui_language(&row.get::<_, String>(8)?).to_string(),
-                    download_dir: row.get(9)?,
-                    mail_first_name: row.get(10)?,
-                    mail_last_name: row.get(11)?,
+                    default_view: normalize_default_view(&row.get::<_, String>(9)?).to_string(),
+                    download_dir: row.get(10)?,
+                    mail_first_name: row.get(11)?,
+                    mail_last_name: row.get(12)?,
                     mail_domain: detected_domain,
-                    mail_signature_enabled: row.get::<_, i32>(13)? != 0,
-                    mail_signature: row.get(14)?,
+                    mail_signature_enabled: row.get::<_, i32>(14)? != 0,
+                    mail_signature: row.get(15)?,
                 })
             },
         )
@@ -377,6 +397,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let domain = detect_mail_domain(&settings.username);
         let ui_lang = normalize_ui_language(&settings.ui_language);
+        let def_view = normalize_default_view(&settings.default_view);
         conn.execute(
             "UPDATE user_config SET
                 username = ?1,
@@ -388,12 +409,13 @@ impl Database {
                 notifications = ?7,
                 theme = ?8,
                 ui_language = ?9,
-                download_dir = ?10,
-                mail_first_name = ?11,
-                mail_last_name = ?12,
-                mail_domain = ?13,
-                mail_signature_enabled = ?14,
-                mail_signature = ?15,
+                default_view = ?10,
+                download_dir = ?11,
+                mail_first_name = ?12,
+                mail_last_name = ?13,
+                mail_domain = ?14,
+                mail_signature_enabled = ?15,
+                mail_signature = ?16,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -406,6 +428,7 @@ impl Database {
                 settings.notifications as i32,
                 settings.theme,
                 ui_lang,
+                def_view,
                 settings.download_dir,
                 settings.mail_first_name.trim(),
                 settings.mail_last_name.trim(),

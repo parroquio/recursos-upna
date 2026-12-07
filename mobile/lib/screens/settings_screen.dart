@@ -1,11 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../models/models.dart';
+import '../services/android_updater.dart';
+import '../services/haptics.dart';
 import '../services/notifications_service.dart';
-import '../services/updater_service.dart';
 import '../state/app_state.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -88,12 +88,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final email = '${local.isEmpty ? 'usuario' : local}@$domain';
     final preview = fullName.isNotEmpty ? '$fullName <$email>' : email;
 
+    final up = widget.appState.updater;
+    String updateStatusText;
+    switch (up.state) {
+      case 'checking':
+        updateStatusText = i18n.t('updates.checking');
+        break;
+      case 'downloading':
+        updateStatusText = i18n.t('updates.downloading', {'version': up.availableVersion ?? ''});
+        break;
+      case 'ready':
+        updateStatusText = i18n.t('updates.ready', {'version': up.availableVersion ?? ''});
+        break;
+      case 'up_to_date':
+        updateStatusText = i18n.t('updates.upToDate', {'version': kAndroidAppVersion});
+        break;
+      case 'error':
+        updateStatusText = up.error ?? i18n.t('updates.error');
+        break;
+      default:
+        updateStatusText = i18n.t('updates.default');
+    }
+    final updateBusy = up.state == 'checking' || up.state == 'downloading';
+
     return Scaffold(
       appBar: AppBar(title: Text(i18n.t('settings.title'))),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          // Account
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -116,6 +138,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     obscureText: true,
                     onSubmitted: (v) {
                       if (v.isNotEmpty) {
+                        Haptics.medium();
                         _newPassCtrl.clear();
                         _persist(newPassword: v);
                       }
@@ -130,8 +153,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 12),
-
-          // Mail settings (auto-detected domain, no domain dropdown)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -187,7 +208,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: Text(i18n.t('settings.signatureEnabled')),
                     subtitle: Text(i18n.t('settings.signatureDesc')),
                     value: s.mailSignatureEnabled,
-                    onChanged: (v) => _persist(override: s.copyWith(mailSignatureEnabled: v)),
+                    onChanged: (v) {
+                      Haptics.selection();
+                      _persist(override: s.copyWith(mailSignatureEnabled: v));
+                    },
                   ),
                   TextField(
                     controller: _sigCtrl,
@@ -202,8 +226,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 12),
-
-          // System & Appearance (auto-save, test notification inline)
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -217,7 +239,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     title: Text(i18n.t('settings.keepSession')),
                     subtitle: Text(i18n.t('settings.keepSessionDesc')),
                     value: s.keepSession,
-                    onChanged: (v) => _persist(override: s.copyWith(keepSession: v)),
+                    onChanged: (v) {
+                      Haptics.selection();
+                      _persist(override: s.copyWith(keepSession: v));
+                    },
                   ),
                   const Divider(height: 1),
                   Padding(
@@ -235,6 +260,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         OutlinedButton(
                           onPressed: () async {
+                            Haptics.medium();
                             await NotificationsService.show(
                               title: i18n.t('app.name'),
                               body: i18n.t('settings.testNotifBody'),
@@ -250,7 +276,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         const SizedBox(width: 6),
                         Switch(
                           value: s.notifications,
-                          onChanged: (v) => _persist(override: s.copyWith(notifications: v)),
+                          onChanged: (v) {
+                            Haptics.selection();
+                            _persist(override: s.copyWith(notifications: v));
+                          },
                         ),
                       ],
                     ),
@@ -266,6 +295,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ],
                     onChanged: (v) {
                       if (v != null) {
+                        Haptics.selection();
                         widget.appState.setLanguage(v);
                         _persist(override: s.copyWith(uiLanguage: v));
                       }
@@ -281,7 +311,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       DropdownMenuItem(value: 'light', child: Text(i18n.t('settings.themeLight'))),
                     ],
                     onChanged: (v) {
-                      if (v != null) _persist(override: s.copyWith(theme: v));
+                      if (v != null) {
+                        Haptics.selection();
+                        _persist(override: s.copyWith(theme: v));
+                      }
                     },
                   ),
                 ],
@@ -289,8 +322,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 12),
-
-          // Updates
           Card(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -300,56 +331,42 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(i18n.t('settings.updatesSection'), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
-                      Chip(label: Text('v${widget.appState.updateInfo.currentVersion}')),
+                      Text(i18n.t('updates.title'), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold)),
+                      const Chip(label: Text('v$kAndroidAppVersion'), visualDensity: VisualDensity.compact),
                     ],
                   ),
                   const SizedBox(height: 6),
-                  Text(() {
-                    final u = widget.appState.updateInfo;
-                    switch (u.state) {
-                      case 'checking':
-                        return i18n.t('settings.checkingUpdates');
-                      case 'downloading':
-                        return i18n.t('settings.downloadingUpdate', {'version': u.availableVersion ?? ''});
-                      case 'ready':
-                        return i18n.t('settings.updateReady', {'version': u.availableVersion ?? ''});
-                      case 'up_to_date':
-                        return i18n.t('settings.upToDate', {'version': u.currentVersion});
-                      case 'error':
-                        return u.error ?? 'Error';
-                      default:
-                        return i18n.t('settings.upToDate', {'version': u.currentVersion});
-                    }
-                  }(), style: Theme.of(context).textTheme.bodySmall),
-                  const SizedBox(height: 10),
-                  Row(
+                  Text(updateStatusText, style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: widget.appState.updateInfo.state == 'checking' ||
-                                  widget.appState.updateInfo.state == 'downloading'
-                              ? null
-                              : () {
-                                  HapticFeedback.lightImpact();
-                                  widget.appState.checkForUpdates();
-                                },
-                          child: Text(i18n.t('settings.checkUpdates')),
-                        ),
+                      OutlinedButton(
+                        onPressed: updateBusy
+                            ? null
+                            : () {
+                                Haptics.light();
+                                up.checkAndDownload();
+                              },
+                        child: Text(i18n.t('updates.checkBtn')),
                       ),
-                      if (widget.appState.updateInfo.state == 'ready' &&
-                          widget.appState.updateInfo.downloadedApkPath != null) ...[
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: FilledButton(
-                            onPressed: () {
-                              HapticFeedback.mediumImpact();
-                              AndroidUpdaterService.installApk(widget.appState.updateInfo.downloadedApkPath!);
-                            },
-                            child: Text(i18n.t('settings.installUpdate')),
-                          ),
+                      if (up.state == 'ready')
+                        FilledButton(
+                          onPressed: () async {
+                            Haptics.medium();
+                            try {
+                              await up.installDownloadedApk();
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+                                );
+                              }
+                            }
+                          },
+                          child: Text(i18n.t('updates.installBtn')),
                         ),
-                      ],
                     ],
                   ),
                 ],
@@ -361,7 +378,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             icon: const Icon(Icons.logout, color: Colors.redAccent),
             label: Text(i18n.t('settings.logout'), style: const TextStyle(color: Colors.redAccent)),
             onPressed: () {
-              HapticFeedback.mediumImpact();
+              Haptics.heavy();
               widget.appState.logout();
             },
           ),

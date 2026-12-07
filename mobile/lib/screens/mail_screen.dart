@@ -9,6 +9,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../i18n/app_i18n.dart';
 import '../models/models.dart';
+import '../services/haptics.dart';
 import '../services/rust_bridge.dart';
 import '../state/app_state.dart';
 import 'files_screen.dart';
@@ -552,7 +553,10 @@ class _MailScreenState extends State<MailScreen> {
                 FilterChip(
                   label: Text(i18n.t('mail.unreadOnly')),
                   selected: _unreadOnly,
-                  onSelected: (v) => setState(() => _unreadOnly = v),
+                  onSelected: (v) {
+                    Haptics.selection();
+                    setState(() => _unreadOnly = v);
+                  },
                 ),
                 IconButton(
                   icon: const Icon(Icons.refresh),
@@ -604,6 +608,7 @@ class _MailScreenState extends State<MailScreen> {
         icon: const Icon(Icons.edit),
         label: Text(i18n.t('mail.compose')),
         onPressed: () {
+          Haptics.medium();
           Navigator.of(context).push(
             MaterialPageRoute(
               builder: (_) => MailComposeScreen(appState: widget.appState, account: _account),
@@ -700,6 +705,7 @@ class _MailScreenState extends State<MailScreen> {
                             ],
                           ),
                           onLongPress: () {
+                            Haptics.medium();
                             setState(() {
                               if (isSelected) {
                                 _selectedUids.remove(m.uid);
@@ -709,6 +715,7 @@ class _MailScreenState extends State<MailScreen> {
                             });
                           },
                           onTap: () async {
+                            Haptics.light();
                             if (selecting) {
                               setState(() {
                                 if (isSelected) {
@@ -1136,7 +1143,12 @@ class _MailComposeScreenState extends State<MailComposeScreen> {
             icon: _sending
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.send),
-            onPressed: _sending ? null : _send,
+            onPressed: _sending
+                ? null
+                : () {
+                    Haptics.medium();
+                    _send();
+                  },
           ),
         ],
       ),
