@@ -6,7 +6,10 @@ import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 
-const String kAndroidAppVersion = '2.2.0';
+const String kAndroidAppVersion = String.fromEnvironment(
+  'APP_VERSION',
+  defaultValue: '2.3.1',
+);
 const String _kGithubOwner = 'parroquio';
 const String _kGithubRepo = 'recursos-upna';
 

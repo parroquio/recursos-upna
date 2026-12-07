@@ -126,6 +126,9 @@ jobs:
             $ksPath = Join-Path $env:RUNNER_TEMP "release.keystore"
             [IO.File]::WriteAllBytes($ksPath, $bytes)
             [IO.File]::AppendAllText($env:GITHUB_ENV, "ANDROID_KEYSTORE_PATH=$ksPath`n", [Text.UTF8Encoding]::new($false))
+            Write-Output "Decoded release keystore to $ksPath ($($bytes.Length) bytes)."
+          } else {
+            Write-Warning "ANDROID_KEYSTORE_BASE64 secret is not configured; APK will be signed with the debug keystore."
           }
 
       - name: Build Android APK
@@ -138,10 +141,10 @@ jobs:
         run: |
           flutter pub get
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          flutter build apk --release --android-skip-build-dependency-validation
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $verLine = (Select-String -Path pubspec.yaml -Pattern '^version:' | Select-Object -First 1).Line
           $version = ($verLine -split ':')[1].Trim().Split('+')[0]
+          flutter build apk --release --dart-define="APP_VERSION=$version" --android-skip-build-dependency-validation
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $apkName = "Recursos-UPNA_${version}_android.apk"
           Copy-Item -Force "build\app\outputs\flutter-apk\app-release.apk" $apkName
           [IO.File]::AppendAllText($env:GITHUB_ENV, "APK_PATH=mobile/$apkName`nRELEASE_TAG=v$version`n", [Text.UTF8Encoding]::new($false))
