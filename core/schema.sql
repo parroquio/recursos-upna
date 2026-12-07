@@ -23,13 +23,13 @@ CREATE TABLE IF NOT EXISTS user_config (
     updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Catálogo de idiomas (código usado en la plantilla WebDAV)
+-- Catálogo de idiomas
 CREATE TABLE IF NOT EXISTS languages (
     code                INTEGER PRIMARY KEY,
     name                TEXT NOT NULL UNIQUE
 );
 
--- Catálogo de asignaturas (se rellenará desde el PDF de titulaciones)
+-- Catálogo de asignaturas
 CREATE TABLE IF NOT EXISTS subjects (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     degree              TEXT NOT NULL,              -- Carrera
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS subjects (
     UNIQUE (degree, code, language_code)
 );
 
--- Preparado para futuro cliente de correo IMAP/SMTP
+-- Parámetros IMAP/SMTP
 CREATE TABLE IF NOT EXISTS mail_accounts (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     email               TEXT NOT NULL UNIQUE,
