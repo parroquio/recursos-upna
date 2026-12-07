@@ -114,7 +114,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter pub get
-          flutter build apk --release
+          flutter build apk --release --android-skip-build-dependency-validation
           VERSION=$(grep -m1 '^version:' pubspec.yaml | awk '{print $2}' | cut -d'+' -f1)
           cp build/app/outputs/flutter-apk/app-release.apk "Recursos-UPNA_${VERSION}_android.apk"
           echo "APK_PATH=mobile/Recursos-UPNA_${VERSION}_android.apk" >> "$GITHUB_ENV"
