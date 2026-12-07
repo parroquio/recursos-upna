@@ -2,7 +2,7 @@
 
 Aplicación multiplataforma (**Windows, macOS, Linux y Android**) para la comunidad de la **Universidad Pública de Navarra (UPNA)**, impulsada por un **motor compartido en Rust** (`core/`), con interfaz de escritorio en **Tauri v2** y app móvil nativa en **Flutter**.
 
-Combina el acceso directo a los recursos de **MiAulario (WebDAV)** y un **cliente nativo de correo universitario (IMAP/SMTP)** en una interfaz ligera, multi-idioma (**Castellano, Euskara e English**), sin dependencias de Node.js y con almacenamiento local cifrado.
+Combina el acceso directo a los recursos de **MiAulario (WebDAV)** y un **cliente nativo de correo universitario (IMAP/SMTP)** en una interfaz ligera, multi-idioma (**Castellano, Euskera e Inglés**), sin dependencias de Node.js y con almacenamiento local cifrado.
 
 > [!NOTE]
 > **Asignaturas en inglés y euskera:** De momento, el catálogo precargado de enlaces WebDAV solo cubre asignaturas en **castellano**. Si cursas asignaturas en **inglés** o **euskera** y quieres ayudar a añadir soporte completo, escríbeme a [info@parroquio.com](mailto:info@parroquio.com).
