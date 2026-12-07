@@ -361,6 +361,10 @@
 
       // Generic / global
       "common.closeEsc": "Cerrar (Esc)",
+      "window.minimize": "Minimizar",
+      "window.maximize": "Maximizar",
+      "window.restore": "Restaurar",
+      "window.close": "Cerrar",
       "common.action": "Acción",
       "common.name": "Nombre",
       "common.cancel": "Cancelar",
@@ -730,6 +734,10 @@
 
       // Generic / global
       "common.closeEsc": "Itxi (Esc)",
+      "window.minimize": "Minimizatu",
+      "window.maximize": "Maximizatu",
+      "window.restore": "Leheneratu",
+      "window.close": "Itxi",
       "common.action": "Ekintza",
       "common.name": "Izena",
       "common.cancel": "Utzi",
@@ -1099,6 +1107,10 @@
 
       // Generic / global
       "common.closeEsc": "Close (Esc)",
+      "window.minimize": "Minimize",
+      "window.maximize": "Maximize",
+      "window.restore": "Restore",
+      "window.close": "Close",
       "common.action": "Action",
       "common.name": "Name",
       "common.cancel": "Cancel",

@@ -2319,3 +2319,154 @@ input:focus, select:focus, textarea:focus {
   font-size: 11.5px;
   color: var(--text-muted);
 }
+
+/* ==========================================
+   FRAMELESS / OVERLAY TITLEBAR (WINDOWS & MACOS)
+   ========================================== */
+:root {
+  --titlebar-inset: 0px;
+}
+
+.titlebar-drag-region,
+.window-controls {
+  display: none;
+}
+
+[data-platform="windows"] {
+  --titlebar-inset: 32px;
+}
+
+[data-platform="macos"] {
+  --titlebar-inset: 28px;
+}
+
+[data-platform="windows"] .titlebar-drag-region {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 138px;
+  height: 32px;
+  z-index: 400;
+  -webkit-app-region: drag;
+}
+
+[data-platform="macos"] .titlebar-drag-region {
+  display: block;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  z-index: 400;
+  -webkit-app-region: drag;
+}
+
+[data-platform="windows"] .window-controls {
+  display: flex;
+  align-items: stretch;
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 32px;
+  z-index: 1500;
+  -webkit-app-region: no-drag;
+}
+
+.win-ctrl-btn {
+  width: 46px;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: default;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.win-ctrl-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.win-ctrl-btn:active {
+  background: var(--border);
+}
+
+.win-ctrl-btn.win-ctrl-close:hover {
+  background: #e81123;
+  color: #ffffff;
+}
+
+.win-ctrl-btn.win-ctrl-close:active {
+  background: #c50f1f;
+  color: #ffffff;
+}
+
+.win-ctrl-btn .win-icon-restore {
+  display: none;
+}
+
+.win-ctrl-btn.is-maximized .win-icon-max {
+  display: none;
+}
+
+.win-ctrl-btn.is-maximized .win-icon-restore {
+  display: block;
+}
+
+/* Seamless full-height columns under transparent titlebar */
+[data-platform="windows"] .app-rail,
+[data-platform="macos"] .app-rail {
+  padding-top: calc(12px + var(--titlebar-inset));
+}
+
+[data-platform="macos"] .app-rail {
+  width: 78px;
+}
+
+[data-platform="windows"] .sidebar-header,
+[data-platform="macos"] .sidebar-header {
+  padding-top: calc(14px + var(--titlebar-inset));
+}
+
+[data-platform="windows"] .workspace-header,
+[data-platform="macos"] .workspace-header {
+  padding-top: calc(14px + var(--titlebar-inset));
+}
+
+[data-platform="windows"] .mail-folders-top,
+[data-platform="macos"] .mail-folders-top {
+  padding-top: calc(12px + var(--titlebar-inset));
+}
+
+[data-platform="windows"] .mail-list-header,
+[data-platform="macos"] .mail-list-header {
+  padding-top: calc(12px + var(--titlebar-inset));
+}
+
+[data-platform="windows"] .mail-reader-header,
+[data-platform="macos"] .mail-reader-header {
+  padding-top: calc(14px + var(--titlebar-inset));
+}
+
+[data-platform="windows"] .page-container,
+[data-platform="macos"] .page-container {
+  padding-top: calc(20px + var(--titlebar-inset));
+}
+
+[data-platform="windows"] .update-top-banner,
+[data-platform="macos"] .update-top-banner {
+  padding-top: calc(7px + var(--titlebar-inset));
+}
+
+[data-platform="windows"] .update-top-banner {
+  padding-right: 152px;
+}
+
+/* Avoid double top inset when update banner is visible */
+.update-top-banner:not(.hidden) ~ .view-pane {
+  --titlebar-inset: 0px;
+}

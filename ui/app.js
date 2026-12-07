@@ -2679,8 +2679,47 @@ function bindEvents() {
   });
 
   // Mail UI events
+  bindWindowControls();
   bindMailEvents();
   bindMisitioEvents();
+}
+
+function bindWindowControls() {
+  const appWindow = window.__TAURI__?.window?.getCurrentWindow?.();
+  if (!appWindow) return;
+
+  const minBtn = $("btn-win-minimize");
+  const maxBtn = $("btn-win-maximize");
+  const closeBtn = $("btn-win-close");
+
+  const syncMaxState = async () => {
+    if (!maxBtn) return;
+    try {
+      const maximized = await appWindow.isMaximized();
+      maxBtn.classList.toggle("is-maximized", maximized);
+      const label = maximized ? t("window.restore") : t("window.maximize");
+      maxBtn.title = label;
+      maxBtn.setAttribute("aria-label", label);
+    } catch (_) {
+      // Ignore if unsupported
+    }
+  };
+
+  minBtn?.addEventListener("click", () => {
+    appWindow.minimize().catch(() => {});
+  });
+  maxBtn?.addEventListener("click", async () => {
+    try {
+      await appWindow.toggleMaximize();
+      await syncMaxState();
+    } catch (_) {}
+  });
+  closeBtn?.addEventListener("click", () => {
+    appWindow.close().catch(() => {});
+  });
+
+  window.addEventListener("resize", syncMaxState);
+  syncMaxState();
 }
 
 // ==========================================

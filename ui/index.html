@@ -8,11 +8,29 @@
     (function () {
       var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
       document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+      var ua = (navigator.userAgent || "").toLowerCase();
+      var plat = ua.indexOf("win") !== -1 ? "windows" : ua.indexOf("mac") !== -1 ? "macos" : "linux";
+      document.documentElement.setAttribute("data-platform", plat);
     })();
   </script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <!-- Transparent drag strip (Windows & macOS) + custom window controls (Windows) -->
+  <div id="titlebar-drag-region" class="titlebar-drag-region" data-tauri-drag-region></div>
+  <div id="window-controls" class="window-controls">
+    <button id="btn-win-minimize" type="button" class="win-ctrl-btn" data-i18n-title="window.minimize" title="Minimizar" aria-label="Minimizar">
+      <svg viewBox="0 0 12 12" width="11" height="11"><rect x="1" y="5.5" width="10" height="1" fill="currentColor"/></svg>
+    </button>
+    <button id="btn-win-maximize" type="button" class="win-ctrl-btn" data-i18n-title="window.maximize" title="Maximizar" aria-label="Maximizar">
+      <svg class="win-icon-max" viewBox="0 0 12 12" width="11" height="11"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+      <svg class="win-icon-restore" viewBox="0 0 12 12" width="11" height="11"><path d="M3.5 3.5V1.5h7v7h-2M1.5 3.5h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.1"/></svg>
+    </button>
+    <button id="btn-win-close" type="button" class="win-ctrl-btn win-ctrl-close" data-i18n-title="window.close" title="Cerrar" aria-label="Cerrar">
+      <svg viewBox="0 0 12 12" width="11" height="11"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+    </button>
+  </div>
+
   <!-- Toast notifications inside app -->
   <div id="toast-container" class="toast-container"></div>
 

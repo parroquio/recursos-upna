@@ -2435,6 +2435,11 @@ pub fn run() {
 
             setup_tray(app, &saved_lang)?;
             sync_window_theme(app.handle(), initial_effective);
+            #[cfg(target_os = "windows")]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_decorations(false);
+                let _ = window.set_shadow(true);
+            }
             if should_hide_on_start {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.hide();
