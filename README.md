@@ -17,7 +17,7 @@ Frente a los **938 MB** de un navegador tradicional, **Recursos UPNA** consume a
 ## Características principales
 
 ### Multi-idioma y experiencia unificada
-* **Soporte completo en Castellano, Euskara e English:** interfaz, menús contextuales, correo, catálogo, ajustes, bandeja del sistema y notificaciones nativas.
+* **Soporte completo en Castellano, Euskera e Inglés:** interfaz, menús contextuales, correo, catálogo, ajustes, bandeja del sistema y notificaciones nativas.
 * **Selector de idioma en el primer inicio** (pantalla de login) y cambio en vivo desde Ajustes.
 * **Guardado automático en Ajustes:** todos los cambios se guardan al instante sin botón de guardar.
 * **Comprobación de contraseña al iniciar:** verifica la conexión con MiAulario al abrir la app y solicita la nueva contraseña automáticamente si la has cambiado.
