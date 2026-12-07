@@ -27,6 +27,8 @@ pub struct UserSettings {
     pub minimize_to_tray: bool,
     pub notifications: bool,
     pub theme: String,
+    #[serde(default = "default_ui_language")]
+    pub ui_language: String,
     pub download_dir: Option<String>,
     #[serde(default)]
     pub mail_first_name: String,
@@ -46,6 +48,35 @@ fn default_true() -> bool {
 
 fn default_mail_domain() -> String {
     "e.unavarra.es".to_string()
+}
+
+fn default_ui_language() -> String {
+    "es".to_string()
+}
+
+pub fn normalize_ui_language(lang: &str) -> &'static str {
+    match lang.trim().to_ascii_lowercase().as_str() {
+        "eu" => "eu",
+        "en" => "en",
+        _ => "es",
+    }
+}
+
+/// Detects the UPNA mail domain from the username:
+/// - `[lastname].[6 digits]` -> student (`e.unavarra.es`)
+/// - otherwise (`name.lastname`, `name`, `lastname`, etc.) -> staff/faculty (`unavarra.es`)
+pub fn detect_mail_domain(username: &str) -> &'static str {
+    let local = username.trim().split('@').next().unwrap_or("").trim();
+    if let Some((prefix, suffix)) = local.rsplit_once('.') {
+        if !prefix.is_empty()
+            && !prefix.contains(char::is_whitespace)
+            && suffix.len() == 6
+            && suffix.chars().all(|c| c.is_ascii_digit())
+        {
+            return "e.unavarra.es";
+        }
+    }
+    "unavarra.es"
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,6 +195,10 @@ impl Database {
             "ALTER TABLE user_config ADD COLUMN mail_signature TEXT NOT NULL DEFAULT ''",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN ui_language TEXT NOT NULL DEFAULT 'es'",
+            [],
+        );
 
         // Seed default languages if table is empty
         let lang_count: i64 = conn
@@ -227,14 +262,16 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
             "SELECT username, academic_year, keep_session, autostart, autostart_minimized,
-                    minimize_to_tray, notifications, theme, download_dir,
+                    minimize_to_tray, notifications, theme, ui_language, download_dir,
                     mail_first_name, mail_last_name, mail_domain,
                     mail_signature_enabled, mail_signature
              FROM user_config WHERE id = 1",
             [],
             |row| {
+                let username: String = row.get(0)?;
+                let detected_domain = detect_mail_domain(&username).to_string();
                 Ok(UserSettings {
-                    username: row.get(0)?,
+                    username,
                     academic_year: row.get(1)?,
                     keep_session: row.get::<_, i32>(2)? != 0,
                     autostart: row.get::<_, i32>(3)? != 0,
@@ -242,12 +279,13 @@ impl Database {
                     minimize_to_tray: row.get::<_, i32>(5)? != 0,
                     notifications: row.get::<_, i32>(6)? != 0,
                     theme: row.get(7)?,
-                    download_dir: row.get(8)?,
-                    mail_first_name: row.get(9)?,
-                    mail_last_name: row.get(10)?,
-                    mail_domain: row.get(11)?,
-                    mail_signature_enabled: row.get::<_, i32>(12)? != 0,
-                    mail_signature: row.get(13)?,
+                    ui_language: normalize_ui_language(&row.get::<_, String>(8)?).to_string(),
+                    download_dir: row.get(9)?,
+                    mail_first_name: row.get(10)?,
+                    mail_last_name: row.get(11)?,
+                    mail_domain: detected_domain,
+                    mail_signature_enabled: row.get::<_, i32>(13)? != 0,
+                    mail_signature: row.get(14)?,
                 })
             },
         )
@@ -281,34 +319,64 @@ impl Database {
         password: &str,
         academic_year: i32,
         keep_session: bool,
+        ui_language: Option<&str>,
     ) -> Result<UserSettings, String> {
         let encrypted = crypto::encrypt_secret(&self.app_data_dir, password)?;
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let lang = ui_language.map(normalize_ui_language);
+        let mail_domain = detect_mail_domain(username);
 
-        conn.execute(
-            "INSERT INTO user_config (id, username, password_encrypted, academic_year, keep_session)
-             VALUES (1, ?1, ?2, ?3, ?4)
-             ON CONFLICT(id) DO UPDATE SET
-                username = excluded.username,
-                password_encrypted = excluded.password_encrypted,
-                academic_year = excluded.academic_year,
-                keep_session = excluded.keep_session,
-                updated_at = CURRENT_TIMESTAMP",
-            params![username, encrypted, academic_year, keep_session as i32],
-        )
-        .map_err(|e| format!("Error guardando credenciales: {e}"))?;
+        if let Some(lang_code) = lang {
+            conn.execute(
+                "INSERT INTO user_config (id, username, password_encrypted, academic_year, keep_session, ui_language, mail_domain)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(id) DO UPDATE SET
+                    username = excluded.username,
+                    password_encrypted = excluded.password_encrypted,
+                    academic_year = excluded.academic_year,
+                    keep_session = excluded.keep_session,
+                    ui_language = excluded.ui_language,
+                    mail_domain = excluded.mail_domain,
+                    updated_at = CURRENT_TIMESTAMP",
+                params![username, encrypted, academic_year, keep_session as i32, lang_code, mail_domain],
+            )
+            .map_err(|e| format!("Error guardando credenciales: {e}"))?;
+        } else {
+            conn.execute(
+                "INSERT INTO user_config (id, username, password_encrypted, academic_year, keep_session, mail_domain)
+                 VALUES (1, ?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(id) DO UPDATE SET
+                    username = excluded.username,
+                    password_encrypted = excluded.password_encrypted,
+                    academic_year = excluded.academic_year,
+                    keep_session = excluded.keep_session,
+                    mail_domain = excluded.mail_domain,
+                    updated_at = CURRENT_TIMESTAMP",
+                params![username, encrypted, academic_year, keep_session as i32, mail_domain],
+            )
+            .map_err(|e| format!("Error guardando credenciales: {e}"))?;
+        }
 
         drop(conn);
         self.get_user_settings()?
             .ok_or_else(|| "Error recuperando configuración guardada".to_string())
     }
 
+    pub fn update_ui_language(&self, lang: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let normalized = normalize_ui_language(lang);
+        conn.execute(
+            "UPDATE user_config SET ui_language = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = 1",
+            params![normalized],
+        )
+        .map_err(|e| format!("Error actualizando idioma: {e}"))?;
+        Ok(())
+    }
+
     pub fn update_settings(&self, settings: &UserSettings) -> Result<UserSettings, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let domain = match settings.mail_domain.trim() {
-            "unavarra.es" => "unavarra.es",
-            _ => "e.unavarra.es",
-        };
+        let domain = detect_mail_domain(&settings.username);
+        let ui_lang = normalize_ui_language(&settings.ui_language);
         conn.execute(
             "UPDATE user_config SET
                 username = ?1,
@@ -319,12 +387,13 @@ impl Database {
                 minimize_to_tray = ?6,
                 notifications = ?7,
                 theme = ?8,
-                download_dir = ?9,
-                mail_first_name = ?10,
-                mail_last_name = ?11,
-                mail_domain = ?12,
-                mail_signature_enabled = ?13,
-                mail_signature = ?14,
+                ui_language = ?9,
+                download_dir = ?10,
+                mail_first_name = ?11,
+                mail_last_name = ?12,
+                mail_domain = ?13,
+                mail_signature_enabled = ?14,
+                mail_signature = ?15,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -336,6 +405,7 @@ impl Database {
                 settings.minimize_to_tray as i32,
                 settings.notifications as i32,
                 settings.theme,
+                ui_lang,
                 settings.download_dir,
                 settings.mail_first_name.trim(),
                 settings.mail_last_name.trim(),
@@ -1109,5 +1179,18 @@ mod tests {
         assert_eq!(subjects2.len(), 3501);
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn test_detect_mail_domain() {
+        assert_eq!(detect_mail_domain("garcia.123456"), "e.unavarra.es");
+        assert_eq!(detect_mail_domain("iglesias.000123"), "e.unavarra.es");
+        assert_eq!(detect_mail_domain("garcia.123456@e.unavarra.es"), "e.unavarra.es");
+        assert_eq!(detect_mail_domain("juan.perez"), "unavarra.es");
+        assert_eq!(detect_mail_domain("jperez"), "unavarra.es");
+        assert_eq!(detect_mail_domain("perez"), "unavarra.es");
+        assert_eq!(detect_mail_domain("garcia.12345"), "unavarra.es");
+        assert_eq!(detect_mail_domain("garcia.1234567"), "unavarra.es");
+        assert_eq!(detect_mail_domain(".123456"), "unavarra.es");
     }
 }

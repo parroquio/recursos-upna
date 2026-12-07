@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS user_config (
     minimize_to_tray    INTEGER NOT NULL DEFAULT 1,
     notifications       INTEGER NOT NULL DEFAULT 1,
     theme               TEXT NOT NULL DEFAULT 'system',
+    ui_language         TEXT NOT NULL DEFAULT 'es',
     download_dir        TEXT,
     mail_first_name     TEXT NOT NULL DEFAULT '',
     mail_last_name      TEXT NOT NULL DEFAULT '',

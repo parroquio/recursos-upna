@@ -385,6 +385,51 @@ fn get_session_state(app: AppHandle, state: State<'_, AppState>) -> Result<Sessi
     })
 }
 
+fn get_ui_lang(state: &AppState) -> &'static str {
+    let lang = state
+        .db
+        .get_user_settings()
+        .ok()
+        .flatten()
+        .map(|s| s.ui_language)
+        .unwrap_or_else(|| "es".to_string());
+    db::normalize_ui_language(&lang)
+}
+
+fn tray_labels(lang: &str) -> (&'static str, &'static str) {
+    match db::normalize_ui_language(lang) {
+        "eu" => ("Ireki Recursos UPNA", "Irten"),
+        "en" => ("Open Recursos UPNA", "Quit"),
+        _ => ("Abrir Recursos UPNA", "Salir"),
+    }
+}
+
+fn update_tray_menu(app: &AppHandle, lang: &str) {
+    let (show_label, quit_label) = tray_labels(lang);
+    if let Some(tray) = app.tray_by_id("main-tray") {
+        if let (Ok(show_item), Ok(quit_item)) = (
+            MenuItem::with_id(app, "show", show_label, true, None::<&str>),
+            MenuItem::with_id(app, "quit", quit_label, true, None::<&str>),
+        ) {
+            if let Ok(menu) = Menu::with_items(app, &[&show_item, &quit_item]) {
+                let _ = tray.set_menu(Some(menu));
+            }
+        }
+    }
+}
+
+#[tauri::command]
+fn set_app_language(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    lang: String,
+) -> Result<(), String> {
+    let normalized = db::normalize_ui_language(&lang);
+    let _ = state.db.update_ui_language(normalized);
+    update_tray_menu(&app, normalized);
+    Ok(())
+}
+
 #[tauri::command]
 async fn login(
     app: AppHandle,
@@ -393,10 +438,16 @@ async fn login(
     password: String,
     keep_session: bool,
     verify_connection: bool,
+    ui_language: Option<String>,
 ) -> Result<UserSettings, String> {
     let user = username.trim().to_string();
     if user.is_empty() || password.is_empty() {
-        return Err("Introduce tu usuario y contraseña de MiAulario.".to_string());
+        let msg = match ui_language.as_deref().map(db::normalize_ui_language).unwrap_or("es") {
+            "eu" => "Sartu zure MiAulario erabiltzailea eta pasahitza.",
+            "en" => "Enter your MiAulario username and password.",
+            _ => "Introduce tu usuario y contraseña de MiAulario.",
+        };
+        return Err(msg.to_string());
     }
 
     if verify_connection {
@@ -404,16 +455,93 @@ async fn login(
     }
 
     let academic_year = resolve_academic_year(&state).await;
-    let settings = state
-        .db
-        .save_login(&user, &password, academic_year, keep_session)?;
+    let settings = state.db.save_login(
+        &user,
+        &password,
+        academic_year,
+        keep_session,
+        ui_language.as_deref(),
+    )?;
 
     if let Ok(mut guard) = state.session_creds.lock() {
         *guard = Some((user, password));
     }
 
     sync_autostart(&app, settings.autostart);
+    update_tray_menu(&app, &settings.ui_language);
     Ok(settings)
+}
+
+#[derive(Debug, Serialize)]
+struct AuthCheckPayload {
+    status: String,
+    message: Option<String>,
+}
+
+#[tauri::command]
+async fn verify_stored_credentials(
+    state: State<'_, AppState>,
+) -> Result<AuthCheckPayload, String> {
+    let (user, pass) = match get_active_credentials(&state) {
+        Ok(creds) => creds,
+        Err(_) => {
+            return Ok(AuthCheckPayload {
+                status: "invalid_credentials".to_string(),
+                message: None,
+            });
+        }
+    };
+
+    match webdav::check_credentials(&user, &pass).await {
+        webdav::AuthCheckResult::Valid => Ok(AuthCheckPayload {
+            status: "ok".to_string(),
+            message: None,
+        }),
+        webdav::AuthCheckResult::InvalidCredentials => Ok(AuthCheckPayload {
+            status: "invalid_credentials".to_string(),
+            message: None,
+        }),
+        webdav::AuthCheckResult::NetworkError(msg) => Ok(AuthCheckPayload {
+            status: "network_error".to_string(),
+            message: Some(msg),
+        }),
+    }
+}
+
+#[tauri::command]
+async fn update_session_password(
+    state: State<'_, AppState>,
+    password: String,
+) -> Result<(), String> {
+    let lang = get_ui_lang(&state);
+    if password.is_empty() {
+        let msg = match lang {
+            "eu" => "Sartu zure pasahitz berria.",
+            "en" => "Enter your new password.",
+            _ => "Introduce tu nueva contraseña.",
+        };
+        return Err(msg.to_string());
+    }
+
+    let user = state
+        .db
+        .get_user_settings()?
+        .map(|s| s.username)
+        .or_else(|| {
+            state
+                .session_creds
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|(u, _)| u.clone()))
+        })
+        .ok_or_else(|| "No hay usuario configurado.".to_string())?;
+
+    webdav::test_connection(&user, &password, None).await?;
+    state.db.update_password(&password)?;
+    if let Ok(mut guard) = state.session_creds.lock() {
+        *guard = Some((user, password));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -449,6 +577,7 @@ async fn save_settings(
     }
 
     sync_autostart(&app, updated.autostart);
+    update_tray_menu(&app, &updated.ui_language);
     Ok(updated)
 }
 
@@ -738,12 +867,21 @@ async fn download_webdav_file(
     .await?;
 
     let dest_str = dest_path.to_string_lossy().to_string();
-    notify_if_enabled(
-        &app,
-        &state,
-        "Descarga completada",
-        &format!("{file_name} guardado correctamente."),
-    );
+    let (title, body) = match get_ui_lang(&state) {
+        "eu" => (
+            "Deskarga osatuta",
+            format!("{file_name} behar bezala gordeta."),
+        ),
+        "en" => (
+            "Download completed",
+            format!("{file_name} saved successfully."),
+        ),
+        _ => (
+            "Descarga completada",
+            format!("{file_name} guardado correctamente."),
+        ),
+    };
+    notify_if_enabled(&app, &state, title, &body);
 
     Ok(dest_str)
 }
@@ -789,27 +927,42 @@ async fn download_webdav_folder(
     )
     .await?;
 
-    notify_if_enabled(
-        &app,
-        &state,
-        "Carpeta descargada",
-        &format!(
-            "{} archivos descargados en {}",
-            summary.files_downloaded, summary.target_path
+    let (title, body) = match get_ui_lang(&state) {
+        "eu" => (
+            "Karpeta deskargatuta",
+            format!(
+                "{} fitxategi deskargatuta hemen: {}",
+                summary.files_downloaded, summary.target_path
+            ),
         ),
-    );
+        "en" => (
+            "Folder downloaded",
+            format!(
+                "{} files downloaded to {}",
+                summary.files_downloaded, summary.target_path
+            ),
+        ),
+        _ => (
+            "Carpeta descargada",
+            format!(
+                "{} archivos descargados en {}",
+                summary.files_downloaded, summary.target_path
+            ),
+        ),
+    };
+    notify_if_enabled(&app, &state, title, &body);
 
     Ok(summary)
 }
 
 #[tauri::command]
 fn send_test_notification(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let _ = state;
-    show_native_notification(
-        &app,
-        "Recursos UPNA",
-        "Las notificaciones del sistema están activas.",
-    )
+    let body = match get_ui_lang(&state) {
+        "eu" => "Sistemaren jakinarazpenak aktibatuta daude.",
+        "en" => "System notifications are enabled.",
+        _ => "Las notificaciones del sistema están activas.",
+    };
+    show_native_notification(&app, "Recursos UPNA", body)
 }
 
 #[cfg(target_os = "windows")]
@@ -1007,10 +1160,7 @@ fn find_special_folder(folders: &[MailFolder], kind: &str) -> Option<String> {
 
 fn resolve_mail_sender(state: &AppState, user: &str) -> (Option<String>, String) {
     let settings = state.db.get_user_settings().ok().flatten();
-    let domain = settings
-        .as_ref()
-        .map(|s| s.mail_domain.as_str())
-        .unwrap_or("e.unavarra.es");
+    let domain = db::detect_mail_domain(user);
     let sender_email = mail::build_sender_email(user, domain);
     let sender_name = settings.as_ref().and_then(|s| {
         mail::build_sender_display_name(&s.mail_first_name, &s.mail_last_name)
@@ -1542,12 +1692,21 @@ async fn mail_download_attachment(
     std::fs::write(&dest_path, &bytes)
         .map_err(|e| format!("Error guardando adjunto '{}': {e}", dest_path.display()))?;
 
-    notify_if_enabled(
-        &app,
-        &state,
-        "Adjunto descargado",
-        &format!("{safe_name} guardado correctamente."),
-    );
+    let (title, body) = match get_ui_lang(&state) {
+        "eu" => (
+            "Eranskina deskargatuta",
+            format!("{safe_name} behar bezala gordeta."),
+        ),
+        "en" => (
+            "Attachment downloaded",
+            format!("{safe_name} saved successfully."),
+        ),
+        _ => (
+            "Adjunto descargado",
+            format!("{safe_name} guardado correctamente."),
+        ),
+    };
+    notify_if_enabled(&app, &state, title, &body);
 
     Ok(dest_path.to_string_lossy().to_string())
 }
@@ -1609,21 +1768,40 @@ async fn mail_check_new(
         let _ = state.db.upsert_mail_summaries("INBOX", &new_msgs);
         // Only notify if we already had a baseline cache (avoid spamming on first sync)
         if last_uid > 0 {
+            let lang = get_ui_lang(&state);
             if new_msgs.len() == 1 {
                 let m = &new_msgs[0];
-                notify_if_enabled(
-                    &app,
-                    &state,
-                    &format!("Nuevo correo: {}", m.subject),
-                    &format!("De: {}", m.from_addr),
-                );
+                let (title, body) = match lang {
+                    "eu" => (
+                        format!("Mezu berria: {}", m.subject),
+                        format!("Nork: {}", m.from_addr),
+                    ),
+                    "en" => (
+                        format!("New email: {}", m.subject),
+                        format!("From: {}", m.from_addr),
+                    ),
+                    _ => (
+                        format!("Nuevo correo: {}", m.subject),
+                        format!("De: {}", m.from_addr),
+                    ),
+                };
+                notify_if_enabled(&app, &state, &title, &body);
             } else {
-                notify_if_enabled(
-                    &app,
-                    &state,
-                    "Nuevos correos universitarios",
-                    &format!("Tienes {} correos nuevos en la bandeja de entrada.", new_msgs.len()),
-                );
+                let (title, body) = match lang {
+                    "eu" => (
+                        "Unibertsitateko mezu berriak",
+                        format!("{} mezu berri dituzu sarrera-ontzian.", new_msgs.len()),
+                    ),
+                    "en" => (
+                        "New university emails",
+                        format!("You have {} new emails in your inbox.", new_msgs.len()),
+                    ),
+                    _ => (
+                        "Nuevos correos universitarios",
+                        format!("Tienes {} correos nuevos en la bandeja de entrada.", new_msgs.len()),
+                    ),
+                };
+                notify_if_enabled(&app, &state, title, &body);
             }
         }
     }
@@ -1634,9 +1812,10 @@ async fn mail_check_new(
     })
 }
 
-fn setup_tray(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
-    let show_item = MenuItem::with_id(app, "show", "Abrir Recursos UPNA", true, None::<&str>)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
+fn setup_tray(app: &tauri::App, lang: &str) -> Result<(), Box<dyn std::error::Error>> {
+    let (show_label, quit_label) = tray_labels(lang);
+    let show_item = MenuItem::with_id(app, "show", show_label, true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", quit_label, true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show_item, &quit_item])?;
 
     let icon = Image::from_bytes(include_bytes!("../icons/32x32.png"))?;
@@ -1789,6 +1968,11 @@ pub fn run() {
                 "dark" => "dark",
                 _ => get_os_app_theme(app.handle()),
             };
+            let saved_lang = saved_settings
+                .as_ref()
+                .map(|s| s.ui_language.clone())
+                .unwrap_or_else(|| "es".to_string());
+
             app.manage(AppState {
                 db,
                 session_creds: Mutex::new(None),
@@ -1799,7 +1983,7 @@ pub fn run() {
                 mail_sync_in_progress: AtomicBool::new(false),
             });
 
-            setup_tray(app)?;
+            setup_tray(app, &saved_lang)?;
             sync_window_theme(app.handle(), initial_effective);
             if should_hide_on_start {
                 if let Some(window) = app.get_webview_window("main") {
@@ -1846,6 +2030,8 @@ pub fn run() {
             open_external_url,
             login,
             logout,
+            verify_stored_credentials,
+            update_session_password,
             save_settings,
             pick_download_folder,
             list_languages,
@@ -1866,6 +2052,7 @@ pub fn run() {
             send_test_notification,
             get_system_theme,
             set_window_theme,
+            set_app_language,
             get_database_path,
             mail_get_account_info,
             mail_list_folders,

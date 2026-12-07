@@ -1,7 +1,9 @@
 const { invoke } = window.__TAURI__.core;
+const { t, getLocale, translateCatalogLang } = window.I18N;
 
 const state = {
   settings: null,
+  lastUpdateStatus: null,
   languages: [],
   allSubjects: [],
   enrolledSubjects: [],
@@ -72,13 +74,66 @@ function formatDate(raw) {
   if (!raw) return "—";
   const d = new Date(raw);
   if (Number.isNaN(d.getTime())) return raw;
-  return d.toLocaleDateString("es-ES", {
+  return d.toLocaleDateString(getLocale(), {
     day: "2-digit",
     month: "short",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+function syncLoginLangButtons(lang) {
+  document.querySelectorAll("#login-lang-picker .lang-seg-btn").forEach((btn) => {
+    const active = btn.dataset.lang === lang;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  });
+}
+
+function applyLanguage(lang, { syncBackend = false } = {}) {
+  const normalized = window.I18N.setLang(lang);
+  syncLoginLangButtons(normalized);
+  const sel = $("set-language");
+  if (sel) sel.value = normalized;
+
+  if (syncBackend) {
+    invoke("set_app_language", { lang: normalized }).catch(() => {});
+  }
+
+  // Re-render dynamic UI pieces that depend on current language
+  if (state.allSubjects.length > 0 || state.languages.length > 0) {
+    renderEnrolledSidebar();
+    renderCatalogFilters();
+    renderCatalogTable();
+  }
+  if (state.activeSubject) {
+    const langLabel = translateCatalogLang(
+      state.activeSubject.language_code,
+      state.activeSubject.language_name
+    );
+    $("active-subject-badge").textContent = `${state.activeSubject.degree} · ${t("files.yearOrdinal", { year: state.activeSubject.year_level })} · ${langLabel}`;
+    renderBreadcrumbs();
+    renderFilesTable();
+  }
+  if (state.mail.initialized) {
+    renderMailFolders();
+    const folderObj = state.mail.folders.find((f) => f.name === state.mail.activeFolder);
+    $("mail-current-folder-title").textContent = folderObj
+      ? getFolderDisplay(folderObj).label
+      : state.mail.activeFolder;
+    renderMailMessages();
+    if (state.mail.activeMessage) {
+      renderMailDetail(state.mail.activeMessage);
+    }
+    renderComposeAttachments();
+  }
+  if (state.lastUpdateStatus) {
+    renderUpdateStatus(state.lastUpdateStatus);
+  }
+  if ($("set-mail-preview")) {
+    updateMailSettingsPreview();
+  }
 }
 
 const SVG_ICONS = {
@@ -302,23 +357,24 @@ function openCustomContextMenu(event, items, headerText = null) {
   showContextMenu(event.clientX, event.clientY, items, headerText);
 }
 
-function copyTextToClipboard(text, toastMsg = "Copiado al portapapeles") {
+function copyTextToClipboard(text, toastMsg = null) {
   if (!text) return;
+  const msg = toastMsg || t("common.copiedClipboard");
   if (navigator.clipboard && navigator.clipboard.writeText) {
     navigator.clipboard
       .writeText(text)
-      .then(() => showToast(toastMsg, "success"))
-      .catch(() => showToast("No se pudo copiar al portapapeles", "error"));
+      .then(() => showToast(msg, "success"))
+      .catch(() => showToast(t("common.clipboardCopyError"), "error"));
   }
 }
 
 function openPromptModal({
-  title = "Acción",
+  title = t("common.action"),
   message = "",
-  label = "Nombre",
+  label = t("common.name"),
   placeholder = "",
   defaultValue = "",
-  confirmText = "Aceptar",
+  confirmText = t("common.accept"),
   danger = false,
   inputMode = true,
 } = {}) {
@@ -414,6 +470,7 @@ function openPromptModal({
 // --- Auto-Updater UI ---
 function renderUpdateStatus(status) {
   if (!status) return;
+  state.lastUpdateStatus = status;
   const verEl = $("set-update-version");
   const statusEl = $("set-update-status");
   const checkBtn = $("btn-check-updates");
@@ -426,25 +483,25 @@ function renderUpdateStatus(status) {
 
   switch (status.state) {
     case "checking":
-      statusEl.textContent = "Buscando nuevas versiones en GitHub...";
+      statusEl.textContent = t("settings.updatesChecking");
       checkBtn.disabled = true;
       break;
     case "downloading":
-      statusEl.textContent = `Nueva versión v${status.available_version} encontrada. Descargando silenciosamente en segundo plano...`;
+      statusEl.textContent = t("settings.updatesDownloading", { version: status.available_version });
       checkBtn.disabled = true;
       break;
     case "ready":
-      statusEl.textContent = `Actualización v${status.available_version} descargada y lista. Se instalará automáticamente en el próximo reinicio.`;
+      statusEl.textContent = t("settings.updatesReady", { version: status.available_version });
       applyBtn.classList.remove("hidden");
       break;
     case "up_to_date":
-      statusEl.textContent = `Tienes la última versión instalada (v${status.current_version}).`;
+      statusEl.textContent = t("settings.updatesUpToDate", { version: status.current_version });
       break;
     case "error":
-      statusEl.textContent = status.error || "No se pudo comprobar si hay actualizaciones.";
+      statusEl.textContent = status.error || t("settings.updatesError");
       break;
     default:
-      statusEl.textContent = "Las actualizaciones se descargan silenciosamente en segundo plano y se aplican al reiniciar.";
+      statusEl.textContent = t("settings.updatesDefault");
       break;
   }
 }
@@ -621,35 +678,71 @@ async function initUpdaterUi() {
   } catch (_) {}
 }
 
+function detectMailDomain(username) {
+  const local = String(username || "").trim().split("@")[0].trim();
+  return /^[^.\s]+\.\d{6}$/.test(local) ? "e.unavarra.es" : "unavarra.es";
+}
+
+function showPasswordExpiredModal() {
+  const modal = $("password-expired-modal");
+  if (!modal) return;
+  $("reauth-username").value = state.settings?.username || "";
+  $("reauth-password").value = "";
+  $("reauth-error").classList.add("hidden");
+  $("reauth-error").textContent = "";
+  modal.classList.remove("hidden");
+  setTimeout(() => $("reauth-password")?.focus(), 30);
+}
+
+async function checkStartupWebDavAuth() {
+  try {
+    const res = await invoke("verify_stored_credentials");
+    if (res && res.status === "invalid_credentials") {
+      showPasswordExpiredModal();
+    }
+  } catch (_) {
+    // Ignore transient errors
+  }
+}
+
 // --- Initialization ---
 async function init() {
+  applyLanguage(window.I18N.getLang(), { syncBackend: false });
   bindEvents();
   try {
     const session = await invoke("get_session_state");
     state.settings = session.settings;
+    if (session.settings?.ui_language) {
+      applyLanguage(session.settings.ui_language, { syncBackend: false });
+    }
     await applyTheme(session.settings?.theme || "system", session.system_theme);
     if (session.settings) {
       $("login-username").value = session.settings.username || "";
     }
 
     if (session.logged_in) {
-      await enterApp();
+      await enterApp({ verifyAuth: true });
     } else {
       showLogin();
     }
     initUpdaterUi();
   } catch (err) {
     showLogin();
-    showToast(`Error iniciando aplicación: ${err}`, "error");
+    showToast(t("common.initError", { err }), "error");
   }
 }
 
 function showLogin() {
   $("app-shell").classList.add("hidden");
   $("login-screen").classList.remove("hidden");
+  const langPicker = $("login-lang-picker");
+  if (langPicker) {
+    // Show language selector on first login (when no user_config exists yet)
+    langPicker.classList.toggle("hidden", Boolean(state.settings));
+  }
 }
 
-async function enterApp() {
+async function enterApp({ verifyAuth = false } = {}) {
   $("login-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
   await refreshAllData();
@@ -657,6 +750,9 @@ async function enterApp() {
   initMailSyncListener();
   startInitialMailFullSync();
   startMailBackgroundPolling();
+  if (verifyAuth) {
+    checkStartupWebDavAuth();
+  }
 }
 
 async function refreshAllData() {
@@ -672,6 +768,9 @@ async function refreshAllData() {
   state.enrolledSubjects = allSubs.filter((s) => s.is_enrolled);
 
   if (state.settings) {
+    if (state.settings.ui_language && state.settings.ui_language !== window.I18N.getLang()) {
+      applyLanguage(state.settings.ui_language, { syncBackend: false });
+    }
     await applyTheme(state.settings.theme, session.system_theme);
     populateSettingsForm();
   }
@@ -766,13 +865,17 @@ function isAnyBlockingModalOpen() {
     !$("preview-modal").classList.contains("hidden") ||
     !$("mail-compose-modal").classList.contains("hidden") ||
     !$("app-updated-modal").classList.contains("hidden") ||
-    !$("mail-onboarding-modal").classList.contains("hidden")
+    !$("mail-onboarding-modal").classList.contains("hidden") ||
+    !$("password-expired-modal").classList.contains("hidden")
   );
 }
 
 function handleModalOnBack() {
   if (!$("custom-context-menu").classList.contains("hidden")) {
     hideContextMenu();
+    return true;
+  }
+  if (!$("password-expired-modal").classList.contains("hidden")) {
     return true;
   }
   if (!$("app-prompt-modal").classList.contains("hidden")) {
@@ -961,7 +1064,7 @@ function renderEnrolledSidebar() {
 
   if (items.length === 0) {
     list.innerHTML = `<div class="muted" style="padding: 12px; text-align: center;">
-      No tienes asignaturas activas.<br/>Pulsa <strong>+</strong> o ve a <strong>Asignaturas</strong> para añadirlas.
+      ${t("files.noEnrolledHtml")}
     </div>`;
     return;
   }
@@ -969,10 +1072,11 @@ function renderEnrolledSidebar() {
   for (const sub of items) {
     const el = document.createElement("div");
     el.className = "subject-item" + (state.activeSubject?.id === sub.id ? " active" : "");
+    const langLabel = translateCatalogLang(sub.language_code, sub.language_name);
     el.innerHTML = `
-      <div class="subject-item-title" title="${sub.name}">${sub.name}</div>
+      <div class="subject-item-title" title="${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</div>
       <div class="subject-item-meta">
-        <span>${sub.year_level}º · ${sub.language_name}</span>
+        <span>${t("files.yearOrdinal", { year: sub.year_level })} · ${escapeHtml(langLabel)}</span>
       </div>
     `;
     el.addEventListener("click", () => selectSubject(sub));
@@ -988,7 +1092,8 @@ async function selectSubject(sub, { recordHistory = true, initialRelPath = "" } 
   $("files-empty-state").classList.add("hidden");
   $("files-workspace").classList.remove("hidden");
   $("active-subject-name").textContent = sub.name;
-  $("active-subject-badge").textContent = `${sub.degree} · ${sub.year_level}º · ${sub.language_name}`;
+  const langLabel = translateCatalogLang(sub.language_code, sub.language_name);
+  $("active-subject-badge").textContent = `${sub.degree} · ${t("files.yearOrdinal", { year: sub.year_level })} · ${langLabel}`;
 
   if (recordHistory) {
     recordNavHistory();
@@ -1006,7 +1111,7 @@ async function loadDirectory(relPath, { recordHistory = true } = {}) {
 
   const status = $("files-status");
   status.className = "status-bar";
-  status.textContent = "Cargando archivos...";
+  status.textContent = t("files.loadingFiles");
   status.classList.remove("hidden");
 
   try {
@@ -1032,7 +1137,7 @@ function renderBreadcrumbs() {
 
   const rootBtn = document.createElement("button");
   rootBtn.className = "crumb-btn";
-  rootBtn.textContent = "Raíz";
+  rootBtn.textContent = t("files.rootCrumb");
   rootBtn.addEventListener("click", () => loadDirectory(""));
   container.appendChild(rootBtn);
 
@@ -1074,11 +1179,11 @@ function compareItems(a, b, key, dir) {
   let cmp = 0;
 
   if (key === "name") {
-    cmp = a.name.localeCompare(b.name, "es", { sensitivity: "base", numeric: true });
+    cmp = a.name.localeCompare(b.name, getLocale(), { sensitivity: "base", numeric: true });
   } else if (key === "type") {
     const ta = a.is_dir ? "" : (a.extension || "").toLowerCase();
     const tb = b.is_dir ? "" : (b.extension || "").toLowerCase();
-    cmp = ta.localeCompare(tb, "es", { sensitivity: "base" });
+    cmp = ta.localeCompare(tb, getLocale(), { sensitivity: "base" });
   } else if (key === "size") {
     cmp = (a.size || 0) - (b.size || 0);
   } else if (key === "date") {
@@ -1088,7 +1193,7 @@ function compareItems(a, b, key, dir) {
   }
 
   if (cmp === 0) {
-    cmp = a.name.localeCompare(b.name, "es", { sensitivity: "base", numeric: true });
+    cmp = a.name.localeCompare(b.name, getLocale(), { sensitivity: "base", numeric: true });
   }
   return cmp * mult;
 }
@@ -1105,7 +1210,7 @@ function renderFilesTable() {
 
   if (filtered.length === 0) {
     tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center; padding: 28px;">
-      No hay archivos en esta carpeta.
+      ${escapeHtml(t("files.emptyFolder"))}
     </td></tr>`;
     return;
   }
@@ -1130,7 +1235,9 @@ function renderFilesTable() {
 
     const typeTd = document.createElement("td");
     typeTd.className = "muted";
-    typeTd.textContent = item.is_dir ? "Carpeta" : (item.extension || "archivo").toUpperCase();
+    typeTd.textContent = item.is_dir
+      ? t("files.typeFolder")
+      : (item.extension || t("files.typeFile")).toUpperCase();
 
     const sizeTd = document.createElement("td");
     sizeTd.className = "muted";
@@ -1147,7 +1254,7 @@ function renderFilesTable() {
     if (item.is_dir) {
       const dlFolderBtn = document.createElement("button");
       dlFolderBtn.className = "btn btn-secondary btn-sm";
-      dlFolderBtn.textContent = "Descargar";
+      dlFolderBtn.textContent = t("files.actionDownload");
       dlFolderBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         downloadFolder(item.rel_path, item.name);
@@ -1157,9 +1264,9 @@ function renderFilesTable() {
       const msFile = isMicrosoftFile(item);
       const prevBtn = document.createElement("button");
       prevBtn.className = "btn btn-secondary btn-sm";
-      prevBtn.textContent = msFile ? "Abrir" : "Ver";
+      prevBtn.textContent = msFile ? t("files.actionOpen") : t("files.actionView");
       if (msFile) {
-        prevBtn.title = "Abrir en la aplicación del sistema";
+        prevBtn.title = t("files.openInSystemAppTitle");
       }
       prevBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -1172,7 +1279,7 @@ function renderFilesTable() {
 
       const dlBtn = document.createElement("button");
       dlBtn.className = "btn btn-secondary btn-sm";
-      dlBtn.textContent = "Guardar";
+      dlBtn.textContent = t("files.actionSave");
       dlBtn.addEventListener("click", (e) => {
         e.stopPropagation();
         downloadFile(item.rel_path, item.name, true);
@@ -1191,20 +1298,20 @@ function renderFilesTable() {
           e,
           [
             {
-              label: "Abrir carpeta",
+              label: t("files.ctxOpenFolder"),
               icon: "folder",
               action: () => loadDirectory(item.rel_path),
             },
             {
-              label: "Descargar carpeta...",
+              label: t("files.ctxDownloadFolder"),
               icon: "download",
               action: () => downloadFolder(item.rel_path, item.name),
             },
             { type: "separator" },
             {
-              label: "Copiar nombre",
+              label: t("files.ctxCopyName"),
               icon: "copy",
-              action: () => copyTextToClipboard(item.name, "Nombre copiado"),
+              action: () => copyTextToClipboard(item.name, t("files.toastNameCopied")),
             },
           ],
           item.name
@@ -1214,55 +1321,55 @@ function renderFilesTable() {
         const menuItems = msFile
           ? [
               {
-                label: "Abrir en la aplicación",
+                label: t("files.ctxOpenInApp"),
                 icon: "externalLink",
                 action: () => openExternalFile(item),
               },
               { type: "separator" },
               {
-                label: "Guardar archivo como...",
+                label: t("files.ctxSaveAs"),
                 icon: "download",
                 action: () => downloadFile(item.rel_path, item.name, true),
               },
               {
-                label: "Guardar en carpeta de descargas",
+                label: t("files.ctxSaveToDownloads"),
                 icon: "download",
                 action: () => downloadFile(item.rel_path, item.name, false),
               },
               { type: "separator" },
               {
-                label: "Copiar nombre",
+                label: t("files.ctxCopyName"),
                 icon: "copy",
-                action: () => copyTextToClipboard(item.name, "Nombre copiado"),
+                action: () => copyTextToClipboard(item.name, t("files.toastNameCopied")),
               },
             ]
           : [
               {
-                label: "Abrir",
+                label: t("files.ctxOpen"),
                 icon: "eye",
                 action: () => openPreview(item),
               },
               {
-                label: "Abrir en la aplicación",
+                label: t("files.ctxOpenInApp"),
                 icon: "externalLink",
                 action: () => openExternalFile(item),
               },
               { type: "separator" },
               {
-                label: "Guardar archivo como...",
+                label: t("files.ctxSaveAs"),
                 icon: "download",
                 action: () => downloadFile(item.rel_path, item.name, true),
               },
               {
-                label: "Guardar en carpeta de descargas",
+                label: t("files.ctxSaveToDownloads"),
                 icon: "download",
                 action: () => downloadFile(item.rel_path, item.name, false),
               },
               { type: "separator" },
               {
-                label: "Copiar nombre",
+                label: t("files.ctxCopyName"),
                 icon: "copy",
-                action: () => copyTextToClipboard(item.name, "Nombre copiado"),
+                action: () => copyTextToClipboard(item.name, t("files.toastNameCopied")),
               },
             ];
         openCustomContextMenu(e, menuItems, item.name);
@@ -1287,14 +1394,14 @@ function isMicrosoftFile(item) {
 async function openExternalFile(item) {
   if (!state.activeSubject) return;
   try {
-    showToast(`Abriendo ${item.name} en la aplicación del sistema...`);
+    showToast(t("files.toastOpeningExternal", { name: item.name }));
     await invoke("open_webdav_file_external", {
       subjectId: state.activeSubject.id,
       relPath: item.rel_path,
       fileName: item.name,
     });
   } catch (err) {
-    showToast(`No se pudo abrir ${item.name}: ${err}`, "error");
+    showToast(t("files.toastOpenExternalError", { name: item.name, err }), "error");
   }
 }
 
@@ -1302,17 +1409,17 @@ async function openExternalFile(item) {
 async function downloadFile(relPath, fileName, askLocation = true) {
   if (!state.activeSubject) return;
   try {
-    showToast(`Descargando ${fileName}...`);
+    showToast(t("files.toastDownloadingFile", { name: fileName }));
     const dest = await invoke("download_webdav_file", {
       subjectId: state.activeSubject.id,
       relPath,
       fileName,
       askLocation,
     });
-    showToast(`Guardado en ${dest}`, "success");
+    showToast(t("files.toastSavedTo", { dest }), "success");
   } catch (err) {
     if (!String(err).includes("cancelada")) {
-      showToast(`Error al descargar: ${err}`, "error");
+      showToast(t("files.toastDownloadError", { err }), "error");
     }
   }
 }
@@ -1320,19 +1427,19 @@ async function downloadFile(relPath, fileName, askLocation = true) {
 async function downloadFolder(relPath, folderName) {
   if (!state.activeSubject) return;
   try {
-    showToast(`Descargando carpeta ${folderName || state.activeSubject.name}...`);
+    showToast(t("files.toastDownloadingFolder", { name: folderName || state.activeSubject.name }));
     const summary = await invoke("download_webdav_folder", {
       subjectId: state.activeSubject.id,
       relPath,
       folderName,
     });
     showToast(
-      `Carpeta descargada (${summary.files_downloaded} archivos)`,
+      t("files.toastFolderDownloaded", { count: summary.files_downloaded }),
       "success"
     );
   } catch (err) {
     if (!String(err).includes("cancelada")) {
-      showToast(`Error descargando carpeta: ${err}`, "error");
+      showToast(t("files.toastFolderDownloadError", { err }), "error");
     }
   }
 }
@@ -1343,8 +1450,8 @@ async function openPreview(item) {
   revokePreviewBlobs();
 
   $("preview-filename").textContent = item.name;
-  $("preview-meta").textContent = `${(item.extension || "archivo").toUpperCase()} · ${formatSize(item.size)}`;
-  $("preview-body").innerHTML = `<div class="empty-state"><p>Cargando vista previa...</p></div>`;
+  $("preview-meta").textContent = `${(item.extension || t("files.typeFile")).toUpperCase()} · ${formatSize(item.size)}`;
+  $("preview-body").innerHTML = `<div class="empty-state"><p>${escapeHtml(t("preview.loading"))}</p></div>`;
   $("preview-modal").classList.remove("hidden");
 
   try {
@@ -1357,8 +1464,8 @@ async function openPreview(item) {
     await renderPreviewContent(payload);
   } catch (err) {
     $("preview-body").innerHTML = `<div class="empty-state">
-      <h3>No se pudo cargar la vista previa</h3>
-      <p>${err}</p>
+      <h3>${escapeHtml(t("preview.loadError"))}</h3>
+      <p>${escapeHtml(String(err))}</p>
     </div>`;
   }
 }
@@ -1371,8 +1478,8 @@ async function renderPreviewContent(payload) {
   if (payload.too_large_for_inline || !payload.base64_data) {
     body.innerHTML = `<div class="empty-state">
       <div class="empty-icon">${svgIcon("archive", 36)}</div>
-      <h3>Archivo demasiado grande para vista previa rápida</h3>
-      <p>El archivo ya está descargado en caché local. Puedes abrirlo directamente con la aplicación de tu sistema.</p>
+      <h3>${escapeHtml(t("preview.tooLargeTitle"))}</h3>
+      <p>${escapeHtml(t("preview.tooLargeDesc"))}</p>
     </div>`;
     return;
   }
@@ -1432,8 +1539,8 @@ async function renderPreviewContent(payload) {
   // Fallback
   body.innerHTML = `<div class="empty-state">
     <div class="empty-icon">${svgIcon("file", 36)}</div>
-    <h3>Formato .${ext || "desconocido"} sin visor integrado</h3>
-    <p>Puedes abrir este archivo directamente con la aplicación predeterminada de tu ordenador o descargarlo.</p>
+    <h3>${escapeHtml(t("preview.unsupportedTitle", { ext: ext || t("preview.unsupportedUnknown") }))}</h3>
+    <p>${escapeHtml(t("preview.unsupportedDesc"))}</p>
   </div>`;
 }
 
@@ -1449,16 +1556,16 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
   const img = document.createElement("img");
   img.className = "image-viewer-img";
   img.src = blobUrl;
-  img.alt = payload.file_name || "Imagen";
+  img.alt = payload.file_name || t("preview.imageAlt");
   img.draggable = false;
 
   const controls = document.createElement("div");
   controls.className = "image-zoom-controls";
   controls.innerHTML = `
-    <button type="button" class="zoom-btn" data-zoom="out" title="Alejar (-)">${svgIcon("zoomOut", 15)}</button>
-    <button type="button" class="zoom-level-btn" data-zoom="reset" title="Restablecer zoom (0)">100%</button>
-    <button type="button" class="zoom-btn" data-zoom="in" title="Acercar (+)">${svgIcon("zoomIn", 15)}</button>
-    <button type="button" class="zoom-btn" data-zoom="reset" title="Ajustar a la ventana (0)">${svgIcon("rotateCcw", 14)}</button>
+    <button type="button" class="zoom-btn" data-zoom="out" title="${escapeHtml(t("preview.zoomOutTitle"))}">${svgIcon("zoomOut", 15)}</button>
+    <button type="button" class="zoom-level-btn" data-zoom="reset" title="${escapeHtml(t("preview.zoomResetTitle"))}">100%</button>
+    <button type="button" class="zoom-btn" data-zoom="in" title="${escapeHtml(t("preview.zoomInTitle"))}">${svgIcon("zoomIn", 15)}</button>
+    <button type="button" class="zoom-btn" data-zoom="reset" title="${escapeHtml(t("preview.zoomFitTitle"))}">${svgIcon("rotateCcw", 14)}</button>
   `;
 
   stage.append(img, controls);
@@ -1571,12 +1678,12 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
     openCustomContextMenu(
       e,
       [
-        { label: "Acercar (+)", icon: "zoomIn", action: zoomIn },
-        { label: "Alejar (-)", icon: "zoomOut", action: zoomOut },
-        { label: "Restablecer zoom (100%)", icon: "rotateCcw", action: resetZoom },
+        { label: t("preview.ctxZoomIn"), icon: "zoomIn", action: zoomIn },
+        { label: t("preview.ctxZoomOut"), icon: "zoomOut", action: zoomOut },
+        { label: t("preview.ctxZoomReset"), icon: "rotateCcw", action: resetZoom },
         { type: "separator" },
         {
-          label: "Abrir en la aplicación",
+          label: t("files.ctxOpenInApp"),
           icon: "externalLink",
           action: () => {
             if (state.activePreview?.local_path) {
@@ -1587,7 +1694,7 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
           },
         },
         {
-          label: "Guardar imagen como...",
+          label: t("preview.ctxSaveImageAs"),
           icon: "download",
           action: () => {
             if (state.activePreview) {
@@ -1627,7 +1734,7 @@ function renderCatalogFilters() {
   const degreeSel = $("catalog-degree-filter");
   const prevDeg = degreeSel.value;
   const degrees = [...new Set(state.allSubjects.map((s) => s.degree))].sort();
-  degreeSel.innerHTML = `<option value="">Seleccionar grado o máster...</option>`;
+  degreeSel.innerHTML = `<option value="">${escapeHtml(t("catalog.degreePlaceholder"))}</option>`;
   degrees.forEach((d) => {
     const opt = document.createElement("option");
     opt.value = d;
@@ -1636,13 +1743,24 @@ function renderCatalogFilters() {
   });
   degreeSel.value = prevDeg;
 
+  const yearSel = $("catalog-year-filter");
+  const prevYear = yearSel.value;
+  yearSel.innerHTML = `<option value="">${escapeHtml(t("catalog.yearPlaceholder"))}</option>`;
+  for (let y = 1; y <= 6; y++) {
+    const opt = document.createElement("option");
+    opt.value = String(y);
+    opt.textContent = t("catalog.yearOption", { year: y });
+    yearSel.appendChild(opt);
+  }
+  yearSel.value = prevYear;
+
   const langSel = $("catalog-lang-filter");
   const prevLang = langSel.value;
-  langSel.innerHTML = `<option value="">Todos los idiomas</option>`;
+  langSel.innerHTML = `<option value="">${escapeHtml(t("catalog.langPlaceholder"))}</option>`;
   state.languages.forEach((l) => {
     const opt = document.createElement("option");
     opt.value = String(l.code);
-    opt.textContent = `${l.name} (${l.code})`;
+    opt.textContent = `${translateCatalogLang(l.code, l.name)} (${l.code})`;
     langSel.appendChild(opt);
   });
   langSel.value = prevLang;
@@ -1686,7 +1804,7 @@ function renderCatalogTable() {
 
   if (list.length === 0) {
     tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center; padding: 28px;">
-      No se encontraron asignaturas con ese código, nombre o filtro.
+      ${escapeHtml(t("catalog.noResults"))}
     </td></tr>`;
     return;
   }
@@ -1697,13 +1815,14 @@ function renderCatalogTable() {
 
   for (const s of visible) {
     const tr = document.createElement("tr");
+    const langLabel = translateCatalogLang(s.language_code, s.language_name);
     tr.innerHTML = `
       <td><input type="checkbox" class="enroll-check" ${s.is_enrolled ? "checked" : ""} /></td>
-      <td><strong>${s.name}</strong></td>
-      <td class="muted">${s.degree}</td>
-      <td>${s.year_level}º</td>
-      <td><code>${s.code}</code></td>
-      <td><span class="badge">${s.language_name}</span></td>
+      <td><strong>${escapeHtml(s.name)}</strong></td>
+      <td class="muted">${escapeHtml(s.degree)}</td>
+      <td>${escapeHtml(t("files.yearOrdinal", { year: s.year_level }))}</td>
+      <td><code>${escapeHtml(s.code)}</code></td>
+      <td><span class="badge">${escapeHtml(langLabel)}</span></td>
     `;
 
     tr.querySelector(".enroll-check").addEventListener("change", async (e) => {
@@ -1711,7 +1830,7 @@ function renderCatalogTable() {
         await invoke("set_subject_enrolled", { id: s.id, enrolled: e.target.checked });
         await refreshAllData();
       } catch (err) {
-        showToast(`Error actualizando asignatura: ${err}`, "error");
+        showToast(t("catalog.updateError", { err }), "error");
       }
     });
 
@@ -1721,7 +1840,7 @@ function renderCatalogTable() {
   if (list.length > MAX_VISIBLE) {
     const infoTr = document.createElement("tr");
     infoTr.innerHTML = `<td colspan="6" class="muted" style="text-align:center; padding: 14px;">
-      Mostrando ${MAX_VISIBLE} de ${list.length.toLocaleString("es-ES")} asignaturas. Usa el buscador o los filtros de carrera/curso para acotar los resultados.
+      ${escapeHtml(t("catalog.truncatedInfo", { visible: MAX_VISIBLE, total: list.length.toLocaleString(getLocale()) }))}
     </td>`;
     frag.appendChild(infoTr);
   }
@@ -1742,8 +1861,8 @@ function syncAutostartDependentControls() {
 
 function updateMailSettingsPreview() {
   const rawUser = ($("set-username").value || "").trim();
-  const localPart = rawUser.split("@")[0].trim() || "usuario";
-  const domain = $("set-mail-domain").value || "e.unavarra.es";
+  const localPart = rawUser.split("@")[0].trim() || t("onboarding.userFallback");
+  const domain = detectMailDomain(rawUser);
   const first = ($("set-mail-first-name").value || "").trim();
   const last = ($("set-mail-last-name").value || "").trim();
   const fullName = `${first} ${last}`.trim();
@@ -1752,6 +1871,64 @@ function updateMailSettingsPreview() {
 }
 
 // --- Settings ---
+let settingsSaveTimer = null;
+
+function buildSettingsPayloadFromForm() {
+  const username = $("set-username").value.trim();
+  const autostartOn = $("set-autostart").checked;
+  return {
+    username,
+    academic_year: state.settings?.academic_year || 2026,
+    keep_session: $("set-keep-session").checked,
+    autostart: autostartOn,
+    autostart_minimized: autostartOn && $("set-autostart-minimized").checked,
+    minimize_to_tray: $("set-tray").checked,
+    notifications: $("set-notifications").checked,
+    theme: $("set-theme").value,
+    ui_language: $("set-language").value,
+    download_dir: $("set-download-dir").value.trim() || null,
+    mail_first_name: $("set-mail-first-name").value.trim(),
+    mail_last_name: $("set-mail-last-name").value.trim(),
+    mail_domain: detectMailDomain(username),
+    mail_signature_enabled: $("set-mail-signature-enabled").checked,
+    mail_signature: $("set-mail-signature").value.trimEnd(),
+  };
+}
+
+async function persistSettings({ newPassword = null, showPasswordToast = false } = {}) {
+  if (!state.settings) return;
+  if (settingsSaveTimer) {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = null;
+  }
+  try {
+    const updated = await invoke("save_settings", {
+      settings: buildSettingsPayloadFromForm(),
+      newPassword: newPassword || null,
+    });
+    state.settings = updated;
+    updateMailSettingsPreview();
+    invoke("mail_get_account_info")
+      .then((info) => {
+        state.mail.account = info;
+      })
+      .catch(() => {});
+    if (showPasswordToast) {
+      showToast(t("settings.passwordUpdatedToast"), "success");
+    }
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+function scheduleSettingsAutoSave() {
+  if (settingsSaveTimer) clearTimeout(settingsSaveTimer);
+  settingsSaveTimer = setTimeout(() => {
+    settingsSaveTimer = null;
+    persistSettings();
+  }, 450);
+}
+
 function populateSettingsForm() {
   const s = state.settings;
   if (!s) return;
@@ -1760,7 +1937,6 @@ function populateSettingsForm() {
   $("set-download-dir").value = s.download_dir || "";
   $("set-mail-first-name").value = s.mail_first_name || "";
   $("set-mail-last-name").value = s.mail_last_name || "";
-  $("set-mail-domain").value = s.mail_domain === "unavarra.es" ? "unavarra.es" : "e.unavarra.es";
   $("set-mail-signature-enabled").checked = Boolean(s.mail_signature_enabled);
   $("set-mail-signature").value = s.mail_signature || "";
   $("set-keep-session").checked = s.keep_session;
@@ -1768,6 +1944,7 @@ function populateSettingsForm() {
   $("set-autostart-minimized").checked = s.autostart_minimized ?? true;
   $("set-tray").checked = s.minimize_to_tray;
   $("set-notifications").checked = s.notifications;
+  $("set-language").value = window.I18N.normalizeLang(s.ui_language || window.I18N.getLang());
   $("set-theme").value = s.theme || "system";
   syncAutostartDependentControls();
   syncMailSignatureControls();
@@ -1784,6 +1961,13 @@ function syncMailSignatureControls() {
 
 // --- Events ---
 function bindEvents() {
+  // First-time login language picker
+  document.querySelectorAll("#login-lang-picker .lang-seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      applyLanguage(btn.dataset.lang, { syncBackend: true });
+    });
+  });
+
   // Login
   $("login-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1791,7 +1975,7 @@ function bindEvents() {
     errBox.classList.add("hidden");
     const btn = $("login-submit");
     btn.disabled = true;
-    btn.textContent = "Iniciando sesión...";
+    btn.textContent = t("login.submitting");
 
     try {
       await invoke("login", {
@@ -1799,6 +1983,7 @@ function bindEvents() {
         password: $("login-password").value,
         keepSession: true,
         verifyConnection: true,
+        uiLanguage: window.I18N.getLang(),
       });
       $("login-password").value = "";
       await enterApp();
@@ -1807,7 +1992,7 @@ function bindEvents() {
       errBox.classList.remove("hidden");
     } finally {
       btn.disabled = false;
-      btn.textContent = "Iniciar sesión";
+      btn.textContent = t("login.submit");
     }
   });
 
@@ -1924,18 +2109,18 @@ function bindEvents() {
       const selectedText = hasSel ? target.value.slice(target.selectionStart, target.selectionEnd) : "";
       showContextMenu(e.clientX, e.clientY, [
         {
-          label: "Copiar",
+          label: t("common.copy"),
           icon: "copy",
           disabled: !hasSel,
-          action: () => copyTextToClipboard(selectedText, "Texto copiado"),
+          action: () => copyTextToClipboard(selectedText, t("common.copiedText")),
         },
         {
-          label: "Cortar",
+          label: t("common.cut"),
           icon: "copy",
           disabled: !hasSel || target.readOnly || target.disabled,
           action: () => {
             if (!hasSel) return;
-            copyTextToClipboard(selectedText, "Texto cortado");
+            copyTextToClipboard(selectedText, t("common.cutText"));
             const start = target.selectionStart;
             const end = target.selectionEnd;
             target.value = target.value.slice(0, start) + target.value.slice(end);
@@ -1944,7 +2129,7 @@ function bindEvents() {
           },
         },
         {
-          label: "Pegar",
+          label: t("common.paste"),
           icon: "fileText",
           disabled: target.readOnly || target.disabled,
           action: async () => {
@@ -1957,13 +2142,13 @@ function bindEvents() {
               target.setSelectionRange(pos, pos);
               target.dispatchEvent(new Event("input", { bubbles: true }));
             } catch (_) {
-              showToast("No se pudo leer el portapapeles", "error");
+              showToast(t("common.clipboardReadError"), "error");
             }
           },
         },
         { type: "separator" },
         {
-          label: "Seleccionar todo",
+          label: t("common.selectAll"),
           icon: "checkSquare",
           action: () => {
             target.focus();
@@ -1978,9 +2163,9 @@ function bindEvents() {
     if (sel.trim()) {
       showContextMenu(e.clientX, e.clientY, [
         {
-          label: "Copiar selección",
+          label: t("common.copySelection"),
           icon: "copy",
-          action: () => copyTextToClipboard(sel, "Texto copiado"),
+          action: () => copyTextToClipboard(sel, t("common.copiedText")),
         },
       ]);
       return;
@@ -2017,66 +2202,101 @@ function bindEvents() {
     (id) => $(id).addEventListener("input", renderCatalogTable)
   );
 
-  // Settings
+  // Password expired / changed modal
+  $("btn-reauth-logout").addEventListener("click", () => {
+    $("password-expired-modal").classList.add("hidden");
+    $("btn-logout").click();
+  });
+
+  $("password-expired-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errBox = $("reauth-error");
+    errBox.classList.add("hidden");
+    const submitBtn = $("btn-reauth-submit");
+    const newPassword = $("reauth-password").value;
+    submitBtn.disabled = true;
+    submitBtn.textContent = t("auth.verifyingBtn");
+
+    try {
+      await invoke("update_session_password", { password: newPassword });
+      $("reauth-password").value = "";
+      $("password-expired-modal").classList.add("hidden");
+      showToast(t("settings.passwordUpdatedToast"), "success");
+      if (state.activeSubject) {
+        loadDirectory(state.currentRelPath, { recordHistory: false });
+      }
+      startInitialMailFullSync();
+    } catch (err) {
+      errBox.textContent = String(err);
+      errBox.classList.remove("hidden");
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = t("auth.updatePasswordBtn");
+    }
+  });
+
+  // Settings (auto-save without needing a Save button)
   $("btn-pick-download-dir").addEventListener("click", async () => {
     const folder = await invoke("pick_download_folder");
-    if (folder) $("set-download-dir").value = folder;
-  });
-
-  $("set-autostart").addEventListener("change", syncAutostartDependentControls);
-  ["set-username", "set-mail-first-name", "set-mail-last-name", "set-mail-domain"].forEach((id) => {
-    $(id).addEventListener("input", updateMailSettingsPreview);
-    $(id).addEventListener("change", updateMailSettingsPreview);
-  });
-
-  $("set-mail-signature-enabled").addEventListener("change", syncMailSignatureControls);
-
-  $("btn-save-settings").addEventListener("click", async () => {
-    try {
-      const autostartOn = $("set-autostart").checked;
-      const updated = await invoke("save_settings", {
-        settings: {
-          username: $("set-username").value.trim(),
-          academic_year: state.settings?.academic_year || 2026,
-          keep_session: $("set-keep-session").checked,
-          autostart: autostartOn,
-          autostart_minimized: autostartOn && $("set-autostart-minimized").checked,
-          minimize_to_tray: $("set-tray").checked,
-          notifications: $("set-notifications").checked,
-          theme: $("set-theme").value,
-          download_dir: $("set-download-dir").value.trim() || null,
-          mail_first_name: $("set-mail-first-name").value.trim(),
-          mail_last_name: $("set-mail-last-name").value.trim(),
-          mail_domain: $("set-mail-domain").value,
-          mail_signature_enabled: $("set-mail-signature-enabled").checked,
-          mail_signature: $("set-mail-signature").value.trimEnd(),
-        },
-        newPassword: $("set-new-password").value || null,
-      });
-      state.settings = updated;
-      applyTheme(updated.theme);
-      $("set-new-password").value = "";
-      updateMailSettingsPreview();
-      invoke("mail_get_account_info")
-        .then((info) => {
-          state.mail.account = info;
-        })
-        .catch(() => {});
-      showToast("Ajustes guardados correctamente", "success");
-    } catch (err) {
-      showToast(String(err), "error");
+    if (folder) {
+      $("set-download-dir").value = folder;
+      persistSettings();
     }
+  });
+
+  $("set-autostart").addEventListener("change", () => {
+    syncAutostartDependentControls();
+    persistSettings();
+  });
+  $("set-autostart-minimized").addEventListener("change", () => persistSettings());
+  $("set-keep-session").addEventListener("change", () => persistSettings());
+  $("set-tray").addEventListener("change", () => persistSettings());
+  $("set-notifications").addEventListener("change", () => persistSettings());
+
+  $("set-mail-signature-enabled").addEventListener("change", () => {
+    syncMailSignatureControls();
+    persistSettings();
+  });
+
+  ["set-username", "set-mail-first-name", "set-mail-last-name"].forEach((id) => {
+    $(id).addEventListener("input", () => {
+      updateMailSettingsPreview();
+      scheduleSettingsAutoSave();
+    });
+    $(id).addEventListener("change", () => {
+      updateMailSettingsPreview();
+      persistSettings();
+    });
+  });
+
+  ["set-download-dir", "set-mail-signature"].forEach((id) => {
+    $(id).addEventListener("input", scheduleSettingsAutoSave);
+    $(id).addEventListener("change", () => persistSettings());
+  });
+
+  $("set-new-password").addEventListener("change", () => {
+    const pw = $("set-new-password").value;
+    if (pw) {
+      $("set-new-password").value = "";
+      persistSettings({ newPassword: pw, showPasswordToast: true });
+    }
+  });
+
+  $("set-language").addEventListener("change", () => {
+    applyLanguage($("set-language").value, { syncBackend: true });
+    persistSettings();
   });
 
   $("set-theme").addEventListener("change", () => {
     applyTheme($("set-theme").value);
+    persistSettings();
   });
 
   // Test notification button
   const testNotif = async () => {
     try {
       await invoke("send_test_notification");
-      showToast("Notificación enviada", "success");
+      showToast(t("settings.notifSentToast"), "success");
     } catch (err) {
       showToast(String(err), "error");
     }
@@ -2088,9 +2308,9 @@ function bindEvents() {
       const status = await invoke("check_for_updates");
       renderUpdateStatus(status);
       if (status.state === "ready") {
-        showToast(`Actualización v${status.available_version} descargada y lista para el próximo reinicio`, "success");
+        showToast(t("settings.toastUpdateReady", { version: status.available_version }), "success");
       } else if (status.state === "up_to_date") {
-        showToast("Ya tienes la última versión instalada", "success");
+        showToast(t("settings.toastUpToDate"), "success");
       }
     } catch (err) {
       showToast(String(err), "error");
@@ -2142,16 +2362,16 @@ function formatMailShortDate(raw, ts) {
     d.getMonth() === now.getMonth() &&
     d.getDate() === now.getDate();
   if (sameDay) {
-    return d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+    return d.toLocaleTimeString(getLocale(), { hour: "2-digit", minute: "2-digit" });
   }
   if (d.getFullYear() === now.getFullYear()) {
-    return d.toLocaleDateString("es-ES", { day: "2-digit", month: "short" });
+    return d.toLocaleDateString(getLocale(), { day: "2-digit", month: "short" });
   }
-  return d.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", year: "2-digit" });
+  return d.toLocaleDateString(getLocale(), { day: "2-digit", month: "2-digit", year: "2-digit" });
 }
 
 function extractDisplaySender(fromAddr) {
-  if (!fromAddr) return "(Desconocido)";
+  if (!fromAddr) return t("mail.unknownSender");
   const match = fromAddr.match(/^(.+?)\s*<[^>]+>$/);
   if (match && match[1].trim()) {
     return match[1].trim().replace(/^["']|["']$/g, "");
@@ -2168,21 +2388,21 @@ function extractEmailAddress(addrStr) {
 function getFolderDisplay(folder) {
   const lower = folder.name.toLowerCase();
   const attrs = (folder.attributes || "").toLowerCase();
-  if (lower === "inbox") return { icon: svgIcon("inbox", 15), label: "Bandeja de entrada" };
+  if (lower === "inbox") return { icon: svgIcon("inbox", 15), label: t("mail.folderInbox") };
   if (attrs.includes("sent") || lower.includes("sent") || lower.includes("enviado")) {
-    return { icon: svgIcon("send", 15), label: "Enviados" };
+    return { icon: svgIcon("send", 15), label: t("mail.folderSent") };
   }
   if (attrs.includes("drafts") || lower.includes("draft") || lower.includes("borrador")) {
-    return { icon: svgIcon("draft", 15), label: "Borradores" };
+    return { icon: svgIcon("draft", 15), label: t("mail.folderDrafts") };
   }
   if (attrs.includes("junk") || lower.includes("spam") || lower.includes("junk")) {
-    return { icon: svgIcon("spam", 15), label: "Spam" };
+    return { icon: svgIcon("spam", 15), label: t("mail.folderSpam") };
   }
   if (attrs.includes("trash") || lower.includes("trash") || lower.includes("papelera") || lower.includes("deleted")) {
-    return { icon: svgIcon("trash", 15), label: "Papelera" };
+    return { icon: svgIcon("trash", 15), label: t("mail.folderTrash") };
   }
   if (attrs.includes("archive") || lower.includes("archiv")) {
-    return { icon: svgIcon("archive", 15), label: "Archivo" };
+    return { icon: svgIcon("archive", 15), label: t("mail.folderArchive") };
   }
   return { icon: svgIcon("folder", 15), label: folder.name };
 }
@@ -2244,15 +2464,18 @@ function initMailSyncListener() {
       state.mail.fullSyncing = Boolean(p.active);
 
       if (p.active) {
-        const folderLabel = p.folder || "correo";
+        const folderLabel = p.folder || t("rail.mail").toLowerCase();
         const progressDetail =
           p.folder_missing > 0
             ? ` (${p.folder_downloaded}/${p.folder_missing})`
             : p.folders_total > 1
-              ? ` (carpeta ${Math.min(p.folders_done + 1, p.folders_total)}/${p.folders_total})`
+              ? t("mail.syncFolderProgress", {
+                  current: Math.min(p.folders_done + 1, p.folders_total),
+                  total: p.folders_total,
+                })
               : "";
         if (state.mail.initialized) {
-          setMailStatus(`Descargando correos de ${folderLabel}${progressDetail}...`);
+          setMailStatus(t("mail.syncingFolder", { folder: folderLabel, detail: progressDetail }));
           await loadMailFolders(false);
           if (p.folder && p.folder === state.mail.activeFolder) {
             await loadMailMessages(state.mail.activeFolder, false);
@@ -2299,37 +2522,27 @@ function ensureMailProfileConfigured() {
     const form = $("mail-onboarding-form");
     const firstInput = $("onboard-first-name");
     const lastInput = $("onboard-last-name");
-    const roleRadios = Array.from(form.querySelectorAll('input[name="onboard-role"]'));
     const previewEl = $("onboard-mail-preview");
     const saveBtn = $("btn-onboard-save");
 
-    const getSelectedDomain = () => {
-      const checked = roleRadios.find((r) => r.checked);
-      return checked ? checked.value : "e.unavarra.es";
-    };
+    const detectedDomain = detectMailDomain(state.settings?.username || "");
 
     const updateOnboardPreview = () => {
       const rawUser = (state.settings?.username || "").trim();
-      const localPart = rawUser.split("@")[0].trim() || "usuario";
-      const domain = getSelectedDomain();
+      const localPart = rawUser.split("@")[0].trim() || t("onboarding.userFallback");
       const f = firstInput.value.trim();
       const l = lastInput.value.trim();
       const fullName = `${f} ${l}`.trim();
-      const email = `${localPart}@${domain}`;
+      const email = `${localPart}@${detectedDomain}`;
       previewEl.textContent = fullName ? `${fullName} <${email}>` : email;
     };
 
     firstInput.value = first;
     lastInput.value = last;
-    const initialDomain = state.settings?.mail_domain === "unavarra.es" ? "unavarra.es" : "e.unavarra.es";
-    roleRadios.forEach((r) => {
-      r.checked = r.value === initialDomain;
-    });
     updateOnboardPreview();
 
     firstInput.addEventListener("input", updateOnboardPreview);
     lastInput.addEventListener("input", updateOnboardPreview);
-    roleRadios.forEach((r) => r.addEventListener("change", updateOnboardPreview));
 
     modal.classList.remove("hidden");
     firstInput.focus();
@@ -2337,7 +2550,6 @@ function ensureMailProfileConfigured() {
     const cleanup = () => {
       firstInput.removeEventListener("input", updateOnboardPreview);
       lastInput.removeEventListener("input", updateOnboardPreview);
-      roleRadios.forEach((r) => r.removeEventListener("change", updateOnboardPreview));
       form.removeEventListener("submit", onSubmit);
     };
 
@@ -2345,25 +2557,23 @@ function ensureMailProfileConfigured() {
       e.preventDefault();
       const newFirst = firstInput.value.trim();
       const newLast = lastInput.value.trim();
-      const newDomain = getSelectedDomain();
       if (!newFirst || !newLast) return;
 
       saveBtn.disabled = true;
-      saveBtn.textContent = "Guardando...";
+      saveBtn.textContent = t("onboarding.saving");
       try {
         const updated = await invoke("save_settings", {
           settings: {
             ...state.settings,
             mail_first_name: newFirst,
             mail_last_name: newLast,
-            mail_domain: newDomain,
+            mail_domain: detectedDomain,
           },
           newPassword: null,
         });
         state.settings = updated;
         $("set-mail-first-name").value = updated.mail_first_name || "";
         $("set-mail-last-name").value = updated.mail_last_name || "";
-        $("set-mail-domain").value = updated.mail_domain === "unavarra.es" ? "unavarra.es" : "e.unavarra.es";
         updateMailSettingsPreview();
         modal.classList.add("hidden");
         cleanup();
@@ -2372,7 +2582,7 @@ function ensureMailProfileConfigured() {
         showToast(String(err), "error");
       } finally {
         saveBtn.disabled = false;
-        saveBtn.textContent = "Guardar y entrar al correo";
+        saveBtn.textContent = t("onboarding.saveAndEnter");
       }
     };
 
@@ -2389,7 +2599,7 @@ async function initMailView() {
     const info = await invoke("mail_get_account_info");
     state.mail.account = info;
   } catch (err) {
-    showToast(`No se pudo cargar la cuenta de correo: ${err}`, "error");
+    showToast(t("mail.toastLoadAccountError", { err }), "error");
   }
 
   // Load all cached folders & messages immediately from SQLite
@@ -2454,7 +2664,7 @@ function renderMailFolders() {
   container.innerHTML = "";
 
   if (!state.mail.folders.length) {
-    container.innerHTML = `<div class="muted" style="padding: 12px; text-align: center;">Sin carpetas sincronizadas</div>`;
+    container.innerHTML = `<div class="muted" style="padding: 12px; text-align: center;">${escapeHtml(t("mail.noSyncedFolders"))}</div>`;
     return;
   }
 
@@ -2475,7 +2685,7 @@ function renderMailFolders() {
       const systemFolder = isSystemMailFolder(folder);
       const items = [
         {
-          label: "Actualizar carpeta",
+          label: t("mail.ctxRefreshFolder"),
           icon: "refresh",
           action: async () => {
             if (state.mail.activeFolder !== folder.name) {
@@ -2486,13 +2696,13 @@ function renderMailFolders() {
           },
         },
         {
-          label: "Marcar todo como leído",
+          label: t("mail.ctxMarkAllRead"),
           icon: "mailOpen",
           action: () => markFolderAllRead(folder.name),
         },
         { type: "separator" },
         {
-          label: "Nueva carpeta...",
+          label: t("mail.ctxNewFolder"),
           icon: "folderPlus",
           action: () => promptCreateMailFolder(),
         },
@@ -2500,12 +2710,12 @@ function renderMailFolders() {
       if (!systemFolder) {
         items.push(
           {
-            label: "Renombrar carpeta...",
+            label: t("mail.ctxRenameFolder"),
             icon: "edit",
             action: () => promptRenameMailFolder(folder),
           },
           {
-            label: "Eliminar carpeta",
+            label: t("mail.ctxDeleteFolder"),
             icon: "trash",
             danger: true,
             action: () => promptDeleteMailFolder(folder),
@@ -2561,7 +2771,7 @@ async function loadMailMessages(folder, refresh) {
   const syncBtn = $("btn-mail-sync");
   if (refresh) {
     syncBtn.disabled = true;
-    setMailStatus("Sincronizando correos con imap.unavarra.es...");
+    setMailStatus(t("mail.syncingImap"));
   }
 
   try {
@@ -2644,10 +2854,13 @@ function updateMailSelectionUI() {
   }
 
   if (totalSelected > 0) {
-    labelEl.textContent = `${totalSelected} seleccionado${totalSelected === 1 ? "" : "s"}`;
+    labelEl.textContent =
+      totalSelected === 1
+        ? t("mail.selectedCountOne", { count: totalSelected })
+        : t("mail.selectedCountMany", { count: totalSelected });
     clearBtn.classList.remove("hidden");
   } else {
-    labelEl.textContent = "Seleccionar todos";
+    labelEl.textContent = t("mail.selectAll");
     clearBtn.classList.add("hidden");
   }
 }
@@ -2700,11 +2913,11 @@ function renderMailLoadMoreFooter(visibleTotal = null, renderedCount = null) {
   footer.className = "mail-load-more-footer";
 
   if (state.mail.fullSyncing) {
-    footer.innerHTML = `<span class="mail-load-more-info">Sincronizando todos los correos... (${totalShown} cargados)</span>`;
+    footer.innerHTML = `<span class="mail-load-more-info">${escapeHtml(t("mail.syncAllFooter", { count: totalShown }))}</span>`;
   } else if (currentlyRendered < totalShown) {
-    footer.innerHTML = `<span class="mail-load-more-info">Mostrando ${currentlyRendered} de ${totalShown} correos — sigue bajando para ver el resto</span>`;
+    footer.innerHTML = `<span class="mail-load-more-info">${escapeHtml(t("mail.showingPartialFooter", { shown: currentlyRendered, total: totalShown }))}</span>`;
   } else if (totalShown > 0) {
-    footer.innerHTML = `<span class="mail-load-more-info">Mostrando todos los correos (${totalShown})</span>`;
+    footer.innerHTML = `<span class="mail-load-more-info">${escapeHtml(t("mail.showingAllFooter", { total: totalShown }))}</span>`;
   }
 
   listEl.appendChild(footer);
@@ -2729,7 +2942,7 @@ function createMailItemNode(m, filtered) {
 
   el.innerHTML = `
     <div class="mail-item-check-wrap">
-      <input type="checkbox" class="mail-item-check" ${isSelected ? "checked" : ""} title="Seleccionar correo" />
+      <input type="checkbox" class="mail-item-check" ${isSelected ? "checked" : ""} title="${escapeHtml(t("mail.selectEmailTitle"))}" />
     </div>
     <div class="mail-item-content">
       <div class="mail-item-top">
@@ -2737,10 +2950,10 @@ function createMailItemNode(m, filtered) {
         <span class="mail-item-date">${escapeHtml(shortDate)}</span>
       </div>
       <div class="mail-item-subject-row">
-        <span class="mail-item-subject">${escapeHtml(m.subject || "(Sin asunto)")}</span>
+        <span class="mail-item-subject">${escapeHtml(m.subject || t("mail.noSubject"))}</span>
         <span class="mail-item-icons">
-          ${m.has_attachments ? `<span title="Tiene adjuntos">${svgIcon("paperclip", 13)}</span>` : ""}
-          ${m.is_flagged ? `<span class="flagged" title="Destacado">${svgIcon("starFilled", 13)}</span>` : ""}
+          ${m.has_attachments ? `<span title="${escapeHtml(t("mail.hasAttachmentsTitle"))}">${svgIcon("paperclip", 13)}</span>` : ""}
+          ${m.is_flagged ? `<span class="flagged" title="${escapeHtml(t("mail.flaggedTitle"))}">${svgIcon("starFilled", 13)}</span>` : ""}
         </span>
       </div>
       ${m.snippet ? `<div class="mail-item-snippet">${escapeHtml(m.snippet)}</div>` : ""}
@@ -2809,7 +3022,7 @@ function renderMailMessages() {
   updateMailSelectionUI();
 
   if (filtered.length === 0) {
-    container.innerHTML = `<div class="muted" style="padding: 20px; text-align: center;">No hay correos que mostrar.</div>`;
+    container.innerHTML = `<div class="muted" style="padding: 20px; text-align: center;">${escapeHtml(t("mail.emptyList"))}</div>`;
     return;
   }
 
@@ -2865,7 +3078,7 @@ function showMailItemContextMenu(e, clickedMsg, targets) {
     moveSubmenu.push({ type: "separator" });
   }
   moveSubmenu.push({
-    label: "Nueva carpeta...",
+    label: t("mail.ctxNewFolder"),
     icon: "folderPlus",
     action: async () => {
       const created = await promptCreateMailFolder();
@@ -2880,7 +3093,7 @@ function showMailItemContextMenu(e, clickedMsg, targets) {
   if (count === 1) {
     items.push(
       {
-        label: "Responder",
+        label: t("mail.reply"),
         icon: "reply",
         action: async () => {
           await openMailMessage(clickedMsg);
@@ -2888,7 +3101,7 @@ function showMailItemContextMenu(e, clickedMsg, targets) {
         },
       },
       {
-        label: "Responder a todos",
+        label: t("mail.replyAllTitle"),
         icon: "replyAll",
         action: async () => {
           await openMailMessage(clickedMsg);
@@ -2896,7 +3109,7 @@ function showMailItemContextMenu(e, clickedMsg, targets) {
         },
       },
       {
-        label: "Reenviar",
+        label: t("mail.forward"),
         icon: "forward",
         action: async () => {
           await openMailMessage(clickedMsg);
@@ -2909,28 +3122,28 @@ function showMailItemContextMenu(e, clickedMsg, targets) {
 
   if (anyUnread) {
     items.push({
-      label: `Marcar como leído${suffix}`,
+      label: t("mail.ctxMarkRead", { suffix }),
       icon: "mailOpen",
       action: () => setMailFlagsForUids(uids, true, null),
     });
   }
   if (anyRead) {
     items.push({
-      label: `Marcar como no leído${suffix}`,
+      label: t("mail.ctxMarkUnread", { suffix }),
       icon: "mail",
       action: () => setMailFlagsForUids(uids, false, null),
     });
   }
   if (anyUnflagged) {
     items.push({
-      label: `Destacar${suffix}`,
+      label: t("mail.ctxFlag", { suffix }),
       icon: "star",
       action: () => setMailFlagsForUids(uids, null, true),
     });
   }
   if (anyFlagged) {
     items.push({
-      label: `Quitar destacado${suffix}`,
+      label: t("mail.ctxUnflag", { suffix }),
       icon: "starFilled",
       action: () => setMailFlagsForUids(uids, null, false),
     });
@@ -2939,30 +3152,30 @@ function showMailItemContextMenu(e, clickedMsg, targets) {
   items.push(
     { type: "separator" },
     {
-      label: `Mover a carpeta${suffix}`,
+      label: t("mail.ctxMoveToFolder", { suffix }),
       icon: "folderMove",
       submenu: moveSubmenu,
     },
     {
-      label: "Crear carpeta...",
+      label: t("mail.ctxCreateFolder"),
       icon: "folderPlus",
       action: () => promptCreateMailFolder(),
     },
     { type: "separator" },
     {
-      label: "Seleccionar todos",
+      label: t("mail.selectAll"),
       icon: "checkSquare",
       action: () => selectAllVisibleMail(),
     },
     {
-      label: inTrash ? `Eliminar definitivamente${suffix}` : `Eliminar${suffix}`,
+      label: inTrash ? t("mail.ctxDeletePermanent", { suffix }) : t("mail.ctxDelete", { suffix }),
       icon: "trash",
       danger: true,
       action: () => deleteMailUids(uids, inTrash),
     }
   );
 
-  const header = count > 1 ? `${count} correos seleccionados` : clickedMsg.subject || "(Sin asunto)";
+  const header = count > 1 ? t("mail.ctxSelectedHeader", { count }) : clickedMsg.subject || t("mail.noSubject");
   openCustomContextMenu(e, items, header);
 }
 
@@ -3022,12 +3235,12 @@ async function deleteMailUids(uids, permanent = false) {
   const folder = state.mail.activeFolder;
   if (permanent) {
     const ok = await openPromptModal({
-      title: "Eliminar definitivamente",
+      title: t("mail.confirmDeletePermanentTitle"),
       message:
         uids.length === 1
-          ? "¿Seguro que quieres eliminar este correo permanentemente? Esta acción no se puede deshacer."
-          : `¿Seguro que quieres eliminar estos ${uids.length} correos permanentemente? Esta acción no se puede deshacer.`,
-      confirmText: "Eliminar",
+          ? t("mail.confirmDeletePermanentOne")
+          : t("mail.confirmDeletePermanentMany", { count: uids.length }),
+      confirmText: t("mail.confirmDeleteBtn"),
       danger: true,
       inputMode: false,
     });
@@ -3073,7 +3286,7 @@ async function deleteMailUids(uids, permanent = false) {
 
     renderMailMessages();
     showToast(
-      uids.length === 1 ? "Correo eliminado" : `${uids.length} correos eliminados`,
+      uids.length === 1 ? t("mail.toastDeletedOne") : t("mail.toastDeletedMany", { count: uids.length }),
       "success"
     );
   } catch (err) {
@@ -3131,8 +3344,8 @@ async function moveMailUids(uids, targetFolder) {
     const targetLabel = dstObj ? getFolderDisplay(dstObj).label : targetFolder;
     showToast(
       uids.length === 1
-        ? `Correo movido a ${targetLabel}`
-        : `${uids.length} correos movidos a ${targetLabel}`,
+        ? t("mail.toastMovedOne", { folder: targetLabel })
+        : t("mail.toastMovedMany", { count: uids.length, folder: targetLabel }),
       "success"
     );
   } catch (err) {
@@ -3142,21 +3355,21 @@ async function moveMailUids(uids, targetFolder) {
 
 async function promptCreateMailFolder() {
   const name = await openPromptModal({
-    title: "Nueva carpeta de correo",
-    label: "Nombre de la carpeta",
-    placeholder: "Ej: Universidad, Proyectos...",
-    confirmText: "Crear carpeta",
+    title: t("mail.promptCreateFolderTitle"),
+    label: t("mail.promptCreateFolderLabel"),
+    placeholder: t("mail.promptCreateFolderPlaceholder"),
+    confirmText: t("mail.promptCreateFolderConfirm"),
     inputMode: true,
   });
   if (!name) return null;
 
   try {
-    setMailStatus(`Creando carpeta '${name}'...`);
+    setMailStatus(t("mail.statusCreatingFolder", { name }));
     const folders = await invoke("mail_create_folder", { folderName: name });
     state.mail.folders = folders;
     renderMailFolders();
     setMailStatus("");
-    showToast(`Carpeta '${name}' creada`, "success");
+    showToast(t("mail.toastFolderCreated", { name }), "success");
     return name;
   } catch (err) {
     setMailStatus("");
@@ -3167,16 +3380,16 @@ async function promptCreateMailFolder() {
 
 async function promptRenameMailFolder(folder) {
   const newName = await openPromptModal({
-    title: "Renombrar carpeta",
-    label: "Nuevo nombre",
+    title: t("mail.promptRenameFolderTitle"),
+    label: t("mail.promptRenameFolderLabel"),
     defaultValue: folder.name,
-    confirmText: "Renombrar",
+    confirmText: t("mail.promptRenameFolderConfirm"),
     inputMode: true,
   });
   if (!newName || newName === folder.name) return;
 
   try {
-    setMailStatus(`Renombrando carpeta '${folder.name}'...`);
+    setMailStatus(t("mail.statusRenamingFolder", { name: folder.name }));
     const folders = await invoke("mail_rename_folder", {
       oldName: folder.name,
       newName,
@@ -3188,7 +3401,7 @@ async function promptRenameMailFolder(folder) {
     }
     renderMailFolders();
     setMailStatus("");
-    showToast(`Carpeta renombrada a '${newName}'`, "success");
+    showToast(t("mail.toastFolderRenamed", { name: newName }), "success");
   } catch (err) {
     setMailStatus("");
     showToast(String(err), "error");
@@ -3197,16 +3410,16 @@ async function promptRenameMailFolder(folder) {
 
 async function promptDeleteMailFolder(folder) {
   const ok = await openPromptModal({
-    title: "Eliminar carpeta",
-    message: `¿Seguro que quieres eliminar la carpeta '${folder.name}' y su contenido del servidor? Esta acción no se puede deshacer.`,
-    confirmText: "Eliminar carpeta",
+    title: t("mail.promptDeleteFolderTitle"),
+    message: t("mail.promptDeleteFolderMsg", { name: folder.name }),
+    confirmText: t("mail.promptDeleteFolderConfirm"),
     danger: true,
     inputMode: false,
   });
   if (!ok) return;
 
   try {
-    setMailStatus(`Eliminando carpeta '${folder.name}'...`);
+    setMailStatus(t("mail.statusDeletingFolder", { name: folder.name }));
     const folders = await invoke("mail_delete_folder", { folderName: folder.name });
     state.mail.folders = folders;
     renderMailFolders();
@@ -3214,7 +3427,7 @@ async function promptDeleteMailFolder(folder) {
     if (state.mail.activeFolder === folder.name) {
       await selectMailFolder("INBOX");
     }
-    showToast(`Carpeta '${folder.name}' eliminada`, "success");
+    showToast(t("mail.toastFolderDeleted", { name: folder.name }), "success");
   } catch (err) {
     setMailStatus("");
     showToast(String(err), "error");
@@ -3223,7 +3436,7 @@ async function promptDeleteMailFolder(folder) {
 
 async function markFolderAllRead(folderName) {
   try {
-    setMailStatus("Marcando correos como leídos...");
+    setMailStatus(t("mail.statusMarkingAllRead"));
     await invoke("mail_mark_folder_all_read", { folder: folderName });
     if (state.mail.activeFolder === folderName) {
       for (const m of state.mail.messages) {
@@ -3244,7 +3457,7 @@ async function markFolderAllRead(folderName) {
       }
     }
     setMailStatus("");
-    showToast("Todos los correos marcados como leídos", "success");
+    showToast(t("mail.toastMarkedAllRead"), "success");
   } catch (err) {
     setMailStatus("");
     showToast(String(err), "error");
@@ -3255,7 +3468,7 @@ async function openMailMessage(summary, { recordHistory = true } = {}) {
   $("mail-reader-empty").classList.add("hidden");
   $("mail-reader-content").classList.remove("hidden");
 
-  $("mail-detail-subject").textContent = summary.subject || "(Sin asunto)";
+  $("mail-detail-subject").textContent = summary.subject || t("mail.noSubject");
   $("mail-detail-from").textContent = summary.from_addr || "—";
   $("mail-detail-to").textContent = summary.to_addr || "—";
   if (summary.cc_addr) {
@@ -3266,7 +3479,7 @@ async function openMailMessage(summary, { recordHistory = true } = {}) {
   }
   $("mail-detail-date").textContent = formatDate(summary.date_raw);
   $("mail-attachments-bar").classList.add("hidden");
-  $("mail-body-container").innerHTML = `<div class="muted" style="padding: 24px;">Cargando mensaje...</div>`;
+  $("mail-body-container").innerHTML = `<div class="muted" style="padding: 24px;">${escapeHtml(t("mail.loadingMessage"))}</div>`;
 
   state.mail.activeMessage = summary;
   if (recordHistory) {
@@ -3316,7 +3529,7 @@ async function openMailMessage(summary, { recordHistory = true } = {}) {
 }
 
 function renderMailDetail(detail) {
-  $("mail-detail-subject").textContent = detail.subject || "(Sin asunto)";
+  $("mail-detail-subject").textContent = detail.subject || t("mail.noSubject");
   $("mail-detail-from").textContent = detail.from_addr || "—";
   $("mail-detail-to").textContent = detail.to_addr || "—";
   if (detail.cc_addr) {
@@ -3328,8 +3541,8 @@ function renderMailDetail(detail) {
   $("mail-detail-date").textContent = formatDate(detail.date_raw);
 
   $("btn-mail-toggle-seen").innerHTML = detail.is_seen
-    ? `${svgIcon("mail", 14)}<span>No leído</span>`
-    : `${svgIcon("mailOpen", 14)}<span>Leído</span>`;
+    ? `${svgIcon("mail", 14)}<span>${escapeHtml(t("mail.markUnread"))}</span>`
+    : `${svgIcon("mailOpen", 14)}<span>${escapeHtml(t("mail.markRead"))}</span>`;
   $("btn-mail-toggle-flag").innerHTML = detail.is_flagged
     ? `<span class="flagged">${svgIcon("starFilled", 14)}</span>`
     : svgIcon("star", 14);
@@ -3343,18 +3556,18 @@ function renderMailDetail(detail) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "mail-attachment-chip";
-      btn.title = `Descargar ${att.filename}`;
+      btn.title = t("mail.downloadAttachmentTitle", { name: att.filename });
       btn.innerHTML = `${svgIcon("paperclip", 13)}<span>${escapeHtml(att.filename)}</span><span class="muted">(${formatSize(att.size)})</span>`;
       btn.addEventListener("click", async () => {
         try {
-          showToast(`Descargando ${att.filename}...`);
+          showToast(t("mail.toastDownloadingAttachment", { name: att.filename }));
           const savedPath = await invoke("mail_download_attachment", {
             folder: detail.folder,
             uid: detail.uid,
             attachmentIndex: att.index,
             saveAs: false,
           });
-          showToast(`Guardado en: ${savedPath}`, "success");
+          showToast(t("mail.toastAttachmentSaved", { path: savedPath }), "success");
         } catch (err) {
           showToast(String(err), "error");
         }
@@ -3399,7 +3612,7 @@ function renderMailDetail(detail) {
           if (href && (/^https?:\/\//i.test(href) || /^mailto:/i.test(href))) {
             items.push(
               {
-                label: "Abrir enlace en el navegador",
+                label: t("mail.ctxOpenLinkBrowser"),
                 icon: "externalLink",
                 action: () =>
                   invoke("open_external_url", { url: href }).catch((err) =>
@@ -3407,9 +3620,9 @@ function renderMailDetail(detail) {
                   ),
               },
               {
-                label: "Copiar enlace",
+                label: t("mail.ctxCopyLink"),
                 icon: "copy",
-                action: () => copyTextToClipboard(href, "Enlace copiado"),
+                action: () => copyTextToClipboard(href, t("mail.toastLinkCopied")),
               }
             );
           }
@@ -3417,9 +3630,9 @@ function renderMailDetail(detail) {
         if (sel.trim()) {
           if (items.length) items.push({ type: "separator" });
           items.push({
-            label: "Copiar selección",
+            label: t("common.copySelection"),
             icon: "copy",
-            action: () => copyTextToClipboard(sel, "Texto copiado"),
+            action: () => copyTextToClipboard(sel, t("common.copiedText")),
           });
         }
         if (items.length) {
@@ -3459,11 +3672,11 @@ function renderMailDetail(detail) {
     pre.textContent = detail.body_text;
     bodyContainer.appendChild(pre);
   } else {
-    bodyContainer.innerHTML = `<div class="muted" style="padding: 24px;">Este correo no contiene cuerpo de texto.</div>`;
+    bodyContainer.innerHTML = `<div class="muted" style="padding: 24px;">${escapeHtml(t("mail.emptyBody"))}</div>`;
   }
 }
 
-function openComposeModal({ title = "Nuevo correo", to = "", cc = "", subject = "", body = "", inReplyTo = null } = {}) {
+function openComposeModal({ title = t("compose.newMail"), to = "", cc = "", subject = "", body = "", inReplyTo = null } = {}) {
   $("compose-title").textContent = title;
   $("compose-from-badge").textContent =
     state.mail.account?.sender_display || state.mail.account?.sender_email || "";
@@ -3503,7 +3716,7 @@ function renderComposeAttachments() {
     const name = fullPath.split(/[\\/]/).pop() || fullPath;
     const tag = document.createElement("span");
     tag.className = "compose-att-tag";
-    tag.innerHTML = `${svgIcon("paperclip", 12)}<span>${escapeHtml(name)}</span><button type="button" title="Quitar">${svgIcon("x", 12)}</button>`;
+    tag.innerHTML = `${svgIcon("paperclip", 12)}<span>${escapeHtml(name)}</span><button type="button" title="${escapeHtml(t("compose.removeAttachmentTitle"))}">${svgIcon("x", 12)}</button>`;
     tag.querySelector("button").addEventListener("click", () => {
       state.mail.composeAttachments.splice(idx, 1);
       renderComposeAttachments();
@@ -3526,12 +3739,12 @@ function bindMailEvents() {
     if (e.target.closest(".mail-folder-item")) return;
     openCustomContextMenu(e, [
       {
-        label: "Nueva carpeta...",
+        label: t("mail.ctxNewFolder"),
         icon: "folderPlus",
         action: () => promptCreateMailFolder(),
       },
       {
-        label: "Sincronizar carpetas",
+        label: t("mail.ctxSyncFolders"),
         icon: "refresh",
         action: () => loadMailFolders(true),
       },
@@ -3567,9 +3780,9 @@ function bindMailEvents() {
     if (!m) return;
     const replyTo = extractEmailAddress(m.from_addr);
     const subj = /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`;
-    const quote = `\n\n--- El ${formatDate(m.date_raw)}, ${m.from_addr} escribió ---\n${m.body_text || ""}`;
+    const quote = `\n\n${t("mail.quoteHeader", { date: formatDate(m.date_raw), from: m.from_addr })}\n${m.body_text || ""}`;
     openComposeModal({
-      title: "Responder",
+      title: t("mail.reply"),
       to: replyTo,
       subject: subj,
       body: quote,
@@ -3587,9 +3800,9 @@ function bindMailEvents() {
       .map((s) => extractEmailAddress(s))
       .filter((addr) => addr && addr.toLowerCase() !== myEmail && !toList.includes(addr));
     const subj = /^re:/i.test(m.subject) ? m.subject : `Re: ${m.subject}`;
-    const quote = `\n\n--- El ${formatDate(m.date_raw)}, ${m.from_addr} escribió ---\n${m.body_text || ""}`;
+    const quote = `\n\n${t("mail.quoteHeader", { date: formatDate(m.date_raw), from: m.from_addr })}\n${m.body_text || ""}`;
     openComposeModal({
-      title: "Responder a todos",
+      title: t("mail.replyAllTitle"),
       to: toList.join(", "),
       cc: ccCandidates.join(", "),
       subject: subj,
@@ -3602,9 +3815,15 @@ function bindMailEvents() {
     const m = state.mail.activeMessage;
     if (!m) return;
     const subj = /^fwd:/i.test(m.subject) ? m.subject : `Fwd: ${m.subject}`;
-    const body = `\n\n---------- Mensaje reenviado ----------\nDe: ${m.from_addr}\nFecha: ${formatDate(m.date_raw)}\nAsunto: ${m.subject}\nPara: ${m.to_addr}\n\n${m.body_text || ""}`;
+    const fwdHeader = t("mail.forwardHeader", {
+      from: m.from_addr,
+      date: formatDate(m.date_raw),
+      subject: m.subject,
+      to: m.to_addr,
+    });
+    const body = `\n\n${fwdHeader}\n\n${m.body_text || ""}`;
     openComposeModal({
-      title: "Reenviar",
+      title: t("mail.forward"),
       subject: subj,
       body,
     });
@@ -3651,7 +3870,7 @@ function bindMailEvents() {
     e.preventDefault();
     const sendBtn = $("btn-compose-send");
     sendBtn.disabled = true;
-    sendBtn.textContent = "Enviando...";
+    sendBtn.textContent = t("compose.sending");
     try {
       await invoke("mail_send_message", {
         to: $("compose-to").value.trim(),
@@ -3662,12 +3881,12 @@ function bindMailEvents() {
         attachmentPaths: state.mail.composeAttachments,
       });
       closeComposeModal();
-      showToast("Correo enviado correctamente", "success");
+      showToast(t("compose.sentToast"), "success");
     } catch (err) {
       showToast(String(err), "error");
     } finally {
       sendBtn.disabled = false;
-      sendBtn.textContent = "Enviar correo";
+      sendBtn.textContent = t("compose.send");
     }
   });
 }

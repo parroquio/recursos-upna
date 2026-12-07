@@ -74,6 +74,49 @@ fn build_client() -> Result<Client, String> {
         .map_err(|e| format!("Error creando cliente HTTP: {e}"))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthCheckResult {
+    Valid,
+    InvalidCredentials,
+    NetworkError(String),
+}
+
+/// Checks stored WebDAV credentials on startup, distinguishing auth failure (401/403)
+/// from transient network or server errors.
+pub async fn check_credentials(username: &str, password: &str) -> AuthCheckResult {
+    let client = match Client::builder()
+        .timeout(Duration::from_secs(12))
+        .user_agent("Recursos-UPNA/0.1")
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return AuthCheckResult::NetworkError(e.to_string()),
+    };
+
+    let url = "https://miaulario.unavarra.es/dav/";
+    let method = Method::from_bytes(b"PROPFIND").unwrap();
+
+    let resp = match client
+        .request(method, url)
+        .basic_auth(username, Some(password))
+        .header("Depth", "0")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => return AuthCheckResult::NetworkError(e.to_string()),
+    };
+
+    let status = resp.status();
+    if status.as_u16() == 401 || status.as_u16() == 403 {
+        AuthCheckResult::InvalidCredentials
+    } else if status.is_success() || status.as_u16() == 207 || status.as_u16() == 404 {
+        AuthCheckResult::Valid
+    } else {
+        AuthCheckResult::NetworkError(format!("HTTP {status}"))
+    }
+}
+
 /// Tests WebDAV credentials against the server root or a specific subject URL.
 pub async fn test_connection(
     username: &str,
