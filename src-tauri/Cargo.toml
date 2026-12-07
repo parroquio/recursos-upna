@@ -1,6 +1,6 @@
 [package]
 name = "recursos-upna"
-version = "1.5.1"
+version = "2.0.0"
 description = "Cliente WebDAV multiplataforma para asignaturas universitarias"
 license = "GPL-3.0-or-later"
 authors = ["parroquio"]
@@ -14,6 +14,7 @@ crate-type = ["rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+recursos-upna-core = { path = "../core" }
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-notification = "2"

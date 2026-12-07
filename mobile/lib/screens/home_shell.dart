@@ -1,0 +1,181 @@
+import 'package:flutter/material.dart';
+
+import '../state/app_state.dart';
+import 'catalog_screen.dart';
+import 'files_screen.dart';
+import 'mail_screen.dart';
+import 'settings_screen.dart';
+
+class HomeShell extends StatefulWidget {
+  final AppState appState;
+  const HomeShell({super.key, required this.appState});
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  int _index = 0;
+  bool _passwordDialogShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.appState.addListener(_onStateChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkPasswordExpired());
+  }
+
+  @override
+  void dispose() {
+    widget.appState.removeListener(_onStateChanged);
+    super.dispose();
+  }
+
+  void _onStateChanged() {
+    if (mounted) {
+      setState(() {});
+      _checkPasswordExpired();
+    }
+  }
+
+  void _checkPasswordExpired() {
+    if (!widget.appState.passwordExpired || _passwordDialogShown || !mounted) return;
+    _passwordDialogShown = true;
+    final i18n = widget.appState.i18n;
+    final passCtrl = TextEditingController();
+    String? error;
+    bool verifying = false;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(i18n.t('auth.passwordExpiredTitle')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(i18n.t('auth.passwordExpiredSubtitle'), style: Theme.of(ctx).textTheme.bodySmall),
+              const SizedBox(height: 12),
+              TextField(
+                readOnly: true,
+                controller: TextEditingController(text: widget.appState.settings?.username ?? ''),
+                decoration: InputDecoration(
+                  labelText: i18n.t('login.usernameLabel'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: i18n.t('auth.newPasswordLabel'),
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              if (error != null) ...[
+                const SizedBox(height: 10),
+                Text(error!, style: const TextStyle(color: Colors.redAccent, fontSize: 12.5)),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: verifying
+                  ? null
+                  : () {
+                      Navigator.of(ctx).pop();
+                      _passwordDialogShown = false;
+                      widget.appState.logout();
+                    },
+              child: Text(i18n.t('settings.logout')),
+            ),
+            FilledButton(
+              onPressed: verifying
+                  ? null
+                  : () async {
+                      setDialogState(() {
+                        verifying = true;
+                        error = null;
+                      });
+                      try {
+                        await widget.appState.updateExpiredPassword(passCtrl.text);
+                        if (ctx.mounted) Navigator.of(ctx).pop();
+                        _passwordDialogShown = false;
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(i18n.t('settings.passwordUpdated'))),
+                          );
+                        }
+                      } catch (e) {
+                        setDialogState(() {
+                          verifying = false;
+                          error = e.toString().replaceFirst('Exception: ', '');
+                        });
+                      }
+                    },
+              child: Text(verifying ? i18n.t('auth.verifying') : i18n.t('auth.updatePasswordBtn')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final i18n = widget.appState.i18n;
+    final unread = widget.appState.mailUnreadCount;
+
+    final pages = [
+      FilesScreen(
+        appState: widget.appState,
+        onGoToCatalog: () => setState(() => _index = 1),
+      ),
+      CatalogScreen(appState: widget.appState),
+      MailScreen(appState: widget.appState),
+      SettingsScreen(appState: widget.appState),
+    ];
+
+    return Scaffold(
+      body: IndexedStack(index: _index, children: pages),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.folder_outlined),
+            selectedIcon: const Icon(Icons.folder),
+            label: i18n.t('nav.files'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.menu_book_outlined),
+            selectedIcon: const Icon(Icons.menu_book),
+            label: i18n.t('nav.catalog'),
+          ),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: unread > 0,
+              label: Text(unread > 99 ? '99+' : '$unread'),
+              child: const Icon(Icons.mail_outline),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: unread > 0,
+              label: Text(unread > 99 ? '99+' : '$unread'),
+              child: const Icon(Icons.mail),
+            ),
+            label: i18n.t('nav.mail'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.settings_outlined),
+            selectedIcon: const Icon(Icons.settings),
+            label: i18n.t('nav.settings'),
+          ),
+        ],
+      ),
+    );
+  }
+}

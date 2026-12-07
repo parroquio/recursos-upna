@@ -1,0 +1,38 @@
+[package]
+name = "recursos-upna-core"
+version = "2.0.0"
+edition = "2021"
+description = "Shared Rust core (SQLite, WebDAV, IMAP/SMTP, crypto) for Recursos UPNA desktop and mobile"
+license = "GPL-3.0-or-later"
+
+[lib]
+name = "recursos_upna_core"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+quick-xml = "0.37"
+tokio = { version = "1", features = ["full"] }
+
+aes-gcm = "0.10"
+rand = "0.8"
+base64 = "0.22"
+percent-encoding = "2"
+mime_guess = "2"
+chrono = { version = "0.4", features = ["serde"] }
+
+# Mail client (IMAP over TLS + SMTP over STARTTLS + MIME parser)
+async-imap = { version = "0.10", default-features = false, features = ["runtime-tokio"] }
+tokio-rustls = "0.26"
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls-pki-types = "1"
+webpki-roots = "0.26"
+futures-util = "0.3"
+mail-parser = "0.9"
+lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "smtp-transport", "builder", "hostname"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }

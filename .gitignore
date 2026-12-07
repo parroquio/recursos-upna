@@ -1,6 +1,8 @@
 # Rust / Tauri build artifacts (~7+ GB, generated locally)
+/core/target/
 /src-tauri/target/
 /src-tauri/gen/schemas/
+/mobile/rust/target/
 
 # Local databases, credentials & keys (never commit)
 *.db

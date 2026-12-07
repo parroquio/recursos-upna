@@ -1,0 +1,323 @@
+String detectMailDomain(String username) {
+  final local = username.trim().split('@').first.trim();
+  return RegExp(r'^[^.\s]+\.\d{6}$').hasMatch(local) ? 'e.unavarra.es' : 'unavarra.es';
+}
+
+class UserSettings {
+  final String username;
+  final int academicYear;
+  final bool keepSession;
+  final bool autostart;
+  final bool autostartMinimized;
+  final bool minimizeToTray;
+  final bool notifications;
+  final String theme;
+  final String uiLanguage;
+  final String? downloadDir;
+  final String mailFirstName;
+  final String mailLastName;
+  final String mailDomain;
+  final bool mailSignatureEnabled;
+  final String mailSignature;
+
+  UserSettings({
+    required this.username,
+    required this.academicYear,
+    required this.keepSession,
+    required this.autostart,
+    required this.autostartMinimized,
+    required this.minimizeToTray,
+    required this.notifications,
+    required this.theme,
+    required this.uiLanguage,
+    required this.downloadDir,
+    required this.mailFirstName,
+    required this.mailLastName,
+    required this.mailDomain,
+    required this.mailSignatureEnabled,
+    required this.mailSignature,
+  });
+
+  factory UserSettings.fromJson(Map<String, dynamic> j) {
+    final user = (j['username'] ?? '') as String;
+    return UserSettings(
+      username: user,
+      academicYear: (j['academic_year'] ?? 2026) as int,
+      keepSession: (j['keep_session'] ?? true) as bool,
+      autostart: (j['autostart'] ?? true) as bool,
+      autostartMinimized: (j['autostart_minimized'] ?? true) as bool,
+      minimizeToTray: (j['minimize_to_tray'] ?? true) as bool,
+      notifications: (j['notifications'] ?? true) as bool,
+      theme: (j['theme'] ?? 'system') as String,
+      uiLanguage: (j['ui_language'] ?? 'es') as String,
+      downloadDir: j['download_dir'] as String?,
+      mailFirstName: (j['mail_first_name'] ?? '') as String,
+      mailLastName: (j['mail_last_name'] ?? '') as String,
+      mailDomain: detectMailDomain(user),
+      mailSignatureEnabled: (j['mail_signature_enabled'] ?? false) as bool,
+      mailSignature: (j['mail_signature'] ?? '') as String,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'username': username,
+        'academic_year': academicYear,
+        'keep_session': keepSession,
+        'autostart': autostart,
+        'autostart_minimized': autostartMinimized,
+        'minimize_to_tray': minimizeToTray,
+        'notifications': notifications,
+        'theme': theme,
+        'ui_language': uiLanguage,
+        'download_dir': downloadDir,
+        'mail_first_name': mailFirstName,
+        'mail_last_name': mailLastName,
+        'mail_domain': detectMailDomain(username),
+        'mail_signature_enabled': mailSignatureEnabled,
+        'mail_signature': mailSignature,
+      };
+
+  UserSettings copyWith({
+    String? username,
+    int? academicYear,
+    bool? keepSession,
+    bool? notifications,
+    String? theme,
+    String? uiLanguage,
+    String? downloadDir,
+    String? mailFirstName,
+    String? mailLastName,
+    bool? mailSignatureEnabled,
+    String? mailSignature,
+  }) {
+    final nextUser = username ?? this.username;
+    return UserSettings(
+      username: nextUser,
+      academicYear: academicYear ?? this.academicYear,
+      keepSession: keepSession ?? this.keepSession,
+      autostart: autostart,
+      autostartMinimized: autostartMinimized,
+      minimizeToTray: minimizeToTray,
+      notifications: notifications ?? this.notifications,
+      theme: theme ?? this.theme,
+      uiLanguage: uiLanguage ?? this.uiLanguage,
+      downloadDir: downloadDir ?? this.downloadDir,
+      mailFirstName: mailFirstName ?? this.mailFirstName,
+      mailLastName: mailLastName ?? this.mailLastName,
+      mailDomain: detectMailDomain(nextUser),
+      mailSignatureEnabled: mailSignatureEnabled ?? this.mailSignatureEnabled,
+      mailSignature: mailSignature ?? this.mailSignature,
+    );
+  }
+}
+
+class LanguageItem {
+  final int code;
+  final String name;
+  LanguageItem({required this.code, required this.name});
+  factory LanguageItem.fromJson(Map<String, dynamic> j) =>
+      LanguageItem(code: j['code'] as int, name: j['name'] as String);
+}
+
+class Subject {
+  final int id;
+  final String degree;
+  final int yearLevel;
+  final String code;
+  final String name;
+  final int languageCode;
+  final String languageName;
+  final bool isEnrolled;
+  final int? customYear;
+
+  Subject({
+    required this.id,
+    required this.degree,
+    required this.yearLevel,
+    required this.code,
+    required this.name,
+    required this.languageCode,
+    required this.languageName,
+    required this.isEnrolled,
+    this.customYear,
+  });
+
+  factory Subject.fromJson(Map<String, dynamic> j) => Subject(
+        id: j['id'] as int,
+        degree: j['degree'] as String,
+        yearLevel: j['year_level'] as int,
+        code: j['code'] as String,
+        name: j['name'] as String,
+        languageCode: j['language_code'] as int,
+        languageName: j['language_name'] as String,
+        isEnrolled: j['is_enrolled'] as bool,
+        customYear: j['custom_year'] as int?,
+      );
+}
+
+class WebDavItem {
+  final String name;
+  final String relPath;
+  final bool isDir;
+  final int size;
+  final String? lastModified;
+  final String? contentType;
+  final String extension;
+
+  WebDavItem({
+    required this.name,
+    required this.relPath,
+    required this.isDir,
+    required this.size,
+    this.lastModified,
+    this.contentType,
+    required this.extension,
+  });
+
+  factory WebDavItem.fromJson(Map<String, dynamic> j) => WebDavItem(
+        name: j['name'] as String,
+        relPath: j['rel_path'] as String,
+        isDir: j['is_dir'] as bool,
+        size: (j['size'] ?? 0) as int,
+        lastModified: j['last_modified'] as String?,
+        contentType: j['content_type'] as String?,
+        extension: (j['extension'] ?? '') as String,
+      );
+}
+
+class MailFolder {
+  final String name;
+  final String? delimiter;
+  final String attributes;
+  int totalCount;
+  int unreadCount;
+
+  MailFolder({
+    required this.name,
+    this.delimiter,
+    required this.attributes,
+    required this.totalCount,
+    required this.unreadCount,
+  });
+
+  factory MailFolder.fromJson(Map<String, dynamic> j) => MailFolder(
+        name: j['name'] as String,
+        delimiter: j['delimiter'] as String?,
+        attributes: (j['attributes'] ?? '') as String,
+        totalCount: (j['total_count'] ?? 0) as int,
+        unreadCount: (j['unread_count'] ?? 0) as int,
+      );
+}
+
+class MailAttachmentMeta {
+  final int index;
+  final String filename;
+  final String contentType;
+  final int size;
+
+  MailAttachmentMeta({
+    required this.index,
+    required this.filename,
+    required this.contentType,
+    required this.size,
+  });
+
+  factory MailAttachmentMeta.fromJson(Map<String, dynamic> j) => MailAttachmentMeta(
+        index: j['index'] as int,
+        filename: j['filename'] as String,
+        contentType: (j['content_type'] ?? 'application/octet-stream') as String,
+        size: (j['size'] ?? 0) as int,
+      );
+}
+
+class MailSummary {
+  final String folder;
+  final int uid;
+  final String? messageId;
+  final String subject;
+  final String fromAddr;
+  final String toAddr;
+  final String ccAddr;
+  final String? dateRaw;
+  final int dateTs;
+  final String snippet;
+  bool isSeen;
+  bool isFlagged;
+  final bool hasAttachments;
+  final bool bodyFetched;
+
+  MailSummary({
+    required this.folder,
+    required this.uid,
+    this.messageId,
+    required this.subject,
+    required this.fromAddr,
+    required this.toAddr,
+    required this.ccAddr,
+    this.dateRaw,
+    required this.dateTs,
+    required this.snippet,
+    required this.isSeen,
+    required this.isFlagged,
+    required this.hasAttachments,
+    required this.bodyFetched,
+  });
+
+  factory MailSummary.fromJson(Map<String, dynamic> j) => MailSummary(
+        folder: j['folder'] as String,
+        uid: j['uid'] as int,
+        messageId: j['message_id'] as String?,
+        subject: (j['subject'] ?? '') as String,
+        fromAddr: (j['from_addr'] ?? '') as String,
+        toAddr: (j['to_addr'] ?? '') as String,
+        ccAddr: (j['cc_addr'] ?? '') as String,
+        dateRaw: j['date_raw'] as String?,
+        dateTs: (j['date_ts'] ?? 0) as int,
+        snippet: (j['snippet'] ?? '') as String,
+        isSeen: (j['is_seen'] ?? false) as bool,
+        isFlagged: (j['is_flagged'] ?? false) as bool,
+        hasAttachments: (j['has_attachments'] ?? false) as bool,
+        bodyFetched: (j['body_fetched'] ?? false) as bool,
+      );
+}
+
+class MailDetail {
+  final MailSummary summary;
+  final String? bodyText;
+  final String? bodyHtml;
+  final List<MailAttachmentMeta> attachments;
+
+  MailDetail({
+    required this.summary,
+    this.bodyText,
+    this.bodyHtml,
+    required this.attachments,
+  });
+
+  factory MailDetail.fromJson(Map<String, dynamic> j) => MailDetail(
+        summary: MailSummary.fromJson(j),
+        bodyText: j['body_text'] as String?,
+        bodyHtml: j['body_html'] as String?,
+        attachments: ((j['attachments'] as List?) ?? [])
+            .map((e) => MailAttachmentMeta.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
+class MailAccountInfo {
+  final String? senderName;
+  final String senderEmail;
+  final String senderDisplay;
+
+  MailAccountInfo({
+    this.senderName,
+    required this.senderEmail,
+    required this.senderDisplay,
+  });
+
+  factory MailAccountInfo.fromJson(Map<String, dynamic> j) => MailAccountInfo(
+        senderName: j['sender_name'] as String?,
+        senderEmail: (j['sender_email'] ?? '') as String,
+        senderDisplay: (j['sender_display'] ?? '') as String,
+      );
+}

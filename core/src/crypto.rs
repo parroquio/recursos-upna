@@ -7,13 +7,16 @@ use rand::RngCore;
 use std::fs;
 use std::path::Path;
 
+#[cfg(not(target_os = "android"))]
 const KEYRING_SERVICE: &str = "com.recursosupna.app";
+#[cfg(not(target_os = "android"))]
 const KEYRING_USER: &str = "db-master-key";
 
 /// Retrieves or creates a 32-byte master key.
 /// Uses the OS credential store (Windows Credential Manager, macOS Keychain,
-/// Linux Secret Service) with a local keyfile fallback for headless environments.
+/// Linux Secret Service) with a local keyfile fallback for headless/Android environments.
 fn get_or_create_master_key(app_data_dir: &Path) -> Result<[u8; 32], String> {
+    #[cfg(not(target_os = "android"))]
     if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER) {
         if let Ok(encoded) = entry.get_password() {
             if let Ok(bytes) = B64.decode(encoded.trim()) {

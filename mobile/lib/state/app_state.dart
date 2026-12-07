@@ -1,0 +1,182 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../i18n/app_i18n.dart';
+import '../models/models.dart';
+import '../services/notifications_service.dart';
+import '../services/rust_bridge.dart';
+
+class AppState extends ChangeNotifier {
+  final AppI18n i18n = AppI18n();
+
+  bool loading = true;
+  bool loggedIn = false;
+  bool passwordExpired = false;
+  UserSettings? settings;
+  List<LanguageItem> languages = [];
+  List<Subject> allSubjects = [];
+  List<Subject> enrolledSubjects = [];
+  int mailUnreadCount = 0;
+
+  Timer? _mailPollTimer;
+
+  ThemeMode get themeMode {
+    switch (settings?.theme) {
+      case 'dark':
+        return ThemeMode.dark;
+      case 'light':
+        return ThemeMode.light;
+      default:
+        return ThemeMode.system;
+    }
+  }
+
+  Future<void> init() async {
+    await i18n.loadSaved();
+    i18n.addListener(notifyListeners);
+    try {
+      await RustBridge.ensureInitialized();
+      final session = await RustBridge.invoke('get_session_state') as Map<String, dynamic>;
+      final rawSettings = session['settings'] as Map<String, dynamic>?;
+      settings = rawSettings != null ? UserSettings.fromJson(rawSettings) : null;
+      if (settings != null) {
+        await i18n.setLang(settings!.uiLanguage, persist: true);
+      }
+      loggedIn = session['logged_in'] == true;
+      if (loggedIn) {
+        await refreshCatalogData();
+        _startForegroundMailPolling();
+        unawaited(_verifyCredentialsOnStartup());
+      }
+    } finally {
+      loading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _verifyCredentialsOnStartup() async {
+    try {
+      final res = await RustBridge.invoke('verify_stored_credentials') as Map<String, dynamic>;
+      if (res['status'] == 'invalid_credentials') {
+        passwordExpired = true;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> login(String username, String password) async {
+    final res = await RustBridge.invoke('login', {
+      'username': username,
+      'password': password,
+      'keep_session': true,
+      'verify_connection': true,
+      'ui_language': i18n.lang,
+    }) as Map<String, dynamic>;
+    settings = UserSettings.fromJson(res);
+    loggedIn = true;
+    passwordExpired = false;
+    await refreshCatalogData();
+    _startForegroundMailPolling();
+    unawaited(RustBridge.invoke('mail_sync_all').catchError((_) => null));
+    notifyListeners();
+  }
+
+  Future<void> updateExpiredPassword(String newPassword) async {
+    await RustBridge.invoke('update_session_password', {'password': newPassword});
+    passwordExpired = false;
+    unawaited(RustBridge.invoke('mail_sync_all').catchError((_) => null));
+    notifyListeners();
+  }
+
+  Future<void> logout({bool clearSaved = false}) async {
+    _mailPollTimer?.cancel();
+    _mailPollTimer = null;
+    await RustBridge.invoke('logout', {'clear_saved': clearSaved});
+    loggedIn = false;
+    passwordExpired = false;
+    mailUnreadCount = 0;
+    notifyListeners();
+  }
+
+  Future<void> refreshCatalogData() async {
+    final results = await Future.wait([
+      RustBridge.invoke('list_languages'),
+      RustBridge.invoke('list_subjects', {'only_enrolled': false}),
+    ]);
+    languages = (results[0] as List)
+        .map((e) => LanguageItem.fromJson(e as Map<String, dynamic>))
+        .toList();
+    allSubjects = (results[1] as List)
+        .map((e) => Subject.fromJson(e as Map<String, dynamic>))
+        .toList();
+    enrolledSubjects = allSubjects.where((s) => s.isEnrolled).toList();
+    notifyListeners();
+  }
+
+  Future<void> setSubjectEnrolled(int id, bool enrolled) async {
+    await RustBridge.invoke('set_subject_enrolled', {'id': id, 'enrolled': enrolled});
+    await refreshCatalogData();
+  }
+
+  Future<void> saveSettings(UserSettings next, {String? newPassword}) async {
+    final updatedJson = await RustBridge.invoke('save_settings', {
+      'settings': next.toJson(),
+      'new_password': newPassword,
+    }) as Map<String, dynamic>;
+    settings = UserSettings.fromJson(updatedJson);
+    await i18n.setLang(settings!.uiLanguage, persist: true);
+    notifyListeners();
+  }
+
+  Future<void> setLanguage(String lang) async {
+    await i18n.setLang(lang, persist: true);
+    if (settings != null) {
+      settings = settings!.copyWith(uiLanguage: i18n.lang);
+      unawaited(RustBridge.invoke('set_app_language', {'lang': i18n.lang}).catchError((_) => null));
+    }
+    notifyListeners();
+  }
+
+  void setMailUnreadCount(int count) {
+    if (mailUnreadCount == count) return;
+    mailUnreadCount = count;
+    notifyListeners();
+  }
+
+  void _startForegroundMailPolling() {
+    _mailPollTimer?.cancel();
+    Future<void> check() async {
+      if (!loggedIn) return;
+      try {
+        final res = await RustBridge.invoke('mail_check_new') as Map<String, dynamic>;
+        final unread = (res['unread_count'] ?? 0) as int;
+        final newCount = (res['new_count'] ?? 0) as int;
+        setMailUnreadCount(unread);
+        if (newCount > 0 && (settings?.notifications ?? true)) {
+          if (newCount == 1) {
+            await NotificationsService.show(
+              title: i18n.t('mail.notifSingleTitle', {'subject': res['latest_subject'] ?? ''}),
+              body: i18n.t('mail.notifSingleBody', {'from': res['latest_from'] ?? ''}),
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('mail.notifMultiTitle'),
+              body: i18n.t('mail.notifMultiBody', {'count': newCount}),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+    Future.delayed(const Duration(seconds: 6), check);
+    _mailPollTimer = Timer.periodic(const Duration(minutes: 2), (_) => check());
+  }
+
+  @override
+  void dispose() {
+    _mailPollTimer?.cancel();
+    i18n.removeListener(notifyListeners);
+    super.dispose();
+  }
+}

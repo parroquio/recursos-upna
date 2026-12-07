@@ -3496,7 +3496,7 @@ checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "recursos-upna"
-version = "1.5.1"
+version = "2.0.0"
 dependencies = [
  "aes-gcm",
  "async-imap",
@@ -3511,6 +3511,7 @@ dependencies = [
  "percent-encoding",
  "quick-xml 0.37.5",
  "rand 0.8.8",
+ "recursos-upna-core",
  "reqwest 0.12.28",
  "rusqlite",
  "rustls",
@@ -3524,6 +3525,33 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
+ "tokio",
+ "tokio-rustls",
+ "webpki-roots 0.26.11",
+]
+
+[[package]]
+name = "recursos-upna-core"
+version = "2.0.0"
+dependencies = [
+ "aes-gcm",
+ "async-imap",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "keyring",
+ "lettre",
+ "mail-parser",
+ "mime_guess",
+ "percent-encoding",
+ "quick-xml 0.37.5",
+ "rand 0.8.8",
+ "reqwest 0.12.28",
+ "rusqlite",
+ "rustls",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
  "tokio",
  "tokio-rustls",
  "webpki-roots 0.26.11",

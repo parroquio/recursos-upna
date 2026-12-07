@@ -1,12 +1,12 @@
-mod crypto;
-mod db;
-mod mail;
 mod updater;
-mod webdav;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Datelike;
-use db::{Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, UserSettings};
+use recursos_upna_core::{
+    db::{self, Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, UserSettings},
+    mail,
+    webdav::{self, FolderDownloadSummary, WebDavItem},
+};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,7 +24,6 @@ use tauri_plugin_dialog::DialogExt;
 #[cfg(not(target_os = "windows"))]
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
-use webdav::{FolderDownloadSummary, WebDavItem};
 
 const MAX_INLINE_PREVIEW_BYTES: usize = 45 * 1024 * 1024; // 45 MB
 const MAX_TEMP_CACHE_BYTES: u64 = 500 * 1024 * 1024; // 500 MB
