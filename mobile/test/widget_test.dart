@@ -13,10 +13,10 @@ void main() {
 
   test('AppI18n switches between es, eu, and en', () async {
     final i18n = AppI18n();
-    expect(i18n.t('nav.files'), 'Archivos');
+    expect(i18n.t('nav.files'), 'Recursos');
     await i18n.setLang('eu', persist: false);
-    expect(i18n.t('nav.files'), 'Fitxategiak');
+    expect(i18n.t('nav.files'), 'Baliabideak');
     await i18n.setLang('en', persist: false);
-    expect(i18n.t('nav.files'), 'Files');
+    expect(i18n.t('nav.files'), 'Resources');
   });
 }

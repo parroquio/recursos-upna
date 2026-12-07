@@ -13,6 +13,12 @@ const state = {
   currentRelPath: "",
   currentItems: [],
   fileSort: { key: "name", dir: "asc" },
+  misitio: {
+    loaded: false,
+    relPath: "",
+    items: [],
+    sort: { key: "name", dir: "asc" },
+  },
   activePreview: null,
   activeBlobUrls: [],
   imageZoomCleanup: null,
@@ -116,6 +122,10 @@ function applyLanguage(lang, { syncBackend = false } = {}) {
     $("active-subject-badge").textContent = `${state.activeSubject.degree} · ${t("files.yearOrdinal", { year: state.activeSubject.year_level })} · ${langLabel}`;
     renderBreadcrumbs();
     renderFilesTable();
+  }
+  if (state.misitio.loaded) {
+    renderMisitioBreadcrumbs();
+    renderMisitioTable();
   }
   if (state.mail.initialized) {
     renderMailFolders();
@@ -810,6 +820,15 @@ function getCurrentNavSnapshot() {
       mailUid: null,
     };
   }
+  if (view === "misitio") {
+    return {
+      view: "misitio",
+      subjectId: null,
+      relPath: state.misitio.relPath || "",
+      mailFolder: null,
+      mailUid: null,
+    };
+  }
   if (view === "mail") {
     return {
       view: "mail",
@@ -953,6 +972,11 @@ async function restoreNavEntry(entry) {
     return;
   }
 
+  if (entry.view === "misitio") {
+    await loadMisitioDirectory(entry.relPath || "", { recordHistory: false });
+    return;
+  }
+
   if (entry.view === "mail") {
     await initMailView();
     const targetFolder = entry.mailFolder || "INBOX";
@@ -1059,6 +1083,11 @@ function switchView(viewName, { recordHistory = true } = {}) {
   });
   if (recordHistory) {
     recordNavHistory();
+  }
+  if (viewName === "misitio") {
+    if (!state.misitio.loaded) {
+      loadMisitioDirectory(state.misitio.relPath || "", { recordHistory: false });
+    }
   }
   if (viewName === "mail") {
     initMailView();
@@ -1714,7 +1743,11 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
           icon: "download",
           action: () => {
             if (state.activePreview) {
-              downloadFile(state.activePreview.relPath, state.activePreview.file_name, true);
+              if (state.activePreview.isMisitio) {
+                downloadMisitioFile(state.activePreview.relPath, state.activePreview.file_name, true);
+              } else {
+                downloadFile(state.activePreview.relPath, state.activePreview.file_name, true);
+              }
             }
           },
         },
@@ -2021,6 +2054,9 @@ function bindEvents() {
     stopMailBackgroundPolling();
     await invoke("logout", { clearSaved: false });
     state.activeSubject = null;
+    state.misitio.loaded = false;
+    state.misitio.relPath = "";
+    state.misitio.items = [];
     state.mail.initialized = false;
     state.mail.messages = [];
     state.mail.folders = [];
@@ -2210,7 +2246,11 @@ function bindEvents() {
 
   $("btn-preview-download").addEventListener("click", () => {
     if (!state.activePreview) return;
-    downloadFile(state.activePreview.relPath, state.activePreview.file_name, true);
+    if (state.activePreview.isMisitio) {
+      downloadMisitioFile(state.activePreview.relPath, state.activePreview.file_name, true);
+    } else {
+      downloadFile(state.activePreview.relPath, state.activePreview.file_name, true);
+    }
   });
 
   // Catalog filters
@@ -2353,6 +2393,410 @@ function bindEvents() {
 
   // Mail UI events
   bindMailEvents();
+  bindMisitioEvents();
+}
+
+// ==========================================
+// MISITIO (PERSONAL CLOUD WEBDAV)
+// ==========================================
+
+async function loadMisitioDirectory(relPath, { recordHistory = true } = {}) {
+  state.misitio.relPath = relPath;
+  state.misitio.loaded = true;
+  if (recordHistory) {
+    recordNavHistory();
+  }
+  renderMisitioBreadcrumbs();
+
+  const status = $("misitio-status");
+  status.className = "status-bar";
+  status.textContent = t("files.loadingFiles");
+  status.classList.remove("hidden");
+
+  try {
+    const items = await invoke("misitio_list_dir", { relPath });
+    state.misitio.items = items;
+    status.classList.add("hidden");
+    renderMisitioTable();
+  } catch (err) {
+    state.misitio.items = [];
+    renderMisitioTable();
+    status.className = "status-bar error";
+    status.textContent = String(err);
+    status.classList.remove("hidden");
+  }
+}
+
+function renderMisitioBreadcrumbs() {
+  const container = $("misitio-breadcrumbs");
+  if (!container) return;
+  container.innerHTML = "";
+
+  const rootBtn = document.createElement("button");
+  rootBtn.className = "crumb-btn";
+  rootBtn.textContent = t("files.rootCrumb");
+  rootBtn.addEventListener("click", () => loadMisitioDirectory(""));
+  container.appendChild(rootBtn);
+
+  const parts = state.misitio.relPath.split("/").filter(Boolean);
+  let acc = "";
+  parts.forEach((part) => {
+    acc = acc ? `${acc}/${part}` : part;
+    const targetPath = acc;
+
+    const sep = document.createElement("span");
+    sep.className = "crumb-sep";
+    sep.textContent = "/";
+    container.appendChild(sep);
+
+    const btn = document.createElement("button");
+    btn.className = "crumb-btn";
+    btn.textContent = part;
+    btn.addEventListener("click", () => loadMisitioDirectory(targetPath));
+    container.appendChild(btn);
+  });
+}
+
+function updateMisitioSortHeaders() {
+  document.querySelectorAll(".misitio-sort-th[data-misitio-sort]").forEach((th) => {
+    const active = th.dataset.misitioSort === state.misitio.sort.key;
+    th.classList.toggle("sort-active", active);
+    const ind = th.querySelector(".sort-indicator");
+    if (ind) {
+      ind.textContent = active ? (state.misitio.sort.dir === "asc" ? "▲" : "▼") : "";
+    }
+  });
+}
+
+function renderMisitioTable() {
+  updateMisitioSortHeaders();
+  const tbody = $("misitio-tbody");
+  if (!tbody) return;
+  tbody.innerHTML = "";
+  const q = ($("misitio-search-input")?.value || "").toLowerCase().trim();
+
+  const filtered = state.misitio.items
+    .filter((it) => it.name.toLowerCase().includes(q))
+    .sort((a, b) => compareItems(a, b, state.misitio.sort.key, state.misitio.sort.dir));
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" class="muted" style="text-align:center; padding: 28px;">
+      ${escapeHtml(t("files.emptyFolder"))}
+    </td></tr>`;
+    return;
+  }
+
+  for (const item of filtered) {
+    const tr = document.createElement("tr");
+
+    const nameTd = document.createElement("td");
+    const nameWrap = document.createElement("div");
+    nameWrap.className = "file-name-cell";
+    nameWrap.innerHTML = `${getFileIcon(item)}<span>${escapeHtml(item.name)}</span>`;
+    nameWrap.addEventListener("click", () => {
+      if (item.is_dir) {
+        loadMisitioDirectory(item.rel_path);
+      } else if (isMicrosoftFile(item)) {
+        openMisitioExternalFile(item);
+      } else {
+        openMisitioPreview(item);
+      }
+    });
+    nameTd.appendChild(nameWrap);
+
+    const typeTd = document.createElement("td");
+    typeTd.className = "muted";
+    typeTd.textContent = item.is_dir
+      ? t("files.typeFolder")
+      : (item.extension || t("files.typeFile")).toUpperCase();
+
+    const sizeTd = document.createElement("td");
+    sizeTd.className = "muted";
+    sizeTd.textContent = item.is_dir ? "—" : formatSize(item.size);
+
+    const dateTd = document.createElement("td");
+    dateTd.className = "muted";
+    dateTd.textContent = formatDate(item.last_modified);
+
+    const actTd = document.createElement("td");
+    const acts = document.createElement("div");
+    acts.className = "row-actions";
+
+    if (item.is_dir) {
+      const dlBtn = document.createElement("button");
+      dlBtn.className = "btn btn-secondary btn-sm";
+      dlBtn.textContent = t("files.actionDownload");
+      dlBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        downloadMisitioFolder(item.rel_path, item.name);
+      });
+      acts.appendChild(dlBtn);
+    } else {
+      const msFile = isMicrosoftFile(item);
+      const prevBtn = document.createElement("button");
+      prevBtn.className = "btn btn-secondary btn-sm";
+      prevBtn.textContent = msFile ? t("files.actionOpen") : t("files.actionView");
+      prevBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (msFile) {
+          openMisitioExternalFile(item);
+        } else {
+          openMisitioPreview(item);
+        }
+      });
+
+      const dlBtn = document.createElement("button");
+      dlBtn.className = "btn btn-secondary btn-sm";
+      dlBtn.textContent = t("files.actionSave");
+      dlBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        downloadMisitioFile(item.rel_path, item.name, true);
+      });
+
+      acts.append(prevBtn, dlBtn);
+    }
+
+    const delBtn = document.createElement("button");
+    delBtn.className = "btn btn-danger btn-sm";
+    delBtn.title = t("misitio.ctxDelete");
+    delBtn.innerHTML = svgIcon("trash", 14);
+    delBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      promptDeleteMisitioItem(item);
+    });
+    acts.appendChild(delBtn);
+
+    actTd.appendChild(acts);
+    tr.append(nameTd, typeTd, sizeTd, dateTd, actTd);
+
+    tr.addEventListener("contextmenu", (e) => {
+      const menuItems = item.is_dir
+        ? [
+            { label: t("files.ctxOpenFolder"), icon: "folder", action: () => loadMisitioDirectory(item.rel_path) },
+            { label: t("files.ctxDownloadFolder"), icon: "download", action: () => downloadMisitioFolder(item.rel_path, item.name) },
+            { type: "separator" },
+            { label: t("misitio.ctxRename"), icon: "edit", action: () => promptRenameMisitioItem(item) },
+            { label: t("files.ctxCopyName"), icon: "copy", action: () => copyTextToClipboard(item.name, t("files.toastNameCopied")) },
+            { type: "separator" },
+            { label: t("misitio.ctxDelete"), icon: "trash", danger: true, action: () => promptDeleteMisitioItem(item) },
+          ]
+        : [
+            ...(isMicrosoftFile(item)
+              ? [{ label: t("files.ctxOpenInApp"), icon: "externalLink", action: () => openMisitioExternalFile(item) }]
+              : [
+                  { label: t("files.ctxOpen"), icon: "eye", action: () => openMisitioPreview(item) },
+                  { label: t("files.ctxOpenInApp"), icon: "externalLink", action: () => openMisitioExternalFile(item) },
+                ]),
+            { type: "separator" },
+            { label: t("files.ctxSaveAs"), icon: "download", action: () => downloadMisitioFile(item.rel_path, item.name, true) },
+            { label: t("files.ctxSaveToDownloads"), icon: "download", action: () => downloadMisitioFile(item.rel_path, item.name, false) },
+            { type: "separator" },
+            { label: t("misitio.ctxRename"), icon: "edit", action: () => promptRenameMisitioItem(item) },
+            { label: t("files.ctxCopyName"), icon: "copy", action: () => copyTextToClipboard(item.name, t("files.toastNameCopied")) },
+            { type: "separator" },
+            { label: t("misitio.ctxDelete"), icon: "trash", danger: true, action: () => promptDeleteMisitioItem(item) },
+          ];
+      openCustomContextMenu(e, menuItems, item.name);
+    });
+
+    tbody.appendChild(tr);
+  }
+}
+
+async function openMisitioExternalFile(item) {
+  try {
+    showToast(t("files.toastOpeningExternal", { name: item.name }));
+    await invoke("misitio_open_file_external", { relPath: item.rel_path, fileName: item.name });
+  } catch (err) {
+    showToast(t("files.toastOpenExternalError", { name: item.name, err }), "error");
+  }
+}
+
+async function openMisitioPreview(item) {
+  revokePreviewBlobs();
+  $("preview-filename").textContent = item.name;
+  $("preview-meta").textContent = `${(item.extension || t("files.typeFile")).toUpperCase()} · ${formatSize(item.size)}`;
+  $("preview-body").innerHTML = `<div class="empty-state"><p>${escapeHtml(t("preview.loading"))}</p></div>`;
+  $("preview-modal").classList.remove("hidden");
+
+  try {
+    const payload = await invoke("misitio_preview_file", {
+      relPath: item.rel_path,
+      fileName: item.name,
+    });
+    state.activePreview = { ...payload, relPath: item.rel_path, isMisitio: true };
+    await renderPreviewContent(payload);
+  } catch (err) {
+    $("preview-body").innerHTML = `<div class="empty-state">
+      <h3>${escapeHtml(t("preview.loadError"))}</h3>
+      <p>${escapeHtml(String(err))}</p>
+    </div>`;
+  }
+}
+
+async function downloadMisitioFile(relPath, fileName, askLocation = true) {
+  try {
+    showToast(t("files.toastDownloadingFile", { name: fileName }));
+    const dest = await invoke("misitio_download_file", { relPath, fileName, askLocation });
+    showToast(t("files.toastSavedTo", { dest }), "success");
+  } catch (err) {
+    if (!String(err).includes("cancelada")) {
+      showToast(t("files.toastDownloadError", { err }), "error");
+    }
+  }
+}
+
+async function downloadMisitioFolder(relPath, folderName) {
+  try {
+    showToast(t("files.toastDownloadingFolder", { name: folderName || "MiSitio" }));
+    const summary = await invoke("misitio_download_folder", { relPath, folderName });
+    showToast(t("files.toastFolderDownloaded", { count: summary.files_downloaded }), "success");
+  } catch (err) {
+    if (!String(err).includes("cancelada")) {
+      showToast(t("files.toastFolderDownloadError", { err }), "error");
+    }
+  }
+}
+
+async function uploadMisitioFiles() {
+  const status = $("misitio-status");
+  try {
+    status.className = "status-bar";
+    status.textContent = t("misitio.uploading");
+    status.classList.remove("hidden");
+    const count = await invoke("misitio_upload_files", { relPath: state.misitio.relPath });
+    status.classList.add("hidden");
+    if (count > 0) {
+      showToast(t("misitio.uploadedFiles", { count }), "success");
+      await loadMisitioDirectory(state.misitio.relPath, { recordHistory: false });
+    }
+  } catch (err) {
+    status.classList.add("hidden");
+    showToast(String(err), "error");
+  }
+}
+
+async function uploadMisitioFolder() {
+  const status = $("misitio-status");
+  try {
+    status.className = "status-bar";
+    status.textContent = t("misitio.uploading");
+    status.classList.remove("hidden");
+    const summary = await invoke("misitio_upload_folder", { relPath: state.misitio.relPath });
+    status.classList.add("hidden");
+    if (summary && (summary.files_uploaded > 0 || summary.folders_created > 0)) {
+      showToast(t("misitio.uploadedFolder", { files: summary.files_uploaded }), "success");
+      await loadMisitioDirectory(state.misitio.relPath, { recordHistory: false });
+    }
+  } catch (err) {
+    status.classList.add("hidden");
+    showToast(String(err), "error");
+  }
+}
+
+async function promptCreateMisitioFolder() {
+  const name = await openPromptModal({
+    title: t("misitio.promptNewFolderTitle"),
+    label: t("misitio.promptNewFolderLabel"),
+    placeholder: t("misitio.promptNewFolderPlaceholder"),
+    confirmText: t("misitio.promptNewFolderConfirm"),
+    inputMode: true,
+  });
+  if (!name) return;
+  try {
+    await invoke("misitio_create_folder", {
+      parentRelPath: state.misitio.relPath,
+      folderName: name,
+    });
+    showToast(t("misitio.folderCreated", { name }), "success");
+    await loadMisitioDirectory(state.misitio.relPath, { recordHistory: false });
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+async function promptRenameMisitioItem(item) {
+  const newName = await openPromptModal({
+    title: t("misitio.promptRenameTitle"),
+    label: t("misitio.promptRenameLabel"),
+    defaultValue: item.name,
+    confirmText: t("misitio.promptRenameConfirm"),
+    inputMode: true,
+  });
+  if (!newName || newName === item.name) return;
+  const parts = item.rel_path.split("/").filter(Boolean);
+  parts.pop();
+  const newRelPath = parts.length ? `${parts.join("/")}/${newName}` : newName;
+  try {
+    await invoke("misitio_rename_item", {
+      oldRelPath: item.rel_path,
+      newRelPath,
+      isDir: item.is_dir,
+    });
+    showToast(t("misitio.renamed", { name: newName }), "success");
+    await loadMisitioDirectory(state.misitio.relPath, { recordHistory: false });
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+async function promptDeleteMisitioItem(item) {
+  const ok = await openPromptModal({
+    title: t("misitio.confirmDeleteTitle"),
+    message: t("misitio.confirmDeleteMsg", { name: item.name }),
+    confirmText: t("misitio.ctxDelete"),
+    danger: true,
+    inputMode: false,
+  });
+  if (!ok) return;
+  try {
+    await invoke("misitio_delete_item", {
+      relPath: item.rel_path,
+      isDir: item.is_dir,
+    });
+    showToast(t("misitio.deleted", { name: item.name }), "success");
+    await loadMisitioDirectory(state.misitio.relPath, { recordHistory: false });
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+function bindMisitioEvents() {
+  $("misitio-search-input")?.addEventListener("input", renderMisitioTable);
+  document.querySelectorAll(".misitio-sort-th[data-misitio-sort]").forEach((th) => {
+    th.addEventListener("click", () => {
+      const key = th.dataset.misitioSort;
+      if (state.misitio.sort.key === key) {
+        state.misitio.sort.dir = state.misitio.sort.dir === "asc" ? "desc" : "asc";
+      } else {
+        state.misitio.sort.key = key;
+        state.misitio.sort.dir = "asc";
+      }
+      renderMisitioTable();
+    });
+  });
+  $("btn-misitio-refresh")?.addEventListener("click", () =>
+    loadMisitioDirectory(state.misitio.relPath, { recordHistory: false })
+  );
+  $("btn-misitio-new-folder")?.addEventListener("click", promptCreateMisitioFolder);
+  $("btn-misitio-upload-files")?.addEventListener("click", uploadMisitioFiles);
+  $("btn-misitio-upload-folder")?.addEventListener("click", uploadMisitioFolder);
+  $("btn-misitio-download-folder")?.addEventListener("click", () => {
+    const folderName = state.misitio.relPath
+      ? state.misitio.relPath.split("/").filter(Boolean).pop()
+      : "MiSitio";
+    downloadMisitioFolder(state.misitio.relPath, folderName);
+  });
+  $("misitio-table-wrap")?.addEventListener("contextmenu", (e) => {
+    if (e.target.closest("tr")) return;
+    openCustomContextMenu(e, [
+      { label: t("misitio.newFolder"), icon: "folderPlus", action: promptCreateMisitioFolder },
+      { label: t("misitio.uploadFiles"), icon: "file", action: uploadMisitioFiles },
+      { label: t("misitio.uploadFolder"), icon: "folder", action: uploadMisitioFolder },
+      { type: "separator" },
+      { label: t("files.refresh"), icon: "refresh", action: () => loadMisitioDirectory(state.misitio.relPath, { recordHistory: false }) },
+    ]);
+  });
 }
 
 // ==========================================

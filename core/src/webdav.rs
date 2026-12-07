@@ -42,8 +42,34 @@ pub struct FolderDownloadSummary {
     pub target_path: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderUploadSummary {
+    pub files_uploaded: usize,
+    pub folders_created: usize,
+}
+
 pub fn subject_root_segment(year: i32, subject_code: &str, language_code: i32) -> String {
     format!("{year}_0_{subject_code}_{language_code}")
+}
+
+pub fn misitio_root_segment(username: &str) -> String {
+    let local = username.trim().split('@').next().unwrap_or("").trim();
+    let clean = local.trim_start_matches('~');
+    format!("~{clean}")
+}
+
+pub fn build_webdav_url_for_root(root_seg: &str, rel_path: &str) -> String {
+    let clean_rel = rel_path.trim_matches('/');
+    if clean_rel.is_empty() {
+        format!("{BASE_DAV_URL}/{root_seg}/")
+    } else {
+        let encoded_segments: Vec<String> = clean_rel
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .map(|seg| utf8_percent_encode(seg, PATH_SEGMENT_ENCODE_SET).to_string())
+            .collect();
+        format!("{BASE_DAV_URL}/{root_seg}/{}", encoded_segments.join("/"))
+    }
 }
 
 pub fn build_webdav_url(
@@ -53,17 +79,7 @@ pub fn build_webdav_url(
     rel_path: &str,
 ) -> String {
     let root = subject_root_segment(year, subject_code, language_code);
-    let clean_rel = rel_path.trim_matches('/');
-    if clean_rel.is_empty() {
-        format!("{BASE_DAV_URL}/{root}/")
-    } else {
-        let encoded_segments: Vec<String> = clean_rel
-            .split('/')
-            .filter(|s| !s.is_empty())
-            .map(|seg| utf8_percent_encode(seg, PATH_SEGMENT_ENCODE_SET).to_string())
-            .collect();
-        format!("{BASE_DAV_URL}/{root}/{}", encoded_segments.join("/"))
-    }
+    build_webdav_url_for_root(&root, rel_path)
 }
 
 fn build_client() -> Result<Client, String> {
@@ -147,17 +163,15 @@ pub async fn test_connection(
     }
 }
 
-/// Lists directory contents using WebDAV PROPFIND (Depth: 1).
-pub async fn list_directory(
+/// Lists directory contents for any WebDAV root segment using PROPFIND (Depth: 1).
+pub async fn list_directory_for_root(
     username: &str,
     password: &str,
-    year: i32,
-    subject_code: &str,
-    language_code: i32,
+    root_seg: &str,
     rel_path: &str,
 ) -> Result<Vec<WebDavItem>, String> {
     let client = build_client()?;
-    let mut url = build_webdav_url(year, subject_code, language_code, rel_path);
+    let mut url = build_webdav_url_for_root(root_seg, rel_path);
     if !url.ends_with('/') {
         url.push('/');
     }
@@ -186,12 +200,11 @@ pub async fn list_directory(
 
     let status = resp.status();
     if status.as_u16() == 401 || status.as_u16() == 403 {
-        return Err("Credenciales inválidas o sin permiso para esta asignatura (HTTP 401/403)".to_string());
+        return Err("Credenciales inválidas o sin permiso para esta carpeta (HTTP 401/403)".to_string());
     }
     if status.as_u16() == 404 {
         return Err(format!(
-            "No se encontró la carpeta WebDAV ({}). Revisa el año académico, código o idioma.",
-            subject_root_segment(year, subject_code, language_code)
+            "No se encontró la carpeta WebDAV ({root_seg})."
         ));
     }
     if !status.is_success() && status.as_u16() != 207 {
@@ -203,21 +216,31 @@ pub async fn list_directory(
         .await
         .map_err(|e| format!("Error leyendo respuesta XML: {e}"))?;
 
-    let root_seg = subject_root_segment(year, subject_code, language_code);
-    parse_propfind_xml(&xml_text, &root_seg, rel_path)
+    parse_propfind_xml(&xml_text, root_seg, rel_path)
 }
 
-/// Downloads a single file and returns its raw bytes.
-pub async fn download_file_bytes(
+/// Lists directory contents using WebDAV PROPFIND (Depth: 1).
+pub async fn list_directory(
     username: &str,
     password: &str,
     year: i32,
     subject_code: &str,
     language_code: i32,
     rel_path: &str,
+) -> Result<Vec<WebDavItem>, String> {
+    let root_seg = subject_root_segment(year, subject_code, language_code);
+    list_directory_for_root(username, password, &root_seg, rel_path).await
+}
+
+/// Downloads a single file for any WebDAV root segment and returns its raw bytes.
+pub async fn download_file_bytes_for_root(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    rel_path: &str,
 ) -> Result<Vec<u8>, String> {
     let client = build_client()?;
-    let url = build_webdav_url(year, subject_code, language_code, rel_path);
+    let url = build_webdav_url_for_root(root_seg, rel_path);
 
     let resp = client
         .get(&url)
@@ -237,19 +260,28 @@ pub async fn download_file_bytes(
         .map_err(|e| format!("Error leyendo bytes del archivo: {e}"))
 }
 
-/// Downloads a single file directly to `dest_path`.
-pub async fn download_file_to_path(
+/// Downloads a single file and returns its raw bytes.
+pub async fn download_file_bytes(
     username: &str,
     password: &str,
     year: i32,
     subject_code: &str,
     language_code: i32,
     rel_path: &str,
+) -> Result<Vec<u8>, String> {
+    let root_seg = subject_root_segment(year, subject_code, language_code);
+    download_file_bytes_for_root(username, password, &root_seg, rel_path).await
+}
+
+/// Downloads a single file for any WebDAV root segment directly to `dest_path`.
+pub async fn download_file_to_path_for_root(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    rel_path: &str,
     dest_path: &Path,
 ) -> Result<u64, String> {
-    let bytes =
-        download_file_bytes(username, password, year, subject_code, language_code, rel_path)
-            .await?;
+    let bytes = download_file_bytes_for_root(username, password, root_seg, rel_path).await?;
 
     if let Some(parent) = dest_path.parent() {
         tokio::fs::create_dir_all(parent)
@@ -264,13 +296,25 @@ pub async fn download_file_to_path(
     Ok(bytes.len() as u64)
 }
 
-/// Recursively downloads a WebDAV folder into `dest_dir`.
-pub fn download_folder_recursive<'a>(
+/// Downloads a single file directly to `dest_path`.
+pub async fn download_file_to_path(
+    username: &str,
+    password: &str,
+    year: i32,
+    subject_code: &str,
+    language_code: i32,
+    rel_path: &str,
+    dest_path: &Path,
+) -> Result<u64, String> {
+    let root_seg = subject_root_segment(year, subject_code, language_code);
+    download_file_to_path_for_root(username, password, &root_seg, rel_path, dest_path).await
+}
+
+/// Recursively downloads a WebDAV folder for any root segment into `dest_dir`.
+pub fn download_folder_recursive_for_root<'a>(
     username: &'a str,
     password: &'a str,
-    year: i32,
-    subject_code: &'a str,
-    language_code: i32,
+    root_seg: &'a str,
     rel_path: &'a str,
     dest_dir: &'a Path,
 ) -> Pin<Box<dyn Future<Output = Result<FolderDownloadSummary, String>> + Send + 'a>> {
@@ -279,15 +323,7 @@ pub fn download_folder_recursive<'a>(
             .await
             .map_err(|e| format!("Error creando carpeta local: {e}"))?;
 
-        let items = list_directory(
-            username,
-            password,
-            year,
-            subject_code,
-            language_code,
-            rel_path,
-        )
-        .await?;
+        let items = list_directory_for_root(username, password, root_seg, rel_path).await?;
 
         let mut files_downloaded = 0usize;
         let mut folders_created = 1usize;
@@ -296,12 +332,10 @@ pub fn download_folder_recursive<'a>(
             let safe_name = sanitize_filename(&item.name);
             let child_dest: PathBuf = dest_dir.join(&safe_name);
             if item.is_dir {
-                let sub = download_folder_recursive(
+                let sub = download_folder_recursive_for_root(
                     username,
                     password,
-                    year,
-                    subject_code,
-                    language_code,
+                    root_seg,
                     &item.rel_path,
                     &child_dest,
                 )
@@ -309,12 +343,10 @@ pub fn download_folder_recursive<'a>(
                 files_downloaded += sub.files_downloaded;
                 folders_created += sub.folders_created;
             } else {
-                download_file_to_path(
+                download_file_to_path_for_root(
                     username,
                     password,
-                    year,
-                    subject_code,
-                    language_code,
+                    root_seg,
                     &item.rel_path,
                     &child_dest,
                 )
@@ -329,6 +361,244 @@ pub fn download_folder_recursive<'a>(
             target_path: dest_dir.to_string_lossy().to_string(),
         })
     })
+}
+
+/// Recursively downloads a WebDAV folder into `dest_dir`.
+pub fn download_folder_recursive<'a>(
+    username: &'a str,
+    password: &'a str,
+    year: i32,
+    subject_code: &'a str,
+    language_code: i32,
+    rel_path: &'a str,
+    dest_dir: &'a Path,
+) -> Pin<Box<dyn Future<Output = Result<FolderDownloadSummary, String>> + Send + 'a>> {
+    Box::pin(async move {
+        let root_seg = subject_root_segment(year, subject_code, language_code);
+        download_folder_recursive_for_root(username, password, &root_seg, rel_path, dest_dir).await
+    })
+}
+
+fn build_upload_client() -> Result<Client, String> {
+    Client::builder()
+        .timeout(Duration::from_secs(300))
+        .user_agent("Recursos-UPNA/2.1")
+        .build()
+        .map_err(|e| format!("Error creando cliente HTTP: {e}"))
+}
+
+/// Creates a directory on WebDAV using MKCOL.
+pub async fn create_folder_for_root(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    rel_path: &str,
+    allow_existing: bool,
+) -> Result<(), String> {
+    let client = build_client()?;
+    let mut url = build_webdav_url_for_root(root_seg, rel_path);
+    if !url.ends_with('/') {
+        url.push('/');
+    }
+    let method = Method::from_bytes(b"MKCOL").unwrap();
+    let resp = client
+        .request(method, &url)
+        .basic_auth(username, Some(password))
+        .send()
+        .await
+        .map_err(|e| format!("Error creando carpeta en WebDAV: {e}"))?;
+
+    let status = resp.status();
+    if status.is_success() || (allow_existing && status.as_u16() == 405) {
+        Ok(())
+    } else if status.as_u16() == 405 {
+        Err("Ya existe una carpeta con ese nombre.".to_string())
+    } else {
+        Err(format!("Error creando carpeta: HTTP {status}"))
+    }
+}
+
+/// Uploads raw bytes to a WebDAV file path using PUT.
+pub async fn upload_file_bytes_for_root(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    rel_path: &str,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    let client = build_upload_client()?;
+    let url = build_webdav_url_for_root(root_seg, rel_path);
+    let resp = client
+        .put(&url)
+        .basic_auth(username, Some(password))
+        .body(bytes)
+        .send()
+        .await
+        .map_err(|e| format!("Error subiendo archivo: {e}"))?;
+
+    let status = resp.status();
+    if status.is_success() {
+        Ok(())
+    } else {
+        Err(format!("Error subiendo archivo: HTTP {status}"))
+    }
+}
+
+/// Uploads a local file to `dest_dir_rel/<file_name>` on WebDAV.
+pub async fn upload_local_file_for_root(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    dest_dir_rel: &str,
+    local_path: &Path,
+) -> Result<String, String> {
+    let file_name = local_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| "Nombre de archivo inválido.".to_string())?
+        .to_string();
+    let bytes = tokio::fs::read(local_path)
+        .await
+        .map_err(|e| format!("Error leyendo archivo local '{file_name}': {e}"))?;
+    let clean_dir = dest_dir_rel.trim_matches('/');
+    let rel_path = if clean_dir.is_empty() {
+        file_name.clone()
+    } else {
+        format!("{clean_dir}/{file_name}")
+    };
+    upload_file_bytes_for_root(username, password, root_seg, &rel_path, bytes).await?;
+    Ok(file_name)
+}
+
+/// Recursively uploads a local directory into `dest_parent_rel/<dir_name>` on WebDAV.
+pub fn upload_local_folder_recursive_for_root<'a>(
+    username: &'a str,
+    password: &'a str,
+    root_seg: &'a str,
+    dest_parent_rel: &'a str,
+    local_dir: &'a Path,
+) -> Pin<Box<dyn Future<Output = Result<FolderUploadSummary, String>> + Send + 'a>> {
+    Box::pin(async move {
+        let dir_name = local_dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "Nombre de carpeta inválido.".to_string())?;
+        let clean_parent = dest_parent_rel.trim_matches('/');
+        let target_rel = if clean_parent.is_empty() {
+            dir_name.to_string()
+        } else {
+            format!("{clean_parent}/{dir_name}")
+        };
+
+        create_folder_for_root(username, password, root_seg, &target_rel, true).await?;
+
+        let mut files_uploaded = 0usize;
+        let mut folders_created = 1usize;
+
+        let mut read_dir = tokio::fs::read_dir(local_dir)
+            .await
+            .map_err(|e| format!("Error leyendo carpeta local: {e}"))?;
+
+        while let Some(entry) = read_dir
+            .next_entry()
+            .await
+            .map_err(|e| format!("Error recorriendo carpeta local: {e}"))?
+        {
+            let path = entry.path();
+            let meta = entry
+                .metadata()
+                .await
+                .map_err(|e| format!("Error leyendo metadatos: {e}"))?;
+            if meta.is_dir() {
+                let sub = upload_local_folder_recursive_for_root(
+                    username,
+                    password,
+                    root_seg,
+                    &target_rel,
+                    &path,
+                )
+                .await?;
+                files_uploaded += sub.files_uploaded;
+                folders_created += sub.folders_created;
+            } else if meta.is_file() {
+                upload_local_file_for_root(username, password, root_seg, &target_rel, &path).await?;
+                files_uploaded += 1;
+            }
+        }
+
+        Ok(FolderUploadSummary {
+            files_uploaded,
+            folders_created,
+        })
+    })
+}
+
+/// Deletes a file or folder on WebDAV using DELETE.
+pub async fn delete_item_for_root(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    rel_path: &str,
+    is_dir: bool,
+) -> Result<(), String> {
+    let client = build_client()?;
+    let mut url = build_webdav_url_for_root(root_seg, rel_path);
+    if is_dir && !url.ends_with('/') {
+        url.push('/');
+    }
+    let resp = client
+        .delete(&url)
+        .basic_auth(username, Some(password))
+        .send()
+        .await
+        .map_err(|e| format!("Error eliminando elemento: {e}"))?;
+
+    let status = resp.status();
+    if status.is_success() || status.as_u16() == 404 {
+        Ok(())
+    } else {
+        Err(format!("Error eliminando elemento: HTTP {status}"))
+    }
+}
+
+/// Renames / moves a file or folder on WebDAV using MOVE.
+pub async fn rename_item_for_root(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    old_rel_path: &str,
+    new_rel_path: &str,
+    is_dir: bool,
+) -> Result<(), String> {
+    let client = build_client()?;
+    let mut src_url = build_webdav_url_for_root(root_seg, old_rel_path);
+    let mut dst_url = build_webdav_url_for_root(root_seg, new_rel_path);
+    if is_dir {
+        if !src_url.ends_with('/') {
+            src_url.push('/');
+        }
+        if !dst_url.ends_with('/') {
+            dst_url.push('/');
+        }
+    }
+    let method = Method::from_bytes(b"MOVE").unwrap();
+    let resp = client
+        .request(method, &src_url)
+        .basic_auth(username, Some(password))
+        .header("Destination", &dst_url)
+        .header("Overwrite", "F")
+        .send()
+        .await
+        .map_err(|e| format!("Error renombrando elemento: {e}"))?;
+
+    let status = resp.status();
+    if status.is_success() {
+        Ok(())
+    } else if status.as_u16() == 412 {
+        Err("Ya existe un elemento con ese nombre.".to_string())
+    } else {
+        Err(format!("Error renombrando elemento: HTTP {status}"))
+    }
 }
 
 pub fn sanitize_filename(name: &str) -> String {

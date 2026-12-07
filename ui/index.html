@@ -67,11 +67,18 @@
       </div>
 
       <div class="rail-nav">
-        <button class="rail-btn active" data-view="files" data-i18n-title="rail.filesTitle" title="Asignaturas y Archivos">
+        <button class="rail-btn active" data-view="files" data-i18n-title="rail.filesTitle" title="Asignaturas y Recursos">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
             <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
           </svg>
-          <span data-i18n="rail.files">Archivos</span>
+          <span data-i18n="rail.files">Recursos</span>
+        </button>
+
+        <button class="rail-btn" data-view="misitio" data-i18n-title="rail.misitioTitle" title="MiSitio (Nube personal UPNA)">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+          </svg>
+          <span data-i18n="rail.misitio">MiSitio</span>
         </button>
 
         <button class="rail-btn" data-view="catalog" data-i18n-title="rail.catalogTitle" title="Asignaturas">
@@ -191,6 +198,51 @@
                 </tr>
               </thead>
               <tbody id="files-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- VIEW 1B: MISITIO (PERSONAL CLOUD WEBDAV) -->
+    <main id="view-misitio" class="view-pane">
+      <section class="files-main">
+        <div class="files-workspace">
+          <header class="workspace-header">
+            <div class="workspace-title-group">
+              <h2 data-i18n="misitio.title">MiSitio</h2>
+              <div class="workspace-meta">
+                <span id="misitio-subtitle" class="workspace-subtitle" data-i18n="misitio.subtitle">Tu espacio personal en la nube de MiAulario</span>
+              </div>
+            </div>
+            <div class="workspace-actions">
+              <button id="btn-misitio-new-folder" class="btn btn-secondary" data-i18n="misitio.newFolder">Nueva carpeta</button>
+              <button id="btn-misitio-upload-files" class="btn btn-primary" data-i18n="misitio.uploadFiles">Subir archivos</button>
+              <button id="btn-misitio-upload-folder" class="btn btn-secondary" data-i18n="misitio.uploadFolder">Subir carpeta</button>
+              <button id="btn-misitio-refresh" class="btn btn-secondary" data-i18n="files.refresh" data-i18n-title="files.refreshTitle" title="Recargar carpeta">Actualizar</button>
+              <button id="btn-misitio-download-folder" class="btn btn-secondary" data-i18n="files.downloadFolder" data-i18n-title="files.downloadFolderTitle" title="Descargar toda la carpeta actual">Descargar carpeta</button>
+            </div>
+          </header>
+
+          <div class="toolbar">
+            <div id="misitio-breadcrumbs" class="breadcrumbs"></div>
+            <input id="misitio-search-input" class="file-search" type="text" data-i18n-placeholder="files.searchInFolderPlaceholder" placeholder="Buscar en esta carpeta..." />
+          </div>
+
+          <div id="misitio-status" class="status-bar hidden"></div>
+
+          <div id="misitio-table-wrap" class="files-table-wrap">
+            <table class="files-table">
+              <thead>
+                <tr>
+                  <th class="sortable-th misitio-sort-th sort-active" data-misitio-sort="name"><span data-i18n="files.colName">Nombre</span> <span class="sort-indicator">▲</span></th>
+                  <th class="sortable-th misitio-sort-th" data-misitio-sort="type" style="width: 110px;"><span data-i18n="files.colType">Tipo</span> <span class="sort-indicator"></span></th>
+                  <th class="sortable-th misitio-sort-th" data-misitio-sort="size" style="width: 110px;"><span data-i18n="files.colSize">Tamaño</span> <span class="sort-indicator"></span></th>
+                  <th class="sortable-th misitio-sort-th" data-misitio-sort="date" style="width: 170px;"><span data-i18n="files.colModified">Modificado</span> <span class="sort-indicator"></span></th>
+                  <th style="width: 190px; text-align: right;" data-i18n="files.colActions">Acciones</th>
+                </tr>
+              </thead>
+              <tbody id="misitio-tbody"></tbody>
             </table>
           </div>
         </div>
@@ -527,7 +579,7 @@
           <section class="card">
             <div class="update-card-header">
               <h3 data-i18n="settings.updatesCardTitle">Actualizaciones</h3>
-              <span id="set-update-version" class="badge">v2.0.0</span>
+              <span id="set-update-version" class="badge">v2.1.0</span>
             </div>
             <p id="set-update-status" class="muted update-status-text" data-i18n="settings.updatesDefault">
               Las actualizaciones se descargan silenciosamente en segundo plano y se aplican al reiniciar.

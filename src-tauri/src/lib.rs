@@ -5,7 +5,7 @@ use chrono::Datelike;
 use recursos_upna_core::{
     db::{self, Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, UserSettings},
     mail,
-    webdav::{self, FolderDownloadSummary, WebDavItem},
+    webdav::{self, FolderDownloadSummary, FolderUploadSummary, WebDavItem},
 };
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -952,6 +952,277 @@ async fn download_webdav_folder(
     notify_if_enabled(&app, &state, title, &body);
 
     Ok(summary)
+}
+
+#[tauri::command]
+async fn misitio_list_dir(
+    state: State<'_, AppState>,
+    rel_path: String,
+) -> Result<Vec<WebDavItem>, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    webdav::list_directory_for_root(&user, &pass, &root, &rel_path).await
+}
+
+#[tauri::command]
+async fn misitio_preview_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rel_path: String,
+    file_name: String,
+) -> Result<PreviewPayload, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    let bytes = webdav::download_file_bytes_for_root(&user, &pass, &root, &rel_path).await?;
+
+    let cache_root = get_temp_cache_root(&app, &state);
+    let cache_dir = cache_root.join("_misitio");
+    tokio::fs::create_dir_all(&cache_dir)
+        .await
+        .map_err(|e| format!("Error creando caché temporal: {e}"))?;
+
+    let safe_name = webdav::sanitize_filename(&file_name);
+    let local_path = cache_dir.join(&safe_name);
+    tokio::fs::write(&local_path, &bytes)
+        .await
+        .map_err(|e| format!("Error guardando archivo en caché temporal: {e}"))?;
+
+    enforce_temp_cache_limit(&cache_root, MAX_TEMP_CACHE_BYTES, Some(&local_path));
+
+    let extension = local_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let mime_type = mime_guess::from_path(&local_path)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_string();
+
+    let size = bytes.len() as u64;
+    let too_large_for_inline = bytes.len() > MAX_INLINE_PREVIEW_BYTES;
+    let base64_data = if too_large_for_inline {
+        None
+    } else {
+        Some(B64.encode(&bytes))
+    };
+
+    Ok(PreviewPayload {
+        local_path: local_path.to_string_lossy().to_string(),
+        file_name,
+        extension,
+        mime_type,
+        size,
+        base64_data,
+        too_large_for_inline,
+    })
+}
+
+#[tauri::command]
+async fn misitio_open_file_external(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rel_path: String,
+    file_name: String,
+) -> Result<String, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    let bytes = webdav::download_file_bytes_for_root(&user, &pass, &root, &rel_path).await?;
+
+    let cache_root = get_temp_cache_root(&app, &state);
+    let cache_dir = cache_root.join("_misitio");
+    tokio::fs::create_dir_all(&cache_dir)
+        .await
+        .map_err(|e| format!("Error creando carpeta temporal: {e}"))?;
+
+    let safe_name = webdav::sanitize_filename(&file_name);
+    let local_path = cache_dir.join(&safe_name);
+    tokio::fs::write(&local_path, &bytes)
+        .await
+        .map_err(|e| format!("Error guardando archivo temporal: {e}"))?;
+
+    enforce_temp_cache_limit(&cache_root, MAX_TEMP_CACHE_BYTES, Some(&local_path));
+
+    let path_str = local_path.to_string_lossy().to_string();
+    app.opener()
+        .open_path(&path_str, None::<&str>)
+        .map_err(|e| format!("No se pudo abrir con la aplicación del sistema: {e}"))?;
+
+    Ok(path_str)
+}
+
+#[tauri::command]
+async fn misitio_download_file(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rel_path: String,
+    file_name: String,
+    ask_location: bool,
+) -> Result<String, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    let safe_name = webdav::sanitize_filename(&file_name);
+
+    let dest_path: PathBuf = if ask_location {
+        let chosen = app
+            .dialog()
+            .file()
+            .set_file_name(&safe_name)
+            .blocking_save_file();
+        match chosen {
+            Some(fp) => fp.into_path().map_err(|e| format!("Ruta no válida: {e}"))?,
+            None => return Err("Descarga cancelada".to_string()),
+        }
+    } else {
+        let base_dir = state
+            .db
+            .get_user_settings()?
+            .and_then(|s| s.download_dir)
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .unwrap_or_else(|| state.db.app_data_dir().join("downloads"));
+        base_dir.join("MiSitio").join(&safe_name)
+    };
+
+    webdav::download_file_to_path_for_root(&user, &pass, &root, &rel_path, &dest_path).await?;
+
+    let dest_str = dest_path.to_string_lossy().to_string();
+    let (title, body) = match get_ui_lang(&state) {
+        "eu" => ("Deskarga osatuta", format!("{file_name} behar bezala gordeta.")),
+        "en" => ("Download completed", format!("{file_name} saved successfully.")),
+        _ => ("Descarga completada", format!("{file_name} guardado correctamente.")),
+    };
+    notify_if_enabled(&app, &state, title, &body);
+    Ok(dest_str)
+}
+
+#[tauri::command]
+async fn misitio_download_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rel_path: String,
+    folder_name: String,
+) -> Result<FolderDownloadSummary, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+
+    let picked = app.dialog().file().blocking_pick_folder();
+    let base_dir: PathBuf = match picked {
+        Some(fp) => fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?,
+        None => return Err("Descarga cancelada".to_string()),
+    };
+
+    let target_name = if folder_name.trim().is_empty() {
+        "MiSitio".to_string()
+    } else {
+        webdav::sanitize_filename(&folder_name)
+    };
+    let dest_dir = base_dir.join(target_name);
+    let summary =
+        webdav::download_folder_recursive_for_root(&user, &pass, &root, &rel_path, &dest_dir)
+            .await?;
+
+    let (title, body) = match get_ui_lang(&state) {
+        "eu" => (
+            "Karpeta deskargatuta",
+            format!("{} fitxategi deskargatuta hemen: {}", summary.files_downloaded, summary.target_path),
+        ),
+        "en" => (
+            "Folder downloaded",
+            format!("{} files downloaded to {}", summary.files_downloaded, summary.target_path),
+        ),
+        _ => (
+            "Carpeta descargada",
+            format!("{} archivos descargados en {}", summary.files_downloaded, summary.target_path),
+        ),
+    };
+    notify_if_enabled(&app, &state, title, &body);
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn misitio_upload_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rel_path: String,
+) -> Result<usize, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    let picked = app.dialog().file().blocking_pick_files();
+    let Some(files) = picked else {
+        return Ok(0);
+    };
+    let mut uploaded = 0usize;
+    for fp in files {
+        let local_path = fp.into_path().map_err(|e| format!("Ruta no válida: {e}"))?;
+        webdav::upload_local_file_for_root(&user, &pass, &root, &rel_path, &local_path).await?;
+        uploaded += 1;
+    }
+    Ok(uploaded)
+}
+
+#[tauri::command]
+async fn misitio_upload_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    rel_path: String,
+) -> Result<FolderUploadSummary, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    let picked = app.dialog().file().blocking_pick_folder();
+    let Some(fp) = picked else {
+        return Ok(FolderUploadSummary {
+            files_uploaded: 0,
+            folders_created: 0,
+        });
+    };
+    let local_dir = fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?;
+    webdav::upload_local_folder_recursive_for_root(&user, &pass, &root, &rel_path, &local_dir).await
+}
+
+#[tauri::command]
+async fn misitio_create_folder(
+    state: State<'_, AppState>,
+    parent_rel_path: String,
+    folder_name: String,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    let clean_name = folder_name.trim().trim_matches('/');
+    if clean_name.is_empty() {
+        return Err("El nombre de la carpeta no puede estar vacío.".to_string());
+    }
+    let clean_parent = parent_rel_path.trim_matches('/');
+    let target = if clean_parent.is_empty() {
+        clean_name.to_string()
+    } else {
+        format!("{clean_parent}/{clean_name}")
+    };
+    webdav::create_folder_for_root(&user, &pass, &root, &target, false).await
+}
+
+#[tauri::command]
+async fn misitio_delete_item(
+    state: State<'_, AppState>,
+    rel_path: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    webdav::delete_item_for_root(&user, &pass, &root, &rel_path, is_dir).await
+}
+
+#[tauri::command]
+async fn misitio_rename_item(
+    state: State<'_, AppState>,
+    old_rel_path: String,
+    new_rel_path: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let root = webdav::misitio_root_segment(&user);
+    webdav::rename_item_for_root(&user, &pass, &root, &old_rel_path, &new_rel_path, is_dir).await
 }
 
 #[tauri::command]
@@ -2077,6 +2348,16 @@ pub fn run() {
             open_local_file,
             download_webdav_file,
             download_webdav_folder,
+            misitio_list_dir,
+            misitio_preview_file,
+            misitio_open_file_external,
+            misitio_download_file,
+            misitio_download_folder,
+            misitio_upload_files,
+            misitio_upload_folder,
+            misitio_create_folder,
+            misitio_delete_item,
+            misitio_rename_item,
             send_test_notification,
             get_system_theme,
             set_window_theme,

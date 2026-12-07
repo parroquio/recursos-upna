@@ -563,6 +563,210 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             })
         }
 
+        "misitio_list_dir" => {
+            #[derive(Deserialize)]
+            struct Args {
+                rel_path: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let root = webdav::misitio_root_segment(&user);
+            runtime().block_on(async {
+                let items = webdav::list_directory_for_root(&user, &pass, &root, &a.rel_path).await?;
+                serde_json::to_value(items).map_err(|e| e.to_string())
+            })
+        }
+
+        "misitio_preview_file" => {
+            #[derive(Deserialize)]
+            struct Args {
+                rel_path: String,
+                file_name: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let root = webdav::misitio_root_segment(&user);
+            runtime().block_on(async {
+                let bytes = webdav::download_file_bytes_for_root(&user, &pass, &root, &a.rel_path).await?;
+                let cache_dir = st.cache_dir.join("_misitio");
+                tokio::fs::create_dir_all(&cache_dir)
+                    .await
+                    .map_err(|e| format!("Error creando caché temporal: {e}"))?;
+                let safe_name = webdav::sanitize_filename(&a.file_name);
+                let local_path = cache_dir.join(&safe_name);
+                tokio::fs::write(&local_path, &bytes)
+                    .await
+                    .map_err(|e| format!("Error guardando archivo temporal: {e}"))?;
+                enforce_temp_cache_limit(&st.cache_dir, MAX_TEMP_CACHE_BYTES, Some(&local_path));
+                let extension = local_path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                let mime_type = mime_guess::from_path(&local_path)
+                    .first_or_octet_stream()
+                    .essence_str()
+                    .to_string();
+                serde_json::to_value(PreviewPayload {
+                    local_path: local_path.to_string_lossy().to_string(),
+                    file_name: a.file_name,
+                    extension,
+                    mime_type,
+                    size: bytes.len() as u64,
+                })
+                .map_err(|e| e.to_string())
+            })
+        }
+
+        "misitio_download_file" => {
+            #[derive(Deserialize)]
+            struct Args {
+                rel_path: String,
+                file_name: String,
+                dest_dir: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let root = webdav::misitio_root_segment(&user);
+            let safe_name = webdav::sanitize_filename(&a.file_name);
+            let dest_path = PathBuf::from(&a.dest_dir).join("MiSitio").join(&safe_name);
+            runtime().block_on(async {
+                webdav::download_file_to_path_for_root(&user, &pass, &root, &a.rel_path, &dest_path).await?;
+                Ok(json!(dest_path.to_string_lossy().to_string()))
+            })
+        }
+
+        "misitio_download_folder" => {
+            #[derive(Deserialize)]
+            struct Args {
+                rel_path: String,
+                folder_name: String,
+                dest_dir: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let root = webdav::misitio_root_segment(&user);
+            let target_name = if a.folder_name.trim().is_empty() {
+                "MiSitio".to_string()
+            } else {
+                webdav::sanitize_filename(&a.folder_name)
+            };
+            let dest = PathBuf::from(&a.dest_dir).join(target_name);
+            runtime().block_on(async {
+                let summary =
+                    webdav::download_folder_recursive_for_root(&user, &pass, &root, &a.rel_path, &dest)
+                        .await?;
+                serde_json::to_value(summary).map_err(|e| e.to_string())
+            })
+        }
+
+        "misitio_upload_files" => {
+            #[derive(Deserialize)]
+            struct Args {
+                rel_path: String,
+                local_paths: Vec<String>,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let root = webdav::misitio_root_segment(&user);
+            runtime().block_on(async {
+                let mut count = 0usize;
+                for p in a.local_paths {
+                    webdav::upload_local_file_for_root(&user, &pass, &root, &a.rel_path, Path::new(&p)).await?;
+                    count += 1;
+                }
+                Ok(json!(count))
+            })
+        }
+
+        "misitio_upload_folder" => {
+            #[derive(Deserialize)]
+            struct Args {
+                rel_path: String,
+                local_dir: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let root = webdav::misitio_root_segment(&user);
+            runtime().block_on(async {
+                let summary = webdav::upload_local_folder_recursive_for_root(
+                    &user,
+                    &pass,
+                    &root,
+                    &a.rel_path,
+                    Path::new(&a.local_dir),
+                )
+                .await?;
+                serde_json::to_value(summary).map_err(|e| e.to_string())
+            })
+        }
+
+        "misitio_create_folder" => {
+            #[derive(Deserialize)]
+            struct Args {
+                parent_rel_path: String,
+                folder_name: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let root = webdav::misitio_root_segment(&user);
+            let clean_name = a.folder_name.trim().trim_matches('/');
+            if clean_name.is_empty() {
+                return Err("El nombre de la carpeta no puede estar vacío.".to_string());
+            }
+            let clean_parent = a.parent_rel_path.trim_matches('/');
+            let target = if clean_parent.is_empty() {
+                clean_name.to_string()
+            } else {
+                format!("{clean_parent}/{clean_name}")
+            };
+            runtime().block_on(webdav::create_folder_for_root(&user, &pass, &root, &target, false))?;
+            Ok(json!(true))
+        }
+
+        "misitio_delete_item" => {
+            #[derive(Deserialize)]
+            struct Args {
+                rel_path: String,
+                is_dir: bool,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let root = webdav::misitio_root_segment(&user);
+            runtime().block_on(webdav::delete_item_for_root(&user, &pass, &root, &a.rel_path, a.is_dir))?;
+            Ok(json!(true))
+        }
+
+        "misitio_rename_item" => {
+            #[derive(Deserialize)]
+            struct Args {
+                old_rel_path: String,
+                new_rel_path: String,
+                is_dir: bool,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let root = webdav::misitio_root_segment(&user);
+            runtime().block_on(webdav::rename_item_for_root(
+                &user,
+                &pass,
+                &root,
+                &a.old_rel_path,
+                &a.new_rel_path,
+                a.is_dir,
+            ))?;
+            Ok(json!(true))
+        }
+
         "mail_get_account_info" => {
             let st = state()?;
             let (user, _) = get_active_credentials(st)?;

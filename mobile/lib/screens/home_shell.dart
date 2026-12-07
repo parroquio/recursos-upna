@@ -4,6 +4,7 @@ import '../state/app_state.dart';
 import 'catalog_screen.dart';
 import 'files_screen.dart';
 import 'mail_screen.dart';
+import 'misitio_screen.dart';
 import 'settings_screen.dart';
 
 class HomeShell extends StatefulWidget {
@@ -133,8 +134,9 @@ class _HomeShellState extends State<HomeShell> {
     final pages = [
       FilesScreen(
         appState: widget.appState,
-        onGoToCatalog: () => setState(() => _index = 1),
+        onGoToCatalog: () => setState(() => _index = 2),
       ),
+      MiSitioScreen(appState: widget.appState),
       CatalogScreen(appState: widget.appState),
       MailScreen(appState: widget.appState),
       SettingsScreen(appState: widget.appState),
@@ -150,6 +152,11 @@ class _HomeShellState extends State<HomeShell> {
             icon: const Icon(Icons.folder_outlined),
             selectedIcon: const Icon(Icons.folder),
             label: i18n.t('nav.files'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.cloud_outlined),
+            selectedIcon: const Icon(Icons.cloud),
+            label: i18n.t('nav.misitio'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.menu_book_outlined),
