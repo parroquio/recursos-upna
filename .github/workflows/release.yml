@@ -33,11 +33,13 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Setup Rust
+        if: matrix.platform != 'self-hosted'
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Rust cache
+        if: matrix.platform != 'self-hosted'
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
