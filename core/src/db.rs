@@ -1416,7 +1416,7 @@ impl Database {
         let cnt: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM assignments
-                 WHERE status = 'OPEN' AND due_time_ms >= ?1",
+                 WHERE submitted = 0 AND ((due_time_ms > 0 AND due_time_ms > ?1) OR (due_time_ms = 0 AND status = 'OPEN'))",
                 params![now_ms],
                 |r| r.get(0),
             )

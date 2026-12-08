@@ -470,6 +470,12 @@
                 <option value="" data-i18n="assignments.allSubjects">Todas las asignaturas</option>
               </select>
             </div>
+            <div class="assignments-status-pills" id="assignments-status-pills">
+              <button type="button" class="status-pill active" data-status="all" data-i18n="assignments.filterAll">Todas</button>
+              <button type="button" class="status-pill" data-status="open" data-i18n="assignments.filterOpen">Abiertas</button>
+              <button type="button" class="status-pill" data-status="submitted" data-i18n="assignments.filterSubmitted">Entregadas</button>
+              <button type="button" class="status-pill" data-status="closed" data-i18n="assignments.filterClosed">Cerradas</button>
+            </div>
             <input id="assignments-search-input" type="text" data-i18n-placeholder="assignments.searchPlaceholder" placeholder="Buscar tarea por título o asignatura..." />
           </div>
 
@@ -506,7 +512,7 @@
                 </div>
               </div>
               <div class="mail-reader-meta">
-                <div><span id="assignment-detail-site" class="badge"></span></div>
+                <div><span id="assignment-detail-site" class="badge"></span> <span id="assignment-detail-status-badge" class="badge"></span></div>
                 <div><strong data-i18n="assignments.dueLabel">Fecha límite:</strong> <span id="assignment-detail-due"></span></div>
               </div>
               <div id="assignment-attachments-bar" class="mail-attachments-bar hidden"></div>

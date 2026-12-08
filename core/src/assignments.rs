@@ -181,10 +181,10 @@ fn parse_assignments_json(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        // Inspect student's own submission if included in `submissions` array
+        // Inspect student's own submission in `submissions[0]`.
+        // Note: Sakai sets `submitted: true` even when status is "No ha empezado"!
+        // The reliable indicator is `dateSubmittedEpochSeconds > 0` (or non-empty `dateSubmitted`).
         let mut submitted = false;
-        let mut graded = false;
-        let mut grade: Option<String> = None;
         let mut submission_status = String::new();
 
         if let Some(subs) = obj.get("submissions").and_then(|v| v.as_array()) {
@@ -195,38 +195,21 @@ fn parse_assignments_json(
                     .unwrap_or("")
                     .trim()
                     .to_string();
-                let is_user_sub = sub
-                    .get("userSubmission")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let sub_submitted = sub
-                    .get("submitted")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false);
-                let sub_time = extract_time_ms(sub, "dateSubmitted");
-                submitted = sub_submitted || is_user_sub || sub_time > 0;
-
-                graded = sub
-                    .get("graded")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false)
-                    || sub
-                        .get("gradeReleased")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-
-                let g = sub
-                    .get("grade")
+                let date_sub_epoch = sub
+                    .get("dateSubmittedEpochSeconds")
+                    .and_then(|v| v.as_i64())
+                    .unwrap_or(0);
+                let date_sub_str = sub
+                    .get("dateSubmitted")
                     .and_then(|v| v.as_str())
-                    .map(|s| s.trim().to_string())
-                    .filter(|s| !s.is_empty());
-                if g.is_some() {
-                    grade = g;
-                    graded = true;
-                }
+                    .unwrap_or("")
+                    .trim();
+                submitted = date_sub_epoch > 0 || !date_sub_str.is_empty();
                 submission_status = raw_st;
             }
         }
+        let graded = false;
+        let grade: Option<String> = None;
 
         // Direct portal URL to open this assignment in MiAulario
         let web_url = if !site_id.is_empty() {

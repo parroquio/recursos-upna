@@ -4054,23 +4054,15 @@ function updateAssignmentsRailBadge(pendingCount) {
 
 function getAssignmentStatusInfo(item) {
   const now = Date.now();
-  if (item.graded) {
-    return {
-      key: "graded",
-      label: item.grade
-        ? `${t("assignments.statusGraded")} (${item.grade}${item.max_grade ? `/${item.max_grade}` : ""})`
-        : t("assignments.statusGraded"),
-      cls: "assignment-badge-graded",
-    };
-  }
   if (item.submitted) {
     return {
       key: "submitted",
       label: t("assignments.statusSubmitted"),
-      cls: "assignment-badge-submitted",
+      cls: "assignment-badge-graded",
     };
   }
-  if (item.status !== "OPEN" || (item.due_time_ms > 0 && item.due_time_ms < now)) {
+  const pastDue = item.due_time_ms > 0 ? item.due_time_ms <= now : item.status !== "OPEN";
+  if (pastDue) {
     return {
       key: "closed",
       label: t("assignments.statusClosed"),
@@ -4078,8 +4070,8 @@ function getAssignmentStatusInfo(item) {
     };
   }
   return {
-    key: "pending",
-    label: t("assignments.statusPending"),
+    key: "open",
+    label: t("assignments.statusOpen"),
     cls: "assignment-badge-pending",
   };
 }
@@ -4125,11 +4117,10 @@ async function loadAssignments(refresh = false) {
   try {
     const items = await invoke("assignments_list", { refresh });
     state.assignments.items = Array.isArray(items) ? items : [];
-    const now = Date.now();
-    const upcoming = state.assignments.items.filter(
-      (a) => a.status === "OPEN" && a.due_time_ms >= now
+    const openCount = state.assignments.items.filter(
+      (a) => getAssignmentStatusInfo(a).key === "open"
     ).length;
-    updateAssignmentsRailBadge(upcoming);
+    updateAssignmentsRailBadge(openCount);
     renderAssignmentsSiteFilter();
     renderAssignmentsList();
   } catch (err) {
@@ -4201,11 +4192,13 @@ function renderAssignmentsList() {
   const listEl = $("assignments-list");
   if (!listEl) return;
   const siteFilter = state.assignments.siteFilter || "";
+  const statusFilter = state.assignments.statusFilter || "all";
   const q = state.assignments.search || "";
-  const now = Date.now();
 
   const filtered = state.assignments.items.filter((a) => {
     if (siteFilter && a.site_id !== siteFilter) return false;
+    const st = getAssignmentStatusInfo(a);
+    if (statusFilter !== "all" && st.key !== statusFilter) return false;
     if (q) {
       const hay = `${a.title} ${a.site_title}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -4220,16 +4213,17 @@ function renderAssignmentsList() {
 
   listEl.innerHTML = "";
   for (const item of filtered) {
-    const isUpcoming = item.status === "OPEN" && item.due_time_ms >= now;
+    const st = getAssignmentStatusInfo(item);
     const row = document.createElement("div");
     row.className =
       "announcement-item" +
-      (isUpcoming ? " unread" : "") +
+      (st.key === "open" ? " unread" : "") +
       (state.assignments.activeId === item.id ? " active" : "");
 
     row.innerHTML = `
       <div class="announcement-item-top">
         <span class="announcement-item-site">${escapeHtml(item.site_title || "GENERAL")}</span>
+        <span class="badge ${st.cls}" style="font-size: 10.5px; padding: 2px 7px;">${escapeHtml(st.label)}</span>
       </div>
       <div class="announcement-item-title-row">
         <span class="announcement-item-title">${escapeHtml(item.title || "(Sin título)")}</span>
@@ -4254,8 +4248,12 @@ function openAssignmentDetail(item) {
   $("assignment-reader-empty").classList.add("hidden");
   $("assignment-reader-content").classList.remove("hidden");
 
+  const st = getAssignmentStatusInfo(item);
   $("assignment-detail-title").textContent = item.title || "(Sin título)";
   $("assignment-detail-site").textContent = item.site_title || "GENERAL";
+  const statusEl = $("assignment-detail-status-badge");
+  statusEl.textContent = st.label;
+  statusEl.className = `badge ${st.cls}`;
   $("assignment-detail-due").textContent = formatAnnouncementDate(item.due_time_ms);
 
   const attBar = $("assignment-attachments-bar");
