@@ -114,6 +114,17 @@ pub struct Subject {
     pub custom_year: Option<i32>,
     #[serde(default)]
     pub site_id: String,
+    #[serde(default)]
+    pub sort_order: i32,
+    #[serde(default)]
+    pub is_hidden: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SubjectPreference {
+    pub id: i64,
+    pub sort_order: i32,
+    pub is_hidden: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -247,6 +258,14 @@ impl Database {
         );
         let _ = conn.execute(
             "ALTER TABLE subjects ADD COLUMN site_id TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE subjects ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE subjects ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0",
             [],
         );
 
@@ -524,17 +543,19 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let query = if only_enrolled {
             "SELECT s.id, s.degree, s.year_level, s.code, s.name, s.language_code,
-                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year, s.site_id
+                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year, s.site_id,
+                    s.sort_order, s.is_hidden
              FROM subjects s
              LEFT JOIN languages l ON l.code = s.language_code
-             WHERE s.is_enrolled = 1
-             ORDER BY s.name COLLATE NOCASE ASC"
+             WHERE s.is_enrolled = 1 AND s.is_hidden = 0
+             ORDER BY s.sort_order ASC, s.name COLLATE NOCASE ASC"
         } else {
             "SELECT s.id, s.degree, s.year_level, s.code, s.name, s.language_code,
-                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year, s.site_id
+                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year, s.site_id,
+                    s.sort_order, s.is_hidden
              FROM subjects s
              LEFT JOIN languages l ON l.code = s.language_code
-             ORDER BY s.name COLLATE NOCASE ASC"
+             ORDER BY s.sort_order ASC, s.name COLLATE NOCASE ASC"
         };
 
         let mut stmt = conn.prepare(query).map_err(|e| e.to_string())?;
@@ -551,6 +572,8 @@ impl Database {
                     is_enrolled: r.get::<_, i32>(7)? != 0,
                     custom_year: r.get(8)?,
                     site_id: r.get::<_, String>(9).unwrap_or_default(),
+                    sort_order: r.get::<_, i32>(10).unwrap_or(0),
+                    is_hidden: r.get::<_, i32>(11).unwrap_or(0) != 0,
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -566,7 +589,8 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
             "SELECT s.id, s.degree, s.year_level, s.code, s.name, s.language_code,
-                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year, s.site_id
+                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year, s.site_id,
+                    s.sort_order, s.is_hidden
              FROM subjects s
              LEFT JOIN languages l ON l.code = s.language_code
              WHERE s.id = ?1",
@@ -583,6 +607,8 @@ impl Database {
                     is_enrolled: r.get::<_, i32>(7)? != 0,
                     custom_year: r.get(8)?,
                     site_id: r.get::<_, String>(9).unwrap_or_default(),
+                    sort_order: r.get::<_, i32>(10).unwrap_or(0),
+                    is_hidden: r.get::<_, i32>(11).unwrap_or(0) != 0,
                 })
             },
         )
@@ -590,14 +616,46 @@ impl Database {
         .map_err(|e| format!("Error leyendo asignatura: {e}"))
     }
 
-    /// Replaces the local subject cache with the user's live `course_asig` sites from MiAulario.
+    /// Replaces the local subject cache with the user's live `course_asig` sites from MiAulario,
+    /// preserving any custom `sort_order` and `is_hidden` preferences per `site_id`.
     pub fn sync_sakai_sites(&self, sites: &[crate::sites::SakaiSite]) -> Result<Vec<Subject>, String> {
         if !sites.is_empty() {
             let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut prefs: std::collections::HashMap<String, (i32, i32)> =
+                std::collections::HashMap::new();
+            let mut max_order: i32 = -1;
+            {
+                let mut stmt = conn
+                    .prepare("SELECT site_id, sort_order, is_hidden FROM subjects WHERE site_id != ''")
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, i32>(1)?,
+                            r.get::<_, i32>(2)?,
+                        ))
+                    })
+                    .map_err(|e| e.to_string())?;
+                for row in rows.flatten() {
+                    if row.1 > max_order {
+                        max_order = row.1;
+                    }
+                    prefs.insert(row.0, (row.1, row.2));
+                }
+            }
+
             let tx = conn.transaction().map_err(|e| e.to_string())?;
             tx.execute("DELETE FROM subjects", [])
                 .map_err(|e| format!("Error limpiando asignaturas cacheadas: {e}"))?;
             for site in sites {
+                let (sort_order, is_hidden) = match prefs.get(&site.site_id) {
+                    Some(&(ord, hid)) => (ord, hid),
+                    None => {
+                        max_order += 1;
+                        (max_order, 0)
+                    }
+                };
                 let lang_name = match site.language_code {
                     1 => "Castellano".to_string(),
                     2 => "Euskera".to_string(),
@@ -610,13 +668,15 @@ impl Database {
                 )
                 .map_err(|e| e.to_string())?;
                 tx.execute(
-                    "INSERT INTO subjects (degree, year_level, code, name, language_code, is_enrolled, custom_year, site_id)
-                     VALUES (?1, 0, ?2, ?3, ?4, 1, ?5, ?6)
+                    "INSERT INTO subjects (degree, year_level, code, name, language_code, is_enrolled, custom_year, site_id, sort_order, is_hidden)
+                     VALUES (?1, 0, ?2, ?3, ?4, 1, ?5, ?6, ?7, ?8)
                      ON CONFLICT(degree, code, language_code) DO UPDATE SET
                         name = excluded.name,
                         is_enrolled = 1,
                         custom_year = excluded.custom_year,
-                        site_id = excluded.site_id",
+                        site_id = excluded.site_id,
+                        sort_order = excluded.sort_order,
+                        is_hidden = excluded.is_hidden",
                     params![
                         site.site_id,
                         site.code,
@@ -624,13 +684,30 @@ impl Database {
                         site.language_code,
                         site.academic_year,
                         site.site_id,
+                        sort_order,
+                        is_hidden,
                     ],
                 )
                 .map_err(|e| format!("Error guardando asignatura {}: {e}", site.name))?;
             }
             tx.commit().map_err(|e| e.to_string())?;
         }
-        self.list_subjects(true)
+        self.list_subjects(false)
+    }
+
+    pub fn update_subject_preferences(&self, prefs: &[SubjectPreference]) -> Result<Vec<Subject>, String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for p in prefs {
+            tx.execute(
+                "UPDATE subjects SET sort_order = ?1, is_hidden = ?2 WHERE id = ?3",
+                params![p.sort_order, p.is_hidden as i32, p.id],
+            )
+            .map_err(|e| format!("Error actualizando preferencias de asignatura: {e}"))?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        drop(conn);
+        self.list_subjects(false)
     }
 
     pub fn add_subject(&self, item: &NewSubject) -> Result<Subject, String> {

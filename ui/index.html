@@ -173,7 +173,15 @@
       <aside class="subject-sidebar">
         <div class="sidebar-header">
           <h2 data-i18n="files.mySubjects">Mis Asignaturas</h2>
-          <button id="btn-goto-catalog" class="icon-btn" data-i18n-title="files.addSubjectsTitle" title="Sincronizar asignaturas de MiAulario">↻</button>
+          <div class="sidebar-header-actions">
+            <button id="btn-edit-subjects" class="icon-btn" data-i18n-title="files.editSubjectsTitle" title="Reordenar u ocultar asignaturas">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"/>
+                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>
+              </svg>
+            </button>
+            <button id="btn-goto-catalog" class="icon-btn" data-i18n-title="files.addSubjectsTitle" title="Sincronizar asignaturas de MiAulario">↻</button>
+          </div>
         </div>
         <div class="sidebar-search">
           <input id="sidebar-subject-filter" type="text" data-i18n-placeholder="files.filterSubjectsPlaceholder" placeholder="Filtrar asignaturas..." />
@@ -1035,6 +1043,28 @@
 
   <!-- CUSTOM CONTEXT MENU -->
   <div id="custom-context-menu" class="context-menu hidden" role="menu"></div>
+
+  <!-- SUBJECTS ORDER & VISIBILITY MODAL -->
+  <div id="subjects-edit-modal" class="modal-overlay hidden">
+    <div class="dialog-card" style="max-width: 520px; width: 92vw;">
+      <div class="dialog-header">
+        <h3 data-i18n="files.editSubjectsModalTitle">Organizar asignaturas</h3>
+        <button id="btn-edit-subjects-close" type="button" class="icon-btn" data-i18n-title="common.closeEsc" title="Cerrar (Esc)">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+          </svg>
+        </button>
+      </div>
+      <div class="dialog-body">
+        <p class="muted" style="margin-top: 0;" data-i18n="files.editSubjectsHint">Usa las flechas para cambiar el orden o el icono del ojo para ocultar asignaturas de la barra lateral.</p>
+        <div id="subjects-edit-list" class="subjects-edit-list"></div>
+        <div class="dialog-footer" style="margin-top: 14px;">
+          <button id="btn-edit-subjects-cancel" type="button" class="btn btn-secondary" data-i18n="common.cancel">Cancelar</button>
+          <button id="btn-edit-subjects-save" type="button" class="btn btn-primary" data-i18n="common.save">Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- GENERIC INPUT / CONFIRM MODAL (for Mail folders, etc.) -->
   <div id="app-prompt-modal" class="modal-overlay hidden">

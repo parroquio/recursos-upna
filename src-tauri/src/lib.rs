@@ -5,7 +5,7 @@ use chrono::Datelike;
 use recursos_upna_core::{
     announcements::{self, AnnouncementItem},
     assignments::{self, AssignmentItem},
-    db::{self, Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, UserSettings},
+    db::{self, Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, SubjectPreference, UserSettings},
     mail,
     sites,
     webdav::{self, FolderDownloadSummary, FolderUploadSummary, WebDavItem},
@@ -864,6 +864,14 @@ async fn sync_subjects(state: State<'_, AppState>) -> Result<Vec<Subject>, Strin
     let (user, pass) = get_active_credentials(&state)?;
     let fetched = sites::fetch_my_course_sites(&user, &pass).await?;
     state.db.sync_sakai_sites(&fetched)
+}
+
+#[tauri::command]
+fn update_subject_preferences(
+    state: State<'_, AppState>,
+    prefs: Vec<SubjectPreference>,
+) -> Result<Vec<Subject>, String> {
+    state.db.update_subject_preferences(&prefs)
 }
 
 #[tauri::command]
@@ -3338,6 +3346,7 @@ pub fn run() {
             delete_language,
             list_subjects,
             sync_subjects,
+            update_subject_preferences,
             add_subject,
             set_subject_enrolled,
             delete_subject,

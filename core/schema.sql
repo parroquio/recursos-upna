@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS subjects (
     is_enrolled         INTEGER NOT NULL DEFAULT 0, -- Visible en la barra lateral
     custom_year         INTEGER,                    -- Opcional: sobreescribe academic_year (4 dígitos)
     site_id             TEXT NOT NULL DEFAULT '',   -- ID exacto del sitio en MiAulario (ej. 2026_0_240106_1)
+    sort_order          INTEGER NOT NULL DEFAULT 0, -- Orden personalizado por el usuario
+    is_hidden           INTEGER NOT NULL DEFAULT 0, -- Oculta por el usuario
     FOREIGN KEY (language_code) REFERENCES languages(code) ON UPDATE CASCADE,
     UNIQUE (degree, code, language_code)
 );

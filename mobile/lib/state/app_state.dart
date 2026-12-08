@@ -124,13 +124,20 @@ class AppState extends ChangeNotifier {
       final raw = await RustBridge.invoke('sync_subjects') as List;
       _lastSubjectsSyncAt = DateTime.now();
       allSubjects = raw.map((e) => Subject.fromJson(e as Map<String, dynamic>)).toList();
-      enrolledSubjects = allSubjects.where((s) => s.isEnrolled).toList();
+      enrolledSubjects = allSubjects.where((s) => s.isEnrolled && !s.isHidden).toList();
       notifyListeners();
     } catch (_) {
       // Keep cached subjects on transient network failure
     } finally {
       _subjectsSyncing = false;
     }
+  }
+
+  Future<void> updateSubjectPreferences(List<Map<String, dynamic>> prefs) async {
+    final raw = await RustBridge.invoke('update_subject_preferences', {'prefs': prefs}) as List;
+    allSubjects = raw.map((e) => Subject.fromJson(e as Map<String, dynamic>)).toList();
+    enrolledSubjects = allSubjects.where((s) => s.isEnrolled && !s.isHidden).toList();
+    notifyListeners();
   }
 
   Future<void> refreshCatalogData() async {
@@ -144,7 +151,7 @@ class AppState extends ChangeNotifier {
     allSubjects = (results[1] as List)
         .map((e) => Subject.fromJson(e as Map<String, dynamic>))
         .toList();
-    enrolledSubjects = allSubjects.where((s) => s.isEnrolled).toList();
+    enrolledSubjects = allSubjects.where((s) => s.isEnrolled && !s.isHidden).toList();
     notifyListeners();
   }
 

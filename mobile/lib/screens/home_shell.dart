@@ -9,7 +9,6 @@ import 'assignments_screen.dart';
 import 'files_screen.dart';
 import 'mail_screen.dart';
 import 'misitio_screen.dart';
-import 'settings_screen.dart';
 
 class HomeShell extends StatefulWidget {
   final AppState appState;
@@ -215,7 +214,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       AnnouncementsScreen(appState: widget.appState),
       AssignmentsScreen(appState: widget.appState),
       MailScreen(appState: widget.appState),
-      SettingsScreen(appState: widget.appState),
     ];
 
     return Scaffold(
@@ -268,69 +266,71 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           Expanded(child: IndexedStack(index: _index, children: pages)),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
-        selectedIndex: _index,
-        onDestinationSelected: (i) {
-          Haptics.selection();
-          setState(() => _index = i);
-        },
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.folder_outlined),
-            selectedIcon: const Icon(Icons.folder),
-            label: i18n.t('nav.files'),
+      bottomNavigationBar: NavigationBarTheme(
+        data: NavigationBarThemeData(
+          labelTextStyle: WidgetStateProperty.all(
+            const TextStyle(fontSize: 11, fontWeight: FontWeight.w500, overflow: TextOverflow.ellipsis),
           ),
-          NavigationDestination(
-            icon: const Icon(Icons.cloud_outlined),
-            selectedIcon: const Icon(Icons.cloud),
-            label: i18n.t('nav.misitio'),
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: annUnread > 0,
-              label: Text(annUnread > 99 ? '99+' : '$annUnread'),
-              child: const Icon(Icons.campaign_outlined),
+        ),
+        child: NavigationBar(
+          labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
+          selectedIndex: _index,
+          onDestinationSelected: (i) {
+            Haptics.selection();
+            setState(() => _index = i);
+          },
+          destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.folder_outlined),
+              selectedIcon: const Icon(Icons.folder),
+              label: i18n.t('nav.files'),
             ),
-            selectedIcon: Badge(
-              isLabelVisible: annUnread > 0,
-              label: Text(annUnread > 99 ? '99+' : '$annUnread'),
-              child: const Icon(Icons.campaign),
+            NavigationDestination(
+              icon: const Icon(Icons.cloud_outlined),
+              selectedIcon: const Icon(Icons.cloud),
+              label: i18n.t('nav.misitio'),
             ),
-            label: i18n.t('nav.announcements'),
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: assPending > 0,
-              label: Text(assPending > 99 ? '99+' : '$assPending'),
-              child: const Icon(Icons.assignment_outlined),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: annUnread > 0,
+                label: Text(annUnread > 99 ? '99+' : '$annUnread'),
+                child: const Icon(Icons.campaign_outlined),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: annUnread > 0,
+                label: Text(annUnread > 99 ? '99+' : '$annUnread'),
+                child: const Icon(Icons.campaign),
+              ),
+              label: i18n.t('nav.announcements'),
             ),
-            selectedIcon: Badge(
-              isLabelVisible: assPending > 0,
-              label: Text(assPending > 99 ? '99+' : '$assPending'),
-              child: const Icon(Icons.assignment),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: assPending > 0,
+                label: Text(assPending > 99 ? '99+' : '$assPending'),
+                child: const Icon(Icons.assignment_outlined),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: assPending > 0,
+                label: Text(assPending > 99 ? '99+' : '$assPending'),
+                child: const Icon(Icons.assignment),
+              ),
+              label: i18n.t('nav.assignments'),
             ),
-            label: i18n.t('nav.assignments'),
-          ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: unread > 0,
-              label: Text(unread > 99 ? '99+' : '$unread'),
-              child: const Icon(Icons.mail_outline),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: unread > 0,
+                label: Text(unread > 99 ? '99+' : '$unread'),
+                child: const Icon(Icons.mail_outline),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: unread > 0,
+                label: Text(unread > 99 ? '99+' : '$unread'),
+                child: const Icon(Icons.mail),
+              ),
+              label: i18n.t('nav.mail'),
             ),
-            selectedIcon: Badge(
-              isLabelVisible: unread > 0,
-              label: Text(unread > 99 ? '99+' : '$unread'),
-              child: const Icon(Icons.mail),
-            ),
-            label: i18n.t('nav.mail'),
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.settings_outlined),
-            selectedIcon: const Icon(Icons.settings),
-            label: i18n.t('nav.settings'),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

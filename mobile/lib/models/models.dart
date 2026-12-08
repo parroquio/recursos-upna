@@ -165,6 +165,8 @@ class Subject {
   final String languageName;
   final bool isEnrolled;
   final int? customYear;
+  final int sortOrder;
+  final bool isHidden;
 
   Subject({
     required this.id,
@@ -176,6 +178,8 @@ class Subject {
     required this.languageName,
     required this.isEnrolled,
     this.customYear,
+    this.sortOrder = 0,
+    this.isHidden = false,
   });
 
   factory Subject.fromJson(Map<String, dynamic> j) => Subject(
@@ -188,6 +192,8 @@ class Subject {
         languageName: j['language_name'] as String,
         isEnrolled: j['is_enrolled'] as bool,
         customYear: j['custom_year'] as int?,
+        sortOrder: (j['sort_order'] ?? 0) as int,
+        isHidden: (j['is_hidden'] ?? false) as bool,
       );
 }
 

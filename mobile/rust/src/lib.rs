@@ -2,7 +2,7 @@ use chrono::Datelike;
 use recursos_upna_core::{
     announcements,
     assignments,
-    db::{self, Database, MailFolder, MailSummary, Subject, UserSettings},
+    db::{self, Database, MailFolder, MailSummary, Subject, SubjectPreference, UserSettings},
     mail,
     sites,
     webdav,
@@ -414,6 +414,17 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             let fetched = runtime().block_on(sites::fetch_my_course_sites(&user, &pass))?;
             let synced = st.db.sync_sakai_sites(&fetched)?;
             serde_json::to_value(synced).map_err(|e| e.to_string())
+        }
+
+        "update_subject_preferences" => {
+            #[derive(Deserialize)]
+            struct Args {
+                prefs: Vec<SubjectPreference>,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let updated = st.db.update_subject_preferences(&a.prefs)?;
+            serde_json::to_value(updated).map_err(|e| e.to_string())
         }
 
         "set_subject_enrolled" => {

@@ -13,6 +13,7 @@ import '../services/rust_bridge.dart';
 import '../state/app_state.dart';
 import 'announcements_screen.dart';
 import 'assignments_screen.dart';
+import 'settings_screen.dart';
 
 String formatFileSize(int bytes) {
   if (bytes <= 0) return '—';
@@ -72,12 +73,37 @@ class _FilesScreenState extends State<FilesScreen> {
       appBar: AppBar(
         title: Text(i18n.t('files.mySubjects')),
         actions: [
+          if (widget.appState.allSubjects.isNotEmpty)
+            IconButton(
+              icon: const Icon(Icons.edit_outlined),
+              tooltip: i18n.t('files.editSubjects'),
+              onPressed: () {
+                Haptics.selection();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => _EditSubjectsScreen(appState: widget.appState),
+                  ),
+                );
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: i18n.t('files.goToCatalog'),
             onPressed: () {
               Haptics.light();
               widget.appState.syncSubjects(force: true);
+            },
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: i18n.t('nav.settings'),
+            onPressed: () {
+              Haptics.selection();
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => SettingsScreen(appState: widget.appState),
+                ),
+              );
             },
           ),
         ],
@@ -682,6 +708,124 @@ class FilePreviewScreen extends StatelessWidget {
                 );
               },
             ),
+    );
+  }
+}
+
+class _EditSubjectsScreen extends StatefulWidget {
+  final AppState appState;
+  const _EditSubjectsScreen({required this.appState});
+
+  @override
+  State<_EditSubjectsScreen> createState() => _EditSubjectsScreenState();
+}
+
+class _EditSubjectsScreenState extends State<_EditSubjectsScreen> {
+  late List<Subject> _draft;
+  late Map<int, bool> _hidden;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _draft = List<Subject>.from(widget.appState.allSubjects);
+    _hidden = {for (final s in _draft) s.id: s.isHidden};
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final prefs = <Map<String, dynamic>>[];
+      for (int i = 0; i < _draft.length; i++) {
+        final s = _draft[i];
+        prefs.add({
+          'id': s.id,
+          'sort_order': i,
+          'is_hidden': _hidden[s.id] ?? false,
+        });
+      }
+      await widget.appState.updateSubjectPreferences(prefs);
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final i18n = widget.appState.i18n;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(i18n.t('files.editSubjects')),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : _save,
+            child: _saving
+                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                : Text(i18n.t('common.save')),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: Text(
+              i18n.t('files.editSubjectsHint'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          Expanded(
+            child: ReorderableListView.builder(
+              itemCount: _draft.length,
+              onReorderItem: (oldIndex, newIndex) {
+                Haptics.selection();
+                setState(() {
+                  final item = _draft.removeAt(oldIndex);
+                  _draft.insert(newIndex, item);
+                });
+              },
+              itemBuilder: (ctx, idx) {
+                final s = _draft[idx];
+                final isHidden = _hidden[s.id] ?? false;
+                return ListTile(
+                  key: ValueKey(s.id),
+                  leading: ReorderableDragStartListener(
+                    index: idx,
+                    child: const Icon(Icons.drag_handle),
+                  ),
+                  title: Text(
+                    s.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isHidden ? Theme.of(context).disabledColor : null,
+                    ),
+                  ),
+                  subtitle: Text(s.code),
+                  trailing: IconButton(
+                    icon: Icon(
+                      isHidden ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                      color: isHidden ? Theme.of(context).disabledColor : null,
+                    ),
+                    onPressed: () {
+                      Haptics.light();
+                      setState(() => _hidden[s.id] = !isHidden);
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

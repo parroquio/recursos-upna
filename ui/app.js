@@ -1132,7 +1132,7 @@ async function syncSubjectsFromMiAulario(showFeedback = false) {
     const synced = await invoke("sync_subjects");
     if (Array.isArray(synced)) {
       state.allSubjects = synced;
-      state.enrolledSubjects = synced.filter((s) => s.is_enrolled);
+      state.enrolledSubjects = synced.filter((s) => s.is_enrolled && !s.is_hidden);
       if (state.activeSubject) {
         const updated = state.enrolledSubjects.find(
           (s) =>
@@ -1183,7 +1183,7 @@ async function refreshAllData() {
   state.settings = session.settings;
   state.languages = langs;
   state.allSubjects = allSubs;
-  state.enrolledSubjects = allSubs.filter((s) => s.is_enrolled);
+  state.enrolledSubjects = allSubs.filter((s) => s.is_enrolled && !s.is_hidden);
 
   if (state.settings) {
     if (state.settings.ui_language && state.settings.ui_language !== window.I18N.getLang()) {
@@ -1303,6 +1303,10 @@ function handleModalOnBack() {
     return true;
   }
   if (isModalVisible($("password-expired-modal"))) {
+    return true;
+  }
+  if (isModalVisible($("subjects-edit-modal"))) {
+    closeSubjectsEditModal();
     return true;
   }
   if (isModalVisible($("app-prompt-modal"))) {
@@ -2698,6 +2702,85 @@ function bindEvents() {
     showLogin();
   });
 
+let editingSubjectsDraft = [];
+
+function openSubjectsEditModal() {
+  const modal = $("subjects-edit-modal");
+  if (!modal) return;
+  editingSubjectsDraft = state.allSubjects.map((s) => ({ ...s }));
+  renderSubjectsEditList();
+  modal.classList.remove("hidden");
+}
+
+function closeSubjectsEditModal() {
+  $("subjects-edit-modal")?.classList.add("hidden");
+}
+
+function renderSubjectsEditList() {
+  const list = $("subjects-edit-list");
+  if (!list) return;
+  list.innerHTML = "";
+  editingSubjectsDraft.forEach((sub, idx) => {
+    const row = document.createElement("div");
+    row.className = "subject-edit-row" + (sub.is_hidden ? " is-hidden-subject" : "");
+    row.innerHTML = `
+      <div class="subject-edit-info">
+        <div class="subject-edit-name" title="${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</div>
+        <div class="subject-edit-code">${escapeHtml(sub.code)}</div>
+      </div>
+      <div class="subject-edit-controls">
+        <button type="button" class="icon-btn btn-sub-up" ${idx === 0 ? "disabled" : ""} title="▲">▲</button>
+        <button type="button" class="icon-btn btn-sub-down" ${idx === editingSubjectsDraft.length - 1 ? "disabled" : ""} title="▼">▼</button>
+        <button type="button" class="icon-btn btn-sub-toggle" title="${sub.is_hidden ? escapeHtml(t("files.showSubject")) : escapeHtml(t("files.hideSubject"))}">
+          ${sub.is_hidden ? "🙈" : "👁️"}
+        </button>
+      </div>
+    `;
+    row.querySelector(".btn-sub-up")?.addEventListener("click", () => {
+      if (idx <= 0) return;
+      const tmp = editingSubjectsDraft[idx - 1];
+      editingSubjectsDraft[idx - 1] = editingSubjectsDraft[idx];
+      editingSubjectsDraft[idx] = tmp;
+      renderSubjectsEditList();
+    });
+    row.querySelector(".btn-sub-down")?.addEventListener("click", () => {
+      if (idx >= editingSubjectsDraft.length - 1) return;
+      const tmp = editingSubjectsDraft[idx + 1];
+      editingSubjectsDraft[idx + 1] = editingSubjectsDraft[idx];
+      editingSubjectsDraft[idx] = tmp;
+      renderSubjectsEditList();
+    });
+    row.querySelector(".btn-sub-toggle")?.addEventListener("click", () => {
+      editingSubjectsDraft[idx].is_hidden = !editingSubjectsDraft[idx].is_hidden;
+      renderSubjectsEditList();
+    });
+    list.appendChild(row);
+  });
+}
+
+async function saveSubjectsEditModal() {
+  try {
+    const prefs = editingSubjectsDraft.map((s, idx) => ({
+      id: s.id,
+      sort_order: idx,
+      is_hidden: Boolean(s.is_hidden),
+    }));
+    const updated = await invoke("update_subject_preferences", { prefs });
+    if (Array.isArray(updated)) {
+      state.allSubjects = updated;
+      state.enrolledSubjects = updated.filter((s) => s.is_enrolled && !s.is_hidden);
+      renderEnrolledSidebar();
+    }
+    closeSubjectsEditModal();
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+  $("btn-edit-subjects")?.addEventListener("click", openSubjectsEditModal);
+  $("btn-edit-subjects-close")?.addEventListener("click", closeSubjectsEditModal);
+  $("btn-edit-subjects-cancel")?.addEventListener("click", closeSubjectsEditModal);
+  $("btn-edit-subjects-save")?.addEventListener("click", saveSubjectsEditModal);
   $("btn-goto-catalog").addEventListener("click", () => syncSubjectsFromMiAulario(true));
   $("btn-empty-add").addEventListener("click", () => syncSubjectsFromMiAulario(true));
   $("btn-subject-announcements")?.addEventListener("click", () => {
