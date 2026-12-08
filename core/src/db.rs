@@ -1204,6 +1204,8 @@ impl Database {
         let mut newly_added = Vec::new();
 
         for item in items {
+            let (resolved_site_id, resolved_site_title) =
+                Self::resolve_site_title_locked(&conn, &item.site_id, &item.id);
             let exists: Option<i64> = conn
                 .query_row(
                     "SELECT 1 FROM announcements WHERE id = ?1",
@@ -1228,8 +1230,8 @@ impl Database {
                      WHERE id = ?1",
                     params![
                         item.id,
-                        item.site_id,
-                        item.site_title,
+                        resolved_site_id,
+                        resolved_site_title,
                         item.title,
                         item.body_html,
                         item.author,
@@ -1247,8 +1249,8 @@ impl Database {
                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                     params![
                         item.id,
-                        item.site_id,
-                        item.site_title,
+                        resolved_site_id,
+                        resolved_site_title,
                         item.title,
                         item.body_html,
                         item.author,
@@ -1259,12 +1261,60 @@ impl Database {
                 )
                 .map_err(|e| e.to_string())?;
                 let mut cloned = item.clone();
+                cloned.site_id = resolved_site_id;
+                cloned.site_title = resolved_site_title;
                 cloned.is_read = mark_initial_as_read;
                 newly_added.push(cloned);
             }
         }
 
         Ok(newly_added)
+    }
+
+    /// Resolves a Sakai site_id (e.g. `2026_0_240305_1`) to the matching subject name in SQLite.
+    /// Returns `"General"` if no subject in the database matches.
+    fn resolve_site_title_locked(conn: &Connection, site_id: &str, announcement_id: &str) -> (String, String) {
+        let effective_site_id = if !site_id.is_empty() && !site_id.starts_with('~') && site_id.contains('_') {
+            site_id.to_string()
+        } else if let Some((prefix, _)) = announcement_id.split_once(':') {
+            let p = prefix.trim();
+            if !p.is_empty() && !p.starts_with('~') {
+                p.to_string()
+            } else {
+                site_id.to_string()
+            }
+        } else {
+            site_id.to_string()
+        };
+
+        let parts: Vec<&str> = effective_site_id.split('_').collect();
+        if parts.len() >= 4 {
+            let code = parts[2];
+            if let Ok(lang_code) = parts[3].parse::<i32>() {
+                if let Ok(Some(name)) = conn
+                    .query_row(
+                        "SELECT name FROM subjects WHERE code = ?1 AND language_code = ?2 ORDER BY is_enrolled DESC, id ASC LIMIT 1",
+                        params![code, lang_code],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+                {
+                    return (effective_site_id, name);
+                }
+            }
+            if let Ok(Some(name)) = conn
+                .query_row(
+                    "SELECT name FROM subjects WHERE code = ?1 ORDER BY is_enrolled DESC, id ASC LIMIT 1",
+                    params![code],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+            {
+                return (effective_site_id, name);
+            }
+        }
+
+        (effective_site_id, "General".to_string())
     }
 
     pub fn list_announcements(
@@ -1283,12 +1333,16 @@ impl Database {
         let mut stmt = conn.prepare(query).map_err(|e| e.to_string())?;
 
         let map_row = |r: &rusqlite::Row| -> rusqlite::Result<crate::announcements::AnnouncementItem> {
+            let id: String = r.get(0)?;
+            let raw_site_id: String = r.get(1)?;
             let att_raw: String = r.get(7)?;
             let attachments = serde_json::from_str(&att_raw).unwrap_or_default();
+            let (resolved_site_id, resolved_title) =
+                Self::resolve_site_title_locked(&conn, &raw_site_id, &id);
             Ok(crate::announcements::AnnouncementItem {
-                id: r.get(0)?,
-                site_id: r.get(1)?,
-                site_title: r.get(2)?,
+                id,
+                site_id: resolved_site_id,
+                site_title: resolved_title,
                 title: r.get(3)?,
                 body_html: r.get(4)?,
                 author: r.get(5)?,

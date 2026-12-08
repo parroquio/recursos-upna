@@ -2790,8 +2790,15 @@ textarea:focus {
 .announcements-layout {
   display: flex;
   flex: 1;
+  width: 100%;
   min-width: 0;
   min-height: 0;
+}
+
+.announcements-layout > .mail-reader-pane {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
 }
 
 .announcements-list-pane {

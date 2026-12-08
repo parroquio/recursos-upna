@@ -191,6 +191,38 @@ fn parse_attachments(val: Option<&Value>) -> Vec<AnnouncementAttachment> {
     out
 }
 
+fn extract_real_site_id(
+    obj: &serde_json::Map<String, Value>,
+    id: &str,
+    fallback_site_id: Option<&str>,
+) -> String {
+    // 1. Check id prefix before ':' (Sakai format: "<siteId>:main:<uuid>")
+    if let Some((prefix, _)) = id.split_once(':') {
+        let p = prefix.trim();
+        if !p.is_empty() && !p.starts_with('~') {
+            return p.to_string();
+        }
+    }
+    // 2. Check channel path (e.g. "/announcement/channel/<siteId>/main")
+    if let Some(ch) = obj.get("channel").and_then(|v| v.as_str()) {
+        let parts: Vec<&str> = ch.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.len() >= 3 && parts[0] == "announcement" && parts[1] == "channel" {
+            let candidate = parts[2].trim();
+            if !candidate.is_empty() && !candidate.starts_with('~') {
+                return candidate.to_string();
+            }
+        }
+    }
+    // 3. Fallback to siteId field or caller fallback
+    obj.get("siteId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .or(fallback_site_id)
+        .unwrap_or("")
+        .to_string()
+}
+
 fn parse_announcements_json(
     raw: &str,
     fallback_site_id: Option<&str>,
@@ -222,22 +254,17 @@ fn parse_announcements_json(
             continue;
         }
 
-        let site_id = obj
-            .get("siteId")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .or(fallback_site_id)
-            .unwrap_or("")
-            .to_string();
+        let site_id = extract_real_site_id(obj, &id, fallback_site_id);
 
-        let site_title = obj
+        let raw_site_title = obj
             .get("siteTitle")
             .and_then(|v| v.as_str())
             .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("home"));
+
+        let site_title = raw_site_title
             .or(fallback_site_title)
-            .unwrap_or(&site_id)
+            .unwrap_or("")
             .to_string();
 
         let title = obj
