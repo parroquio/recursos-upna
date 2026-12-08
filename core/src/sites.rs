@@ -1,4 +1,4 @@
-use crate::announcements::fetch_sakai_json;
+use crate::announcements::{fetch_sakai_json, get_sakai_session_cookie};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -104,4 +104,87 @@ pub async fn fetch_my_course_sites(
 ) -> Result<Vec<SakaiSite>, String> {
     let raw = fetch_sakai_json(username, password, "/site.json?_limit=200").await?;
     parse_course_sites_json(&raw)
+}
+
+fn is_citas_page(obj: &serde_json::Map<String, Value>) -> bool {
+    if let Some(tools) = obj.get("tools").and_then(|v| v.as_array()) {
+        for t in tools {
+            if let Some(tid) = t.get("toolId").and_then(|v| v.as_str()) {
+                if tid.trim().eq_ignore_ascii_case("sakai.signup") {
+                    return true;
+                }
+            }
+        }
+    }
+    let title = obj
+        .get("title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    matches!(title.as_str(), "citas" | "hitzorduak" | "sign-up" | "signup")
+}
+
+pub fn parse_citas_url_from_pages_json(raw: &str, site_id: &str) -> Result<Option<String>, String> {
+    let root: Value = serde_json::from_str(raw)
+        .map_err(|e| format!("Error parseando páginas del sitio: {e}"))?;
+
+    let pages: Vec<Value> = if let Some(arr) = root.as_array() {
+        arr.clone()
+    } else if let Some(arr) = root.get("site_collection").and_then(|v| v.as_array()) {
+        arr.clone()
+    } else if let Some(arr) = root.get("pages").and_then(|v| v.as_array()) {
+        arr.clone()
+    } else {
+        Vec::new()
+    };
+
+    for entry in pages {
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        if !is_citas_page(obj) {
+            continue;
+        }
+        if let Some(url) = obj.get("url").and_then(|v| v.as_str()) {
+            let clean = url.trim();
+            if clean.starts_with("http://") || clean.starts_with("https://") {
+                return Ok(Some(clean.to_string()));
+            }
+        }
+        if let Some(page_id) = obj.get("id").and_then(|v| v.as_str()) {
+            let clean_id = page_id.trim();
+            if !clean_id.is_empty() && !site_id.trim().is_empty() {
+                return Ok(Some(format!(
+                    "https://miaulario.unavarra.es/portal/site/{}/page/{}",
+                    site_id.trim(),
+                    clean_id
+                )));
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub async fn fetch_subject_citas_url(
+    username: &str,
+    password: &str,
+    site_id: &str,
+) -> Result<Option<String>, String> {
+    let clean_site = site_id.trim();
+    if clean_site.is_empty() {
+        return Ok(None);
+    }
+    let path = format!("/site/{clean_site}/pages.json");
+    let raw = fetch_sakai_json(username, password, &path).await?;
+    parse_citas_url_from_pages_json(&raw, clean_site)
+}
+
+pub async fn get_authenticated_citas_session(
+    username: &str,
+    password: &str,
+    url: &str,
+) -> Result<(String, String), String> {
+    let cookie = get_sakai_session_cookie(username, password, false).await?;
+    Ok((url.trim().to_string(), cookie))
 }

@@ -2802,35 +2802,18 @@ fn assignments_mark_seen(state: State<'_, AppState>, id: String) -> Result<(), S
     state.db.mark_assignment_seen(&id)
 }
 
-#[tauri::command]
-async fn open_assignment_portal(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    site_id: String,
-    assignment_id: String,
-    fallback_url: String,
-    title: String,
+fn open_sakai_portal_window(
+    app: &AppHandle,
+    label: &str,
+    win_title: &str,
+    target_url: &str,
+    cookie_header: &str,
 ) -> Result<(), String> {
-    let (user, pass) = get_active_credentials(&state)?;
-    let (target_url, cookie_header) = assignments::get_authenticated_assignment_web_session(
-        &user,
-        &pass,
-        &site_id,
-        &assignment_id,
-        &fallback_url,
-    )
-    .await?;
-
-    let win_title = if title.trim().is_empty() {
-        "MiAulario — Entregar tarea".to_string()
-    } else {
-        format!("MiAulario — {}", title.trim())
-    };
-
     #[cfg(target_os = "windows")]
     {
-        let win = if let Some(existing) = app.get_webview_window("assignment-submit") {
-            let _ = existing.set_title(&win_title);
+        let _ = cookie_header;
+        let win = if let Some(existing) = app.get_webview_window(label) {
+            let _ = existing.set_title(win_title);
             let _ = existing.show();
             let _ = existing.unminimize();
             existing
@@ -2839,19 +2822,19 @@ async fn open_assignment_portal(
                 .parse()
                 .map_err(|e| format!("URL inválida: {e}"))?;
             tauri::WebviewWindowBuilder::new(
-                &app,
-                "assignment-submit",
+                app,
+                label,
                 tauri::WebviewUrl::External(blank_url),
             )
-            .title(&win_title)
+            .title(win_title)
             .inner_size(1120.0, 780.0)
             .center()
             .build()
-            .map_err(|e| format!("Error abriendo ventana de entrega: {e}"))?
+            .map_err(|e| format!("Error abriendo ventana de MiAulario: {e}"))?
         };
 
-        let target_clone = target_url.clone();
-        let cookie_clone = cookie_header.clone();
+        let target_clone = target_url.to_string();
+        let cookie_clone = cookie_header.to_string();
         let _ = win.with_webview(move |webview| {
             use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
             use windows_core::{Interface, HSTRING};
@@ -2892,27 +2875,86 @@ async fn open_assignment_portal(
         let parsed: tauri::Url = target_url
             .parse()
             .map_err(|e| format!("URL inválida: {e}"))?;
-        let win = if let Some(existing) = app.get_webview_window("assignment-submit") {
-            let _ = existing.set_title(&win_title);
+        let win = if let Some(existing) = app.get_webview_window(label) {
+            let _ = existing.set_title(win_title);
             let _ = existing.navigate(parsed);
             let _ = existing.show();
             let _ = existing.unminimize();
             existing
         } else {
             tauri::WebviewWindowBuilder::new(
-                &app,
-                "assignment-submit",
+                app,
+                label,
                 tauri::WebviewUrl::External(parsed),
             )
-            .title(&win_title)
+            .title(win_title)
             .inner_size(1120.0, 780.0)
             .center()
             .build()
-            .map_err(|e| format!("Error abriendo ventana de entrega: {e}"))?
+            .map_err(|e| format!("Error abriendo ventana de MiAulario: {e}"))?
         };
         let _ = win.set_focus();
         Ok(())
     }
+}
+
+#[tauri::command]
+async fn open_assignment_portal(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    site_id: String,
+    assignment_id: String,
+    fallback_url: String,
+    title: String,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (target_url, cookie_header) = assignments::get_authenticated_assignment_web_session(
+        &user,
+        &pass,
+        &site_id,
+        &assignment_id,
+        &fallback_url,
+    )
+    .await?;
+
+    let win_title = if title.trim().is_empty() {
+        "MiAulario — Entregar tarea".to_string()
+    } else {
+        format!("MiAulario — {}", title.trim())
+    };
+
+    open_sakai_portal_window(&app, "assignment-submit", &win_title, &target_url, &cookie_header)
+}
+
+#[tauri::command]
+async fn get_subject_citas_url(
+    state: State<'_, AppState>,
+    subject_id: i64,
+) -> Result<Option<String>, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let subject = state
+        .db
+        .get_subject(subject_id)?
+        .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+    let site_id = resolve_subject_root(&state, &subject).await;
+    sites::fetch_subject_citas_url(&user, &pass, &site_id).await
+}
+
+#[tauri::command]
+async fn open_citas_portal(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    title: String,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (target_url, cookie_header) = sites::get_authenticated_citas_session(&user, &pass, &url).await?;
+    let win_title = if title.trim().is_empty() {
+        "MiAulario — Citas".to_string()
+    } else {
+        format!("MiAulario — Citas ({})", title.trim())
+    };
+    open_sakai_portal_window(&app, "citas-portal", &win_title, &target_url, &cookie_header)
 }
 
 #[tauri::command]
@@ -3353,6 +3395,8 @@ pub fn run() {
             assignments_check_new,
             assignments_mark_seen,
             open_assignment_portal,
+            get_subject_citas_url,
+            open_citas_portal,
             get_update_status,
             consume_just_updated,
             check_for_updates,

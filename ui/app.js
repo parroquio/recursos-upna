@@ -1527,6 +1527,35 @@ function renderEnrolledSidebar() {
   }
 }
 
+const subjectCitasCache = new Map();
+let activeSubjectCitasUrl = null;
+
+async function refreshActiveSubjectCitas(sub) {
+  const btn = $("btn-subject-citas");
+  if (!btn || !sub) return;
+  activeSubjectCitasUrl = null;
+  btn.classList.add("hidden");
+
+  const key = sub.site_id || String(sub.id);
+  if (subjectCitasCache.has(key)) {
+    const cached = subjectCitasCache.get(key);
+    if (state.activeSubject?.id === sub.id && cached) {
+      activeSubjectCitasUrl = cached;
+      btn.classList.remove("hidden");
+    }
+    return;
+  }
+
+  try {
+    const url = await invoke("get_subject_citas_url", { subjectId: sub.id });
+    subjectCitasCache.set(key, url || null);
+    if (state.activeSubject?.id === sub.id && url) {
+      activeSubjectCitasUrl = url;
+      btn.classList.remove("hidden");
+    }
+  } catch (_) {}
+}
+
 async function selectSubject(sub, { recordHistory = true, initialRelPath = "" } = {}) {
   state.activeSubject = sub;
   state.currentRelPath = initialRelPath;
@@ -1536,7 +1565,8 @@ async function selectSubject(sub, { recordHistory = true, initialRelPath = "" } 
   $("files-workspace").classList.remove("hidden");
   $("active-subject-name").textContent = sub.name;
   const langLabel = translateCatalogLang(sub.language_code, sub.language_name);
-  $("active-subject-badge").textContent = `${sub.degree} · ${t("files.yearOrdinal", { year: sub.year_level })} · ${langLabel}`;
+  $("active-subject-badge").textContent = `${sub.code} · ${langLabel}`;
+  refreshActiveSubjectCitas(sub);
 
   if (recordHistory) {
     recordNavHistory();
@@ -2678,6 +2708,17 @@ function bindEvents() {
   $("btn-subject-assignments")?.addEventListener("click", () => {
     if (state.activeSubject) {
       openAssignmentsForSubject(state.activeSubject);
+    }
+  });
+  $("btn-subject-citas")?.addEventListener("click", async () => {
+    if (!state.activeSubject || !activeSubjectCitasUrl) return;
+    try {
+      await invoke("open_citas_portal", {
+        url: activeSubjectCitasUrl,
+        title: state.activeSubject.name || "",
+      });
+    } catch (err) {
+      showToast(String(err), "error");
     }
   });
   $("btn-assignments-refresh")?.addEventListener("click", () => loadAssignments(true));

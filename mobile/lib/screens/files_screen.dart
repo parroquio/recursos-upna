@@ -174,11 +174,51 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
   bool _loading = true;
   String? _error;
   List<WebDavItem> _items = [];
+  String? _citasUrl;
 
   @override
   void initState() {
     super.initState();
     _loadDir('');
+    _loadCitasUrl();
+  }
+
+  Future<void> _loadCitasUrl() async {
+    try {
+      final url = await RustBridge.invoke('get_subject_citas_url', {
+        'subject_id': widget.subject.id,
+      }) as String?;
+      if (mounted && url != null && url.isNotEmpty) {
+        setState(() => _citasUrl = url);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openCitas() async {
+    final url = _citasUrl;
+    if (url == null || url.isEmpty) return;
+    Haptics.selection();
+    try {
+      final res = await RustBridge.invoke('citas_portal_session', {'url': url}) as Map<String, dynamic>;
+      final targetUrl = (res['url'] ?? url) as String;
+      final cookie = (res['cookie'] ?? '') as String;
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => AssignmentPortalWebViewScreen(
+            title: '${widget.appState.i18n.t('files.subjectCitas')} · ${widget.subject.name}',
+            url: targetUrl,
+            cookieHeader: cookie,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+        );
+      }
+    }
   }
 
   Future<void> _loadDir(String relPath) async {
@@ -447,6 +487,12 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
                 );
               },
             ),
+            if (_citasUrl != null)
+              IconButton(
+                icon: const Icon(Icons.event_available_outlined),
+                tooltip: i18n.t('files.subjectCitas'),
+                onPressed: _openCitas,
+              ),
             IconButton(
               icon: const Icon(Icons.assignment_outlined),
               tooltip: i18n.t('files.subjectAssignments'),

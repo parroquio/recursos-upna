@@ -1392,6 +1392,41 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             }))
         }
 
+        "get_subject_citas_url" => {
+            #[derive(Deserialize)]
+            struct Args {
+                subject_id: i64,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let subject = st
+                .db
+                .get_subject(a.subject_id)?
+                .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+            let url = runtime().block_on(async {
+                let site_id = resolve_subject_root(st, &subject).await;
+                sites::fetch_subject_citas_url(&user, &pass, &site_id).await
+            })?;
+            Ok(json!(url))
+        }
+
+        "citas_portal_session" => {
+            #[derive(Deserialize)]
+            struct Args {
+                url: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let (url, cookie) = runtime()
+                .block_on(sites::get_authenticated_citas_session(&user, &pass, &a.url))?;
+            Ok(json!({
+                "url": url,
+                "cookie": cookie,
+            }))
+        }
+
         _ => Err(format!("Unknown command: {cmd}")),
     }
 }
