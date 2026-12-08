@@ -22,7 +22,7 @@ class AndroidUpdater extends ChangeNotifier {
   bool bannerDismissed = false;
 
   static String normalizeVersion(String raw) {
-    return raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    return raw.trim().replaceFirst(RegExp(r'^(android-|desktop-)?[vV]?'), '');
   }
 
   static List<int>? parseSemver(String raw) {
@@ -58,7 +58,9 @@ class AndroidUpdater extends ChangeNotifier {
     notifyListeners();
 
     try {
-      final uri = Uri.parse('https://api.github.com/repos/$_kGithubOwner/$_kGithubRepo/releases/latest');
+      final uri = Uri.parse(
+        'https://api.github.com/repos/$_kGithubOwner/$_kGithubRepo/releases?per_page=20',
+      );
       final resp = await http.get(uri, headers: {
         'Accept': 'application/vnd.github+json',
         'User-Agent': 'recursos-upna-android/$kAndroidAppVersion',
@@ -71,35 +73,43 @@ class AndroidUpdater extends ChangeNotifier {
         return;
       }
 
-      final release = jsonDecode(resp.body) as Map<String, dynamic>;
-      if (release['draft'] == true || release['prerelease'] == true) {
-        state = 'up_to_date';
-        notifyListeners();
-        return;
-      }
-
-      final latest = normalizeVersion((release['tag_name'] ?? '').toString());
-      if (!isNewer(latest, kAndroidAppVersion)) {
-        state = 'up_to_date';
-        notifyListeners();
-        return;
-      }
-
-      final assets = (release['assets'] as List?) ?? const [];
+      final releases = (jsonDecode(resp.body) as List).cast<Map<String, dynamic>>();
+      Map<String, dynamic>? release;
       Map<String, dynamic>? apkAsset;
-      for (final a in assets) {
-        final m = a as Map<String, dynamic>;
-        final name = (m['name'] ?? '').toString().toLowerCase();
-        if (name.endsWith('.apk')) {
-          apkAsset = m;
-          break;
+      String? bestVersion;
+
+      for (final r in releases) {
+        if (r['draft'] == true || r['prerelease'] == true) continue;
+        final tag = (r['tag_name'] ?? '').toString();
+        if (tag.toLowerCase().startsWith('desktop-')) continue;
+        final assets = (r['assets'] as List?) ?? const [];
+        Map<String, dynamic>? foundApk;
+        for (final a in assets) {
+          final m = a as Map<String, dynamic>;
+          final name = (m['name'] ?? '').toString().toLowerCase();
+          if (name.endsWith('.apk')) {
+            foundApk = m;
+            break;
+          }
+        }
+        if (foundApk == null) continue;
+        final ver = normalizeVersion(tag);
+        if (bestVersion == null || isNewer(ver, bestVersion)) {
+          bestVersion = ver;
+          release = r;
+          apkAsset = foundApk;
         }
       }
 
-      if (apkAsset == null) {
-        state = 'error';
-        availableVersion = latest;
-        error = 'No APK asset found in release v$latest';
+      if (release == null || apkAsset == null || bestVersion == null) {
+        state = 'up_to_date';
+        notifyListeners();
+        return;
+      }
+
+      final latest = bestVersion;
+      if (!isNewer(latest, kAndroidAppVersion)) {
+        state = 'up_to_date';
         notifyListeners();
         return;
       }

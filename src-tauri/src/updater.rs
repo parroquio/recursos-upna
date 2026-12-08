@@ -98,7 +98,12 @@ pub fn save_state(app_data_dir: &Path, state: &UpdateStateFile) {
 }
 
 pub fn normalize_version(raw: &str) -> String {
-    raw.trim()
+    let trimmed = raw.trim();
+    let without_platform = trimmed
+        .strip_prefix("desktop-")
+        .or_else(|| trimmed.strip_prefix("android-"))
+        .unwrap_or(trimmed);
+    without_platform
         .trim_start_matches('v')
         .trim_start_matches('V')
         .to_string()
@@ -319,7 +324,7 @@ pub async fn check_and_download_update(
     };
 
     let url = format!(
-        "https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest"
+        "https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=20"
     );
 
     let resp = match client
@@ -372,13 +377,13 @@ pub async fn check_and_download_update(
         }
     };
 
-    let release: GitHubRelease = match serde_json::from_str(&raw_body) {
+    let releases: Vec<GitHubRelease> = match serde_json::from_str(&raw_body) {
         Ok(r) => r,
         Err(e) => {
             let st = UpdateStatus {
                 current_version: CURRENT_VERSION.to_string(),
                 state: "error".to_string(),
-                error: Some(format!("Error parseando release de GitHub: {e}")),
+                error: Some(format!("Error parseando releases de GitHub: {e}")),
                 ..Default::default()
             };
             on_status(st.clone());
@@ -386,7 +391,17 @@ pub async fn check_and_download_update(
         }
     };
 
-    if release.draft || release.prerelease {
+    // Pick the newest non-draft, non-prerelease Desktop release that has a compatible asset
+    let Some(release) = releases
+        .into_iter()
+        .filter(|r| {
+            !r.draft
+                && !r.prerelease
+                && !r.tag_name.to_lowercase().starts_with("android-")
+                && select_asset_for_platform(&r.assets).is_some()
+        })
+        .max_by_key(|r| parse_semver(&r.tag_name))
+    else {
         let st = UpdateStatus {
             current_version: CURRENT_VERSION.to_string(),
             state: "up_to_date".to_string(),
@@ -394,7 +409,7 @@ pub async fn check_and_download_update(
         };
         on_status(st.clone());
         return st;
-    }
+    };
 
     let latest_version = normalize_version(&release.tag_name);
     if !is_newer(&latest_version, CURRENT_VERSION) {
