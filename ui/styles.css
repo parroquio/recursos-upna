@@ -515,10 +515,34 @@ input:focus, select:focus, textarea:focus {
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   background: var(--bg-surface);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  transition: transform 0.12s ease, opacity 0.12s ease, border-color 0.12s ease;
 }
 
 .subject-edit-row.is-hidden-subject {
   opacity: 0.55;
+}
+
+.subject-edit-row.is-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+
+.subject-edit-row.drop-before {
+  box-shadow: 0 -2px 0 0 var(--accent);
+}
+
+.subject-edit-row.drop-after {
+  box-shadow: 0 2px 0 0 var(--accent);
+}
+
+.subject-edit-grip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .subject-edit-info {

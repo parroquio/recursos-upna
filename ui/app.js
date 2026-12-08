@@ -2716,6 +2716,10 @@ function closeSubjectsEditModal() {
   $("subjects-edit-modal")?.classList.add("hidden");
 }
 
+const EYE_OPEN_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_OFF_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>`;
+const GRIP_SVG = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="18" r="1"/></svg>`;
+
 function renderSubjectsEditList() {
   const list = $("subjects-edit-list");
   if (!list) return;
@@ -2723,36 +2727,87 @@ function renderSubjectsEditList() {
   editingSubjectsDraft.forEach((sub, idx) => {
     const row = document.createElement("div");
     row.className = "subject-edit-row" + (sub.is_hidden ? " is-hidden-subject" : "");
+    row.dataset.index = String(idx);
     row.innerHTML = `
+      <span class="subject-edit-grip" aria-hidden="true">${GRIP_SVG}</span>
       <div class="subject-edit-info">
         <div class="subject-edit-name" title="${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</div>
         <div class="subject-edit-code">${escapeHtml(sub.code)}</div>
       </div>
       <div class="subject-edit-controls">
-        <button type="button" class="icon-btn btn-sub-up" ${idx === 0 ? "disabled" : ""} title="▲">▲</button>
-        <button type="button" class="icon-btn btn-sub-down" ${idx === editingSubjectsDraft.length - 1 ? "disabled" : ""} title="▼">▼</button>
         <button type="button" class="icon-btn btn-sub-toggle" title="${sub.is_hidden ? escapeHtml(t("files.showSubject")) : escapeHtml(t("files.hideSubject"))}">
-          ${sub.is_hidden ? "🙈" : "👁️"}
+          ${sub.is_hidden ? EYE_OFF_SVG : EYE_OPEN_SVG}
         </button>
       </div>
     `;
-    row.querySelector(".btn-sub-up")?.addEventListener("click", () => {
-      if (idx <= 0) return;
-      const tmp = editingSubjectsDraft[idx - 1];
-      editingSubjectsDraft[idx - 1] = editingSubjectsDraft[idx];
-      editingSubjectsDraft[idx] = tmp;
-      renderSubjectsEditList();
-    });
-    row.querySelector(".btn-sub-down")?.addEventListener("click", () => {
-      if (idx >= editingSubjectsDraft.length - 1) return;
-      const tmp = editingSubjectsDraft[idx + 1];
-      editingSubjectsDraft[idx + 1] = editingSubjectsDraft[idx];
-      editingSubjectsDraft[idx] = tmp;
-      renderSubjectsEditList();
-    });
-    row.querySelector(".btn-sub-toggle")?.addEventListener("click", () => {
+    row.querySelector(".btn-sub-toggle")?.addEventListener("click", (e) => {
+      e.stopPropagation();
       editingSubjectsDraft[idx].is_hidden = !editingSubjectsDraft[idx].is_hidden;
       renderSubjectsEditList();
+    });
+    row.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest(".btn-sub-toggle")) return;
+      e.preventDefault();
+      row.setPointerCapture(e.pointerId);
+      row.classList.add("is-dragging");
+
+      let targetIdx = idx;
+      let placeAfter = false;
+
+      const clearMarkers = () => {
+        list.querySelectorAll(".subject-edit-row").forEach((el) => {
+          el.classList.remove("drop-before", "drop-after");
+        });
+      };
+
+      const onMove = (ev) => {
+        clearMarkers();
+        const rows = Array.from(list.querySelectorAll(".subject-edit-row"));
+        let bestRow = null;
+        let bestDist = Infinity;
+        for (const r of rows) {
+          const rect = r.getBoundingClientRect();
+          const mid = rect.top + rect.height / 2;
+          const dist = Math.abs(ev.clientY - mid);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestRow = r;
+            placeAfter = ev.clientY > mid;
+          }
+        }
+        if (bestRow) {
+          targetIdx = Number(bestRow.dataset.index);
+          bestRow.classList.add(placeAfter ? "drop-after" : "drop-before");
+        }
+      };
+
+      const finish = () => {
+        row.classList.remove("is-dragging");
+        clearMarkers();
+        row.removeEventListener("pointermove", onMove);
+        row.removeEventListener("pointerup", onUp);
+        row.removeEventListener("pointercancel", onCancel);
+        let insertAt = targetIdx + (placeAfter ? 1 : 0);
+        if (insertAt !== idx && insertAt !== idx + 1) {
+          const [moved] = editingSubjectsDraft.splice(idx, 1);
+          if (insertAt > idx) insertAt -= 1;
+          editingSubjectsDraft.splice(insertAt, 0, moved);
+          renderSubjectsEditList();
+        }
+      };
+
+      const onUp = () => finish();
+      const onCancel = () => {
+        row.classList.remove("is-dragging");
+        clearMarkers();
+        row.removeEventListener("pointermove", onMove);
+        row.removeEventListener("pointerup", onUp);
+        row.removeEventListener("pointercancel", onCancel);
+      };
+
+      row.addEventListener("pointermove", onMove);
+      row.addEventListener("pointerup", onUp);
+      row.addEventListener("pointercancel", onCancel);
     });
     list.appendChild(row);
   });
