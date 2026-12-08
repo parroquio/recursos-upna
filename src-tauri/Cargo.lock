@@ -3507,6 +3507,7 @@ dependencies = [
  "lettre",
  "mail-parser",
  "mime_guess",
+ "notify-rust",
  "percent-encoding",
  "quick-xml 0.37.5",
  "rand 0.8.8",

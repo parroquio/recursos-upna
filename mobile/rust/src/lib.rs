@@ -1,5 +1,6 @@
 use chrono::Datelike;
 use recursos_upna_core::{
+    announcements,
     db::{self, Database, MailFolder, MailSummary, Subject, UserSettings},
     mail,
     webdav,
@@ -298,8 +299,10 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             if let Ok(mut guard) = st.session_creds.lock() {
                 *guard = None;
             }
+            announcements::clear_cached_session();
             if a.clear_saved {
                 st.db.clear_session()?;
+                let _ = st.db.clear_announcements_cache();
                 let _ = st.db.clear_mail_cache();
             }
             Ok(json!(true))
@@ -1185,6 +1188,110 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 })
                 .map_err(|e| e.to_string())
             })
+        }
+
+        "announcements_list" => {
+            #[derive(Deserialize)]
+            struct Args {
+                #[serde(default)]
+                refresh: bool,
+            }
+            let a: Args = serde_json::from_value(args).unwrap_or(Args { refresh: false });
+            let st = state()?;
+            if a.refresh {
+                let (user, pass) = get_active_credentials(st)?;
+                let had_baseline = st.db.count_cached_announcements().unwrap_or(0) > 0;
+                let fetched = runtime()
+                    .block_on(announcements::fetch_user_announcements(&user, &pass, 100, 180))?;
+                let _ = st.db.upsert_announcements(&fetched, !had_baseline);
+            }
+            let items = st.db.list_announcements(None)?;
+            serde_json::to_value(items).map_err(|e| e.to_string())
+        }
+
+        "announcements_list_for_subject" => {
+            #[derive(Deserialize)]
+            struct Args {
+                subject_id: i64,
+                #[serde(default)]
+                refresh: bool,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let subject = st
+                .db
+                .get_subject(a.subject_id)?
+                .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+            let year = runtime().block_on(resolve_subject_year(st, &subject));
+            let site_id = webdav::subject_root_segment(year, &subject.code, subject.language_code);
+            if a.refresh {
+                let (user, pass) = get_active_credentials(st)?;
+                let had_baseline = st.db.count_cached_announcements().unwrap_or(0) > 0;
+                if let Ok(fetched) = runtime().block_on(announcements::fetch_site_announcements(
+                    &user,
+                    &pass,
+                    &site_id,
+                    Some(&subject.name),
+                    100,
+                    365,
+                )) {
+                    let _ = st.db.upsert_announcements(&fetched, !had_baseline);
+                }
+            }
+            let items = st.db.list_announcements(Some(&site_id))?;
+            Ok(json!({
+                "site_id": site_id,
+                "site_title": subject.name,
+                "items": items,
+            }))
+        }
+
+        "announcements_check_new" => {
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let had_baseline = st.db.count_cached_announcements().unwrap_or(0) > 0;
+            let fetched = runtime()
+                .block_on(announcements::fetch_user_announcements(&user, &pass, 60, 90))?;
+            let newly_added = st.db.upsert_announcements(&fetched, !had_baseline)?;
+            let unread_count = st.db.count_unread_announcements().unwrap_or(0);
+            let latest = newly_added.first();
+            Ok(json!({
+                "new_count": if had_baseline { newly_added.len() } else { 0 },
+                "unread_count": unread_count,
+                "latest_id": latest.map(|a| a.id.clone()),
+                "latest_site_id": latest.map(|a| a.site_id.clone()),
+                "latest_site_title": latest.map(|a| a.site_title.clone()),
+                "latest_title": latest.map(|a| a.title.clone()),
+            }))
+        }
+
+        "announcements_mark_read" => {
+            #[derive(Deserialize)]
+            struct Args {
+                id: String,
+                #[serde(default = "default_true_val")]
+                read: bool,
+            }
+            fn default_true_val() -> bool {
+                true
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            st.db.mark_announcement_read(&a.id, a.read)?;
+            let unread = st.db.count_unread_announcements()?;
+            Ok(json!(unread))
+        }
+
+        "announcements_mark_all_read" => {
+            #[derive(Deserialize)]
+            struct Args {
+                site_id: Option<String>,
+            }
+            let a: Args = serde_json::from_value(args).unwrap_or(Args { site_id: None });
+            let st = state()?;
+            st.db.mark_all_announcements_read(a.site_id.as_deref())?;
+            let unread = st.db.count_unread_announcements()?;
+            Ok(json!(unread))
         }
 
         _ => Err(format!("Unknown command: {cmd}")),

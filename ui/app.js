@@ -54,6 +54,15 @@ const state = {
     composeInReplyTo: null,
     pollTimer: null,
   },
+  announcements: {
+    initialized: false,
+    items: [],
+    activeId: null,
+    siteFilter: "",
+    search: "",
+    pollTimer: null,
+    subjectSiteLabels: {},
+  },
 };
 
 // --- Helpers ---
@@ -761,6 +770,20 @@ async function handleNotificationAction(payload) {
       return;
     }
     await openMailFromNotification(folder, uid);
+  } else if (payload.kind === "open_announcements") {
+    state.announcements.siteFilter = "";
+    switchView("announcements");
+    await loadAnnouncements(true);
+  } else if (payload.kind === "open_announcement") {
+    state.announcements.siteFilter = "";
+    switchView("announcements");
+    await loadAnnouncements(true);
+    if (payload.id) {
+      const found = state.announcements.items.find((a) => a.id === payload.id);
+      if (found) {
+        openAnnouncementDetail(found);
+      }
+    }
   }
 }
 
@@ -832,7 +855,7 @@ async function checkStartupWebDavAuth() {
 }
 
 const RAIL_ORDER_STORAGE_KEY = "recursos_upna_rail_order";
-const DEFAULT_RAIL_ORDER = ["misitio", "files", "mail", "catalog"];
+const DEFAULT_RAIL_ORDER = ["misitio", "files", "announcements", "mail", "catalog"];
 
 function applySavedRailOrder() {
   const nav = $("rail-nav");
@@ -1091,6 +1114,7 @@ async function enterApp({ verifyAuth = false } = {}) {
   initMailSyncListener();
   startInitialMailFullSync();
   startMailBackgroundPolling();
+  startAnnouncementsBackgroundPolling();
   if (verifyAuth) {
     checkStartupWebDavAuth();
   }
@@ -1406,6 +1430,9 @@ function switchView(viewName, { recordHistory = true } = {}) {
   }
   if (viewName === "mail") {
     initMailView();
+  }
+  if (viewName === "announcements") {
+    initAnnouncementsView();
   }
 }
 
@@ -2521,7 +2548,12 @@ function bindEvents() {
 
   $("btn-logout").addEventListener("click", async () => {
     stopMailBackgroundPolling();
+    stopAnnouncementsBackgroundPolling();
     await invoke("logout", { clearSaved: false });
+    state.announcements.initialized = false;
+    state.announcements.items = [];
+    state.announcements.activeId = null;
+    updateAnnouncementsRailBadge(0);
     state.activeSubject = null;
     state.selectedFiles.clear();
     state.lastSelectedFilePath = null;
@@ -2548,6 +2580,33 @@ function bindEvents() {
 
   $("btn-goto-catalog").addEventListener("click", () => switchView("catalog"));
   $("btn-empty-add").addEventListener("click", () => switchView("catalog"));
+  $("btn-subject-announcements")?.addEventListener("click", () => {
+    if (state.activeSubject) {
+      openAnnouncementsForSubject(state.activeSubject);
+    }
+  });
+  $("btn-announcements-refresh")?.addEventListener("click", () => loadAnnouncements(true));
+  $("btn-announcements-mark-all")?.addEventListener("click", async () => {
+    try {
+      const siteId = state.announcements.siteFilter || null;
+      const unread = await invoke("announcements_mark_all_read", { siteId });
+      state.announcements.items.forEach((a) => {
+        if (!siteId || a.site_id === siteId) a.is_read = true;
+      });
+      updateAnnouncementsRailBadge(unread);
+      renderAnnouncementsList();
+    } catch (err) {
+      showToast(String(err), "error");
+    }
+  });
+  $("announcements-site-filter")?.addEventListener("change", (e) => {
+    state.announcements.siteFilter = e.target.value || "";
+    renderAnnouncementsList();
+  });
+  $("announcements-search-input")?.addEventListener("input", (e) => {
+    state.announcements.search = (e.target.value || "").trim().toLowerCase();
+    renderAnnouncementsList();
+  });
 
   // Sidebar & files filtering + column sorting
   $("sidebar-subject-filter").addEventListener("input", renderEnrolledSidebar);
@@ -3644,6 +3703,264 @@ function stopMailBackgroundPolling() {
     clearInterval(state.mail.pollTimer);
     state.mail.pollTimer = null;
   }
+}
+
+// --- Announcements (Sakai EntityBroker) ---
+function updateAnnouncementsRailBadge(unreadCount) {
+  const badge = $("rail-announcements-badge");
+  if (!badge) return;
+  const n = Number(unreadCount) || 0;
+  if (n > 0) {
+    badge.textContent = n > 99 ? "99+" : String(n);
+    badge.classList.remove("hidden");
+  } else {
+    badge.classList.add("hidden");
+  }
+}
+
+function startAnnouncementsBackgroundPolling() {
+  stopAnnouncementsBackgroundPolling();
+  const runCheck = async () => {
+    try {
+      const res = await invoke("announcements_check_new");
+      updateAnnouncementsRailBadge(res?.unread_count || 0);
+      if (res?.new_count > 0 && state.announcements.initialized) {
+        await loadAnnouncements(false);
+      }
+    } catch (_) {
+      // Ignore transient network errors during background polling
+    }
+  };
+  setTimeout(runCheck, 8000);
+  state.announcements.pollTimer = setInterval(runCheck, 90 * 1000);
+}
+
+function stopAnnouncementsBackgroundPolling() {
+  if (state.announcements.pollTimer) {
+    clearInterval(state.announcements.pollTimer);
+    state.announcements.pollTimer = null;
+  }
+}
+
+async function initAnnouncementsView() {
+  if (!state.announcements.initialized) {
+    state.announcements.initialized = true;
+    await loadAnnouncements(false);
+    loadAnnouncements(true).catch(() => {});
+  } else {
+    renderAnnouncementsSiteFilter();
+    renderAnnouncementsList();
+  }
+}
+
+async function loadAnnouncements(refresh = false) {
+  const listEl = $("announcements-list");
+  if (refresh && state.announcements.items.length === 0 && listEl) {
+    listEl.innerHTML = `<div class="muted" style="padding: 20px; text-align: center;">${escapeHtml(t("announcements.loading"))}</div>`;
+  }
+  try {
+    const items = await invoke("announcements_list", { refresh });
+    state.announcements.items = Array.isArray(items) ? items : [];
+    const unread = state.announcements.items.filter((a) => !a.is_read).length;
+    updateAnnouncementsRailBadge(unread);
+    renderAnnouncementsSiteFilter();
+    renderAnnouncementsList();
+  } catch (err) {
+    if (refresh) {
+      showToast(t("announcements.loadError", { err: String(err) }), "error");
+    }
+    renderAnnouncementsList();
+  }
+}
+
+async function openAnnouncementsForSubject(subject) {
+  if (!subject) return;
+  switchView("announcements");
+  const listEl = $("announcements-list");
+  if (listEl) {
+    listEl.innerHTML = `<div class="muted" style="padding: 20px; text-align: center;">${escapeHtml(t("announcements.loading"))}</div>`;
+  }
+  try {
+    const res = await invoke("announcements_list_for_subject", {
+      subjectId: subject.id,
+      refresh: true,
+    });
+    if (res && res.site_id) {
+      state.announcements.subjectSiteLabels[res.site_id] = res.site_title || subject.name;
+      state.announcements.siteFilter = res.site_id;
+    }
+    await loadAnnouncements(false);
+    const matching = state.announcements.items.filter(
+      (a) => a.site_id === state.announcements.siteFilter
+    );
+    if (matching.length > 0) {
+      openAnnouncementDetail(matching[0]);
+    } else {
+      $("announcement-reader-content").classList.add("hidden");
+      $("announcement-reader-empty").classList.remove("hidden");
+    }
+  } catch (err) {
+    showToast(t("announcements.loadError", { err: String(err) }), "error");
+    await loadAnnouncements(false);
+  }
+}
+
+function renderAnnouncementsSiteFilter() {
+  const sel = $("announcements-site-filter");
+  if (!sel) return;
+  const siteMap = new Map();
+  for (const [sid, label] of Object.entries(state.announcements.subjectSiteLabels || {})) {
+    if (sid) siteMap.set(sid, label || sid);
+  }
+  for (const item of state.announcements.items) {
+    if (item.site_id && !siteMap.has(item.site_id)) {
+      siteMap.set(item.site_id, item.site_title || item.site_id);
+    }
+  }
+  const current = state.announcements.siteFilter || "";
+  sel.innerHTML = `<option value="">${escapeHtml(t("announcements.allSubjects"))}</option>`;
+  Array.from(siteMap.entries())
+    .sort((a, b) => a[1].localeCompare(b[1]))
+    .forEach(([sid, title]) => {
+      const opt = document.createElement("option");
+      opt.value = sid;
+      opt.textContent = title;
+      sel.appendChild(opt);
+    });
+  sel.value = current;
+}
+
+function formatAnnouncementDate(ms) {
+  if (!ms) return "—";
+  const d = new Date(ms);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString(getLocale(), {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function renderAnnouncementsList() {
+  const listEl = $("announcements-list");
+  if (!listEl) return;
+  const siteFilter = state.announcements.siteFilter || "";
+  const q = state.announcements.search || "";
+
+  const filtered = state.announcements.items.filter((a) => {
+    if (siteFilter && a.site_id !== siteFilter) return false;
+    if (q) {
+      const hay = `${a.title} ${a.site_title} ${a.author}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="muted" style="padding: 24px 16px; text-align: center;">${escapeHtml(t("announcements.empty"))}</div>`;
+    return;
+  }
+
+  listEl.innerHTML = "";
+  for (const item of filtered) {
+    const row = document.createElement("div");
+    row.className =
+      "announcement-item" +
+      (!item.is_read ? " unread" : "") +
+      (state.announcements.activeId === item.id ? " active" : "");
+
+    row.innerHTML = `
+      <div class="announcement-item-top">
+        <span class="announcement-item-site">${escapeHtml(item.site_title || item.site_id || "MiAulario")}</span>
+        <span class="announcement-item-date">${escapeHtml(formatAnnouncementDate(item.created_on_ms))}</span>
+      </div>
+      <div class="announcement-item-title-row">
+        ${!item.is_read ? '<span class="announcement-unread-dot"></span>' : ""}
+        <span class="announcement-item-title">${escapeHtml(item.title || "(Sin título)")}</span>
+      </div>
+      <div class="announcement-item-meta">${escapeHtml(item.author || "—")}</div>
+    `;
+    row.addEventListener("click", () => openAnnouncementDetail(item));
+    listEl.appendChild(row);
+  }
+}
+
+function openAnnouncementDetail(item) {
+  if (!item) return;
+  state.announcements.activeId = item.id;
+
+  if (!item.is_read) {
+    item.is_read = true;
+    invoke("announcements_mark_read", { id: item.id, read: true })
+      .then((unread) => updateAnnouncementsRailBadge(unread))
+      .catch(() => {});
+  }
+  renderAnnouncementsList();
+
+  $("announcement-reader-empty").classList.add("hidden");
+  $("announcement-reader-content").classList.remove("hidden");
+
+  $("announcement-detail-title").textContent = item.title || "(Sin título)";
+  $("announcement-detail-site").textContent = item.site_title || item.site_id || "MiAulario";
+  $("announcement-detail-author").textContent = item.author || "—";
+  $("announcement-detail-date").textContent = formatAnnouncementDate(item.created_on_ms);
+
+  const attBar = $("announcement-attachments-bar");
+  const atts = Array.isArray(item.attachments) ? item.attachments : [];
+  if (atts.length > 0) {
+    attBar.innerHTML = "";
+    atts.forEach((att) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mail-att-chip";
+      btn.textContent = att.name || "Adjunto";
+      btn.title = att.url;
+      btn.addEventListener("click", () => {
+        invoke("open_external_url", { url: att.url }).catch((err) =>
+          showToast(String(err), "error")
+        );
+      });
+      attBar.appendChild(btn);
+    });
+    attBar.classList.remove("hidden");
+  } else {
+    attBar.innerHTML = "";
+    attBar.classList.add("hidden");
+  }
+
+  const bodyContainer = $("announcement-body-container");
+  bodyContainer.innerHTML = "";
+  const iframe = document.createElement("iframe");
+  iframe.className = "mail-html-iframe";
+  iframe.setAttribute("sandbox", "allow-same-origin");
+  iframe.addEventListener("load", () => {
+    const doc = iframe.contentDocument;
+    if (!doc) return;
+    attachMouseNavListeners(doc);
+    doc.addEventListener("click", (e) => {
+      const link = e.target.closest("a[href]");
+      if (!link) return;
+      const href = link.getAttribute("href")?.trim();
+      if (href && (/^https?:\/\//i.test(href) || /^mailto:/i.test(href))) {
+        e.preventDefault();
+        invoke("open_external_url", { url: href }).catch((err) =>
+          showToast(String(err), "error")
+        );
+      }
+    });
+  });
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  const textCol = isDark ? "#eaeaf0" : "#1f2026";
+  const bgCol = isDark ? "#222228" : "#ffffff";
+  const linkCol = isDark ? "#ff6b6b" : "#d42022";
+  iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+    body { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; font-size: 14px; line-height: 1.55; color: ${textCol}; background: ${bgCol}; margin: 0; padding: 18px 22px; word-wrap: break-word; }
+    a { color: ${linkCol}; }
+    img { max-width: 100%; height: auto; }
+  </style></head><body>${item.body_html || ""}</body></html>`;
+  bodyContainer.appendChild(iframe);
 }
 
 function initMailSyncListener() {

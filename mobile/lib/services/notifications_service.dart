@@ -29,11 +29,32 @@ void callbackDispatcher() {
           await NotificationsService.show(
             title: i18n.t('mail.notifSingleTitle', {'subject': res['latest_subject'] ?? ''}),
             body: i18n.t('mail.notifSingleBody', {'from': res['latest_from'] ?? ''}),
+            payload: 'mail',
           );
         } else {
           await NotificationsService.show(
             title: i18n.t('mail.notifMultiTitle'),
             body: i18n.t('mail.notifMultiBody', {'count': newCount}),
+            payload: 'mail',
+          );
+        }
+      }
+
+      final annRes = await RustBridge.invoke('announcements_check_new') as Map<String, dynamic>;
+      final newAnnCount = (annRes['new_count'] ?? 0) as int;
+      if (newAnnCount > 0) {
+        await NotificationsService.init();
+        if (newAnnCount == 1) {
+          await NotificationsService.show(
+            title: i18n.t('announcements.notifSingleTitle', {'site': annRes['latest_site_title'] ?? ''}),
+            body: i18n.t('announcements.notifSingleBody', {'title': annRes['latest_title'] ?? ''}),
+            payload: 'announcements',
+          );
+        } else {
+          await NotificationsService.show(
+            title: i18n.t('announcements.notifMultiTitle'),
+            body: i18n.t('announcements.notifMultiBody', {'count': newAnnCount}),
+            payload: 'announcements',
           );
         }
       }
@@ -47,24 +68,50 @@ void callbackDispatcher() {
 class NotificationsService {
   static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   static bool _initialized = false;
+  static void Function(String payload)? _onTap;
+  static String? _pendingPayload;
+
+  static void setOnTapHandler(void Function(String payload) handler) {
+    _onTap = handler;
+    if (_pendingPayload != null) {
+      final p = _pendingPayload!;
+      _pendingPayload = null;
+      handler(p);
+    }
+  }
 
   static Future<void> init() async {
     if (_initialized) return;
     const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
     const settings = InitializationSettings(android: androidInit);
-    await _plugin.initialize(settings);
+    await _plugin.initialize(
+      settings,
+      onDidReceiveNotificationResponse: (resp) {
+        final payload = resp.payload;
+        if (payload == null || payload.isEmpty) return;
+        if (_onTap != null) {
+          _onTap!(payload);
+        } else {
+          _pendingPayload = payload;
+        }
+      },
+    );
     await _plugin
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
         ?.requestNotificationsPermission();
     _initialized = true;
   }
 
-  static Future<void> show({required String title, required String body}) async {
+  static Future<void> show({
+    required String title,
+    required String body,
+    String? payload,
+  }) async {
     await init();
     const androidDetails = AndroidNotificationDetails(
       'recursos_upna_general',
       'Recursos UPNA',
-      channelDescription: 'Descargas y correos nuevos de Recursos UPNA',
+      channelDescription: 'Descargas, anuncios y correos nuevos de Recursos UPNA',
       importance: Importance.high,
       priority: Priority.high,
     );
@@ -74,6 +121,7 @@ class NotificationsService {
       title,
       body,
       details,
+      payload: payload,
     );
   }
 

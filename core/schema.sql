@@ -88,6 +88,22 @@ CREATE TABLE IF NOT EXISTS mail_messages (
     PRIMARY KEY (folder, uid)
 );
 
+-- Anuncios de MiAulario (Sakai) cacheados en local
+CREATE TABLE IF NOT EXISTS announcements (
+    id                  TEXT PRIMARY KEY,
+    site_id             TEXT NOT NULL DEFAULT '',
+    site_title          TEXT NOT NULL DEFAULT '',
+    title               TEXT NOT NULL DEFAULT '',
+    body_html           TEXT NOT NULL DEFAULT '',
+    author              TEXT NOT NULL DEFAULT '',
+    created_on_ms       INTEGER NOT NULL DEFAULT 0,
+    attachments_json    TEXT NOT NULL DEFAULT '[]',
+    is_read             INTEGER NOT NULL DEFAULT 0,
+    first_seen_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS idx_subjects_degree_year ON subjects(degree, year_level);
 CREATE INDEX IF NOT EXISTS idx_subjects_enrolled ON subjects(is_enrolled);
 CREATE INDEX IF NOT EXISTS idx_mail_messages_folder_date ON mail_messages(folder, date_ts DESC, uid DESC);
+CREATE INDEX IF NOT EXISTS idx_announcements_date ON announcements(created_on_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_announcements_site ON announcements(site_id, created_on_ms DESC);

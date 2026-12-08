@@ -11,6 +11,7 @@ import '../services/haptics.dart';
 import '../services/notifications_service.dart';
 import '../services/rust_bridge.dart';
 import '../state/app_state.dart';
+import 'announcements_screen.dart';
 
 String formatFileSize(int bytes) {
   if (bytes <= 0) return '—';
@@ -419,6 +420,22 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
         appBar: AppBar(
           title: Text(widget.subject.name, maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
+            IconButton(
+              icon: const Icon(Icons.campaign_outlined),
+              tooltip: i18n.t('files.subjectAnnouncements'),
+              onPressed: () {
+                Haptics.selection();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => AnnouncementsScreen(
+                      appState: widget.appState,
+                      subjectId: widget.subject.id,
+                      subjectName: widget.subject.name,
+                    ),
+                  ),
+                );
+              },
+            ),
             PopupMenuButton<String>(
               icon: const Icon(Icons.sort),
               onSelected: (k) {

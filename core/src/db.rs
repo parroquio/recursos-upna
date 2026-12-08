@@ -64,6 +64,7 @@ pub fn normalize_default_view(view: &str) -> &'static str {
     match view.trim().to_ascii_lowercase().as_str() {
         "misitio" => "misitio",
         "mail" => "mail",
+        "announcements" => "announcements",
         "catalog" => "catalog",
         _ => "files",
     }
@@ -1165,6 +1166,182 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let _ = conn.execute("DELETE FROM mail_messages", []);
         let _ = conn.execute("DELETE FROM mail_folders", []);
+        Ok(())
+    }
+
+    // --- Announcements Cache ---
+
+    pub fn count_cached_announcements(&self) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM announcements", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(cnt.max(0) as usize)
+    }
+
+    pub fn count_unread_announcements(&self) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM announcements WHERE is_read = 0",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(cnt.max(0) as usize)
+    }
+
+    /// Upserts announcements into SQLite.
+    /// - If `mark_initial_as_read` is true (e.g. very first sync), newly inserted rows start as read
+    ///   so we don't flood the user with 50 unread badges/notifications on first launch.
+    /// - Returns the newly inserted announcements (not previously in SQLite).
+    pub fn upsert_announcements(
+        &self,
+        items: &[crate::announcements::AnnouncementItem],
+        mark_initial_as_read: bool,
+    ) -> Result<Vec<crate::announcements::AnnouncementItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut newly_added = Vec::new();
+
+        for item in items {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM announcements WHERE id = ?1",
+                    params![item.id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+
+            let att_json = serde_json::to_string(&item.attachments).unwrap_or_else(|_| "[]".to_string());
+
+            if exists.is_some() {
+                conn.execute(
+                    "UPDATE announcements
+                     SET site_id = CASE WHEN ?2 != '' THEN ?2 ELSE site_id END,
+                         site_title = CASE WHEN ?3 != '' THEN ?3 ELSE site_title END,
+                         title = ?4,
+                         body_html = ?5,
+                         author = ?6,
+                         created_on_ms = ?7,
+                         attachments_json = ?8
+                     WHERE id = ?1",
+                    params![
+                        item.id,
+                        item.site_id,
+                        item.site_title,
+                        item.title,
+                        item.body_html,
+                        item.author,
+                        item.created_on_ms,
+                        att_json,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                let initial_read = if mark_initial_as_read { 1i64 } else { 0i64 };
+                conn.execute(
+                    "INSERT INTO announcements (
+                        id, site_id, site_title, title, body_html, author,
+                        created_on_ms, attachments_json, is_read
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        item.id,
+                        item.site_id,
+                        item.site_title,
+                        item.title,
+                        item.body_html,
+                        item.author,
+                        item.created_on_ms,
+                        att_json,
+                        initial_read,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                let mut cloned = item.clone();
+                cloned.is_read = mark_initial_as_read;
+                newly_added.push(cloned);
+            }
+        }
+
+        Ok(newly_added)
+    }
+
+    pub fn list_announcements(
+        &self,
+        site_id: Option<&str>,
+    ) -> Result<Vec<crate::announcements::AnnouncementItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let query = if site_id.is_some() {
+            "SELECT id, site_id, site_title, title, body_html, author, created_on_ms, attachments_json, is_read
+             FROM announcements WHERE site_id = ?1 ORDER BY created_on_ms DESC"
+        } else {
+            "SELECT id, site_id, site_title, title, body_html, author, created_on_ms, attachments_json, is_read
+             FROM announcements ORDER BY created_on_ms DESC"
+        };
+        let mut stmt = conn.prepare(query).map_err(|e| e.to_string())?;
+
+        let map_row = |r: &rusqlite::Row| -> rusqlite::Result<crate::announcements::AnnouncementItem> {
+            let att_raw: String = r.get(7)?;
+            let attachments = serde_json::from_str(&att_raw).unwrap_or_default();
+            Ok(crate::announcements::AnnouncementItem {
+                id: r.get(0)?,
+                site_id: r.get(1)?,
+                site_title: r.get(2)?,
+                title: r.get(3)?,
+                body_html: r.get(4)?,
+                author: r.get(5)?,
+                created_on_ms: r.get(6)?,
+                attachments,
+                is_read: r.get::<_, i64>(8)? != 0,
+            })
+        };
+
+        if let Some(sid) = site_id {
+            let rows = stmt
+                .query_map(params![sid], map_row)
+                .map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let rows = stmt.query_map([], map_row).map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn mark_announcement_read(&self, id: &str, read: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE announcements SET is_read = ?2 WHERE id = ?1",
+            params![id, if read { 1i64 } else { 0i64 }],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn mark_all_announcements_read(&self, site_id: Option<&str>) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        if let Some(sid) = site_id {
+            conn.execute(
+                "UPDATE announcements SET is_read = 1 WHERE site_id = ?1",
+                params![sid],
+            )
+            .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute("UPDATE announcements SET is_read = 1", [])
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn clear_announcements_cache(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let _ = conn.execute("DELETE FROM announcements", []);
         Ok(())
     }
 }

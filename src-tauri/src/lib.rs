@@ -3,6 +3,7 @@ mod updater;
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Datelike;
 use recursos_upna_core::{
+    announcements::{self, AnnouncementItem},
     db::{self, Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, UserSettings},
     mail,
     webdav::{self, FolderDownloadSummary, FolderUploadSummary, WebDavItem},
@@ -321,6 +322,8 @@ enum NotificationAction {
     OpenApp,
     OpenMailInbox,
     OpenMailMessage { folder: String, uid: u32 },
+    OpenAnnouncements,
+    OpenAnnouncement { id: String, site_id: String },
     RevealFile { path: String },
     OpenFolder { path: String },
 }
@@ -355,7 +358,10 @@ fn handle_notification_action(app: &AppHandle, action: &NotificationAction) {
         NotificationAction::OpenApp => {
             bring_main_window_to_front(app);
         }
-        NotificationAction::OpenMailInbox | NotificationAction::OpenMailMessage { .. } => {
+        NotificationAction::OpenMailInbox
+        | NotificationAction::OpenMailMessage { .. }
+        | NotificationAction::OpenAnnouncements
+        | NotificationAction::OpenAnnouncement { .. } => {
             bring_main_window_to_front(app);
             let _ = app.emit("notification-action", action);
         }
@@ -742,9 +748,11 @@ fn logout(state: State<'_, AppState>, clear_saved: bool) -> Result<(), String> {
     if let Ok(mut guard) = state.session_creds.lock() {
         *guard = None;
     }
+    announcements::clear_cached_session();
     if clear_saved {
         state.db.clear_session()?;
         let _ = state.db.clear_mail_cache();
+        let _ = state.db.clear_announcements_cache();
     }
     Ok(())
 }
@@ -2444,6 +2452,160 @@ async fn mail_send_message(
     .await
 }
 
+#[derive(Debug, Serialize)]
+struct AnnouncementsCheckResult {
+    new_count: usize,
+    unread_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct SubjectAnnouncementsResult {
+    site_id: String,
+    site_title: String,
+    items: Vec<AnnouncementItem>,
+}
+
+#[tauri::command]
+async fn announcements_list(
+    state: State<'_, AppState>,
+    refresh: bool,
+) -> Result<Vec<AnnouncementItem>, String> {
+    if refresh {
+        let (user, pass) = get_active_credentials(&state)?;
+        let had_baseline = state.db.count_cached_announcements().unwrap_or(0) > 0;
+        let fetched = announcements::fetch_user_announcements(&user, &pass, 100, 180).await?;
+        let _ = state.db.upsert_announcements(&fetched, !had_baseline);
+    }
+    state.db.list_announcements(None)
+}
+
+#[tauri::command]
+async fn announcements_list_for_subject(
+    state: State<'_, AppState>,
+    subject_id: i64,
+    refresh: bool,
+) -> Result<SubjectAnnouncementsResult, String> {
+    let subject = state
+        .db
+        .get_subject(subject_id)?
+        .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+    let year = resolve_subject_year(&state, &subject).await;
+    let site_id = webdav::subject_root_segment(year, &subject.code, subject.language_code);
+
+    if refresh {
+        let (user, pass) = get_active_credentials(&state)?;
+        let had_baseline = state.db.count_cached_announcements().unwrap_or(0) > 0;
+        if let Ok(fetched) = announcements::fetch_site_announcements(
+            &user,
+            &pass,
+            &site_id,
+            Some(&subject.name),
+            100,
+            365,
+        )
+        .await
+        {
+            let _ = state.db.upsert_announcements(&fetched, !had_baseline);
+        }
+    }
+
+    let items = state.db.list_announcements(Some(&site_id))?;
+    Ok(SubjectAnnouncementsResult {
+        site_id,
+        site_title: subject.name,
+        items,
+    })
+}
+
+#[tauri::command]
+async fn announcements_check_new(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AnnouncementsCheckResult, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let had_baseline = state.db.count_cached_announcements().unwrap_or(0) > 0;
+    let fetched = announcements::fetch_user_announcements(&user, &pass, 60, 90).await?;
+    let newly_added = state.db.upsert_announcements(&fetched, !had_baseline)?;
+
+    if had_baseline && !newly_added.is_empty() {
+        let lang = get_ui_lang(&state);
+        if newly_added.len() == 1 {
+            let a = &newly_added[0];
+            let (title, body) = match lang {
+                "eu" => (
+                    format!("Iragarki berria: {}", a.site_title),
+                    a.title.clone(),
+                ),
+                "en" => (
+                    format!("New announcement: {}", a.site_title),
+                    a.title.clone(),
+                ),
+                _ => (
+                    format!("Nuevo anuncio: {}", a.site_title),
+                    a.title.clone(),
+                ),
+            };
+            notify_if_enabled(
+                &app,
+                &state,
+                &title,
+                &body,
+                NotificationAction::OpenAnnouncement {
+                    id: a.id.clone(),
+                    site_id: a.site_id.clone(),
+                },
+            );
+        } else {
+            let (title, body) = match lang {
+                "eu" => (
+                    "Iragarki berriak MiAularion",
+                    format!("{} iragarki berri dituzu.", newly_added.len()),
+                ),
+                "en" => (
+                    "New announcements in MiAulario",
+                    format!("You have {} new announcements.", newly_added.len()),
+                ),
+                _ => (
+                    "Nuevos anuncios en MiAulario",
+                    format!("Tienes {} anuncios nuevos.", newly_added.len()),
+                ),
+            };
+            notify_if_enabled(
+                &app,
+                &state,
+                title,
+                &body,
+                NotificationAction::OpenAnnouncements,
+            );
+        }
+    }
+
+    let unread_count = state.db.count_unread_announcements().unwrap_or(0);
+    Ok(AnnouncementsCheckResult {
+        new_count: if had_baseline { newly_added.len() } else { 0 },
+        unread_count,
+    })
+}
+
+#[tauri::command]
+fn announcements_mark_read(
+    state: State<'_, AppState>,
+    id: String,
+    read: bool,
+) -> Result<usize, String> {
+    state.db.mark_announcement_read(&id, read)?;
+    state.db.count_unread_announcements()
+}
+
+#[tauri::command]
+fn announcements_mark_all_read(
+    state: State<'_, AppState>,
+    site_id: Option<String>,
+) -> Result<usize, String> {
+    state.db.mark_all_announcements_read(site_id.as_deref())?;
+    state.db.count_unread_announcements()
+}
+
 #[tauri::command]
 async fn mail_check_new(
     app: AppHandle,
@@ -2864,6 +3026,11 @@ pub fn run() {
             mail_pick_attachments,
             mail_send_message,
             mail_check_new,
+            announcements_list,
+            announcements_list_for_subject,
+            announcements_check_new,
+            announcements_mark_read,
+            announcements_mark_all_read,
             get_update_status,
             consume_just_updated,
             check_for_updates,

@@ -2472,7 +2472,9 @@ input:focus, select:focus, textarea:focus {
 }
 
 [data-platform="windows"] .mail-list-header,
-[data-platform="macos"] .mail-list-header {
+[data-platform="macos"] .mail-list-header,
+[data-platform="windows"] .announcements-list-header,
+[data-platform="macos"] .announcements-list-header {
   padding-top: calc(12px + var(--titlebar-inset));
 }
 
@@ -2782,6 +2784,117 @@ textarea:focus {
 
 .toast.toast-leaving {
   animation: toastOut 0.2s ease-in forwards;
+}
+
+/* Announcements View */
+.announcements-layout {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.announcements-list-pane {
+  width: 360px;
+  min-width: 280px;
+  max-width: 440px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+
+.announcements-list-header {
+  padding: 14px 14px 10px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.announcements-filter-row select {
+  width: 100%;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.announcement-item {
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: background 0.14s ease, border-color 0.14s ease;
+  animation: fadeInSoft 0.18s ease-out both;
+}
+
+.announcement-item:hover {
+  background: var(--bg-hover);
+}
+
+.announcement-item.active {
+  background: rgba(227, 37, 38, 0.14);
+  border-left: 3px solid var(--accent-bright);
+  padding-left: 11px;
+}
+
+.announcement-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.announcement-item-site {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-bright);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.announcement-item-date {
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.announcement-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.announcement-unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-bright);
+  flex-shrink: 0;
+}
+
+.announcement-item-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.announcement-item.unread .announcement-item-title {
+  font-weight: 700;
+}
+
+.announcement-item-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Accessibility: respect reduced motion preference */

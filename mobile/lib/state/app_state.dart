@@ -20,6 +20,7 @@ class AppState extends ChangeNotifier {
   List<Subject> allSubjects = [];
   List<Subject> enrolledSubjects = [];
   int mailUnreadCount = 0;
+  int announcementsUnreadCount = 0;
 
   Timer? _mailPollTimer;
 
@@ -100,6 +101,7 @@ class AppState extends ChangeNotifier {
     loggedIn = false;
     passwordExpired = false;
     mailUnreadCount = 0;
+    announcementsUnreadCount = 0;
     notifyListeners();
   }
 
@@ -148,6 +150,12 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setAnnouncementsUnreadCount(int count) {
+    if (announcementsUnreadCount == count) return;
+    announcementsUnreadCount = count;
+    notifyListeners();
+  }
+
   void _startForegroundMailPolling() {
     _mailPollTimer?.cancel();
     Future<void> check() async {
@@ -162,11 +170,35 @@ class AppState extends ChangeNotifier {
             await NotificationsService.show(
               title: i18n.t('mail.notifSingleTitle', {'subject': res['latest_subject'] ?? ''}),
               body: i18n.t('mail.notifSingleBody', {'from': res['latest_from'] ?? ''}),
+              payload: 'mail',
             );
           } else {
             await NotificationsService.show(
               title: i18n.t('mail.notifMultiTitle'),
               body: i18n.t('mail.notifMultiBody', {'count': newCount}),
+              payload: 'mail',
+            );
+          }
+        }
+      } catch (_) {}
+
+      try {
+        final annRes = await RustBridge.invoke('announcements_check_new') as Map<String, dynamic>;
+        final annUnread = (annRes['unread_count'] ?? 0) as int;
+        final newAnn = (annRes['new_count'] ?? 0) as int;
+        setAnnouncementsUnreadCount(annUnread);
+        if (newAnn > 0 && (settings?.notifications ?? true)) {
+          if (newAnn == 1) {
+            await NotificationsService.show(
+              title: i18n.t('announcements.notifSingleTitle', {'site': annRes['latest_site_title'] ?? ''}),
+              body: i18n.t('announcements.notifSingleBody', {'title': annRes['latest_title'] ?? ''}),
+              payload: 'announcements',
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('announcements.notifMultiTitle'),
+              body: i18n.t('announcements.notifMultiBody', {'count': newAnn}),
+              payload: 'announcements',
             );
           }
         }
@@ -174,7 +206,7 @@ class AppState extends ChangeNotifier {
     }
 
     Future.delayed(const Duration(seconds: 6), check);
-    _mailPollTimer = Timer.periodic(const Duration(minutes: 2), (_) => check());
+    _mailPollTimer = Timer.periodic(const Duration(seconds: 90), (_) => check());
   }
 
   @override

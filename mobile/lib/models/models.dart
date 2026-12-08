@@ -327,3 +327,59 @@ class MailAccountInfo {
         senderDisplay: (j['sender_display'] ?? '') as String,
       );
 }
+
+class AnnouncementAttachment {
+  final String name;
+  final String url;
+  final String? mimeType;
+
+  AnnouncementAttachment({
+    required this.name,
+    required this.url,
+    this.mimeType,
+  });
+
+  factory AnnouncementAttachment.fromJson(Map<String, dynamic> j) => AnnouncementAttachment(
+        name: (j['name'] ?? 'Adjunto') as String,
+        url: (j['url'] ?? '') as String,
+        mimeType: j['mime_type'] as String?,
+      );
+}
+
+class AnnouncementItem {
+  final String id;
+  final String siteId;
+  final String siteTitle;
+  final String title;
+  final String bodyHtml;
+  final String author;
+  final int createdOnMs;
+  final List<AnnouncementAttachment> attachments;
+  bool isRead;
+
+  AnnouncementItem({
+    required this.id,
+    required this.siteId,
+    required this.siteTitle,
+    required this.title,
+    required this.bodyHtml,
+    required this.author,
+    required this.createdOnMs,
+    required this.attachments,
+    required this.isRead,
+  });
+
+  factory AnnouncementItem.fromJson(Map<String, dynamic> j) => AnnouncementItem(
+        id: (j['id'] ?? '') as String,
+        siteId: (j['site_id'] ?? '') as String,
+        siteTitle: (j['site_title'] ?? '') as String,
+        title: (j['title'] ?? '') as String,
+        bodyHtml: (j['body_html'] ?? '') as String,
+        author: (j['author'] ?? '') as String,
+        createdOnMs: (j['created_on_ms'] ?? 0) as int,
+        attachments: ((j['attachments'] as List?) ?? const [])
+            .map((e) => AnnouncementAttachment.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        isRead: (j['is_read'] ?? false) as bool,
+      );
+}

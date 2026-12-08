@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../services/haptics.dart';
+import '../services/notifications_service.dart';
 import '../state/app_state.dart';
+import 'announcements_screen.dart';
 import 'catalog_screen.dart';
 import 'files_screen.dart';
 import 'mail_screen.dart';
@@ -24,6 +26,14 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     widget.appState.addListener(_onStateChanged);
+    NotificationsService.setOnTapHandler((payload) {
+      if (!mounted) return;
+      if (payload == 'announcements' || payload.startsWith('announcement:')) {
+        setState(() => _index = 2);
+      } else if (payload == 'mail') {
+        setState(() => _index = 4);
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkPasswordExpired());
   }
 
@@ -133,6 +143,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget build(BuildContext context) {
     final i18n = widget.appState.i18n;
     final unread = widget.appState.mailUnreadCount;
+    final annUnread = widget.appState.announcementsUnreadCount;
     final updater = widget.appState.updater;
     final showUpdateBanner =
         updater.state == 'ready' && updater.availableVersion != null && !updater.bannerDismissed;
@@ -142,10 +153,11 @@ class _HomeShellState extends State<HomeShell> {
         appState: widget.appState,
         onGoToCatalog: () {
           Haptics.selection();
-          setState(() => _index = 2);
+          setState(() => _index = 3);
         },
       ),
       MiSitioScreen(appState: widget.appState),
+      AnnouncementsScreen(appState: widget.appState),
       CatalogScreen(appState: widget.appState),
       MailScreen(appState: widget.appState),
       SettingsScreen(appState: widget.appState),
@@ -217,6 +229,19 @@ class _HomeShellState extends State<HomeShell> {
             icon: const Icon(Icons.cloud_outlined),
             selectedIcon: const Icon(Icons.cloud),
             label: i18n.t('nav.misitio'),
+          ),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: annUnread > 0,
+              label: Text(annUnread > 99 ? '99+' : '$annUnread'),
+              child: const Icon(Icons.campaign_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: annUnread > 0,
+              label: Text(annUnread > 99 ? '99+' : '$annUnread'),
+              child: const Icon(Icons.campaign),
+            ),
+            label: i18n.t('nav.announcements'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.menu_book_outlined),
