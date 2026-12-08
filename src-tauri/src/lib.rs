@@ -21,8 +21,6 @@ use tauri::{
 use updater::{JustUpdatedInfo, StartupAction, UpdateStatus};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_dialog::DialogExt;
-#[cfg(not(target_os = "windows"))]
-use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 const MAX_INLINE_PREVIEW_BYTES: usize = 45 * 1024 * 1024; // 45 MB
@@ -352,7 +350,6 @@ fn bring_main_window_to_front(app: &AppHandle) {
     }
 }
 
-#[cfg(target_os = "windows")]
 fn handle_notification_action(app: &AppHandle, action: &NotificationAction) {
     match action {
         NotificationAction::OpenApp => {
@@ -363,21 +360,56 @@ fn handle_notification_action(app: &AppHandle, action: &NotificationAction) {
             let _ = app.emit("notification-action", action);
         }
         NotificationAction::RevealFile { path } => {
-            let p = Path::new(path);
-            if p.exists() {
-                let _ = std::process::Command::new("explorer.exe")
-                    .arg(format!("/select,{}", path))
-                    .spawn();
-            } else if let Some(parent) = p.parent() {
-                let _ = std::process::Command::new("explorer.exe")
-                    .arg(parent)
-                    .spawn();
+            #[cfg(target_os = "windows")]
+            {
+                let p = Path::new(path);
+                if p.exists() {
+                    let _ = std::process::Command::new("explorer.exe")
+                        .arg(format!("/select,{}", path))
+                        .spawn();
+                } else if let Some(parent) = p.parent() {
+                    let _ = std::process::Command::new("explorer.exe")
+                        .arg(parent)
+                        .spawn();
+                }
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let p = Path::new(path);
+                if p.exists() {
+                    let _ = std::process::Command::new("open")
+                        .args(["-R", path])
+                        .spawn();
+                } else if let Some(parent) = p.parent() {
+                    let _ = std::process::Command::new("open").arg(parent).spawn();
+                }
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let p = Path::new(path);
+                let target = if p.exists() {
+                    p.parent().unwrap_or(p)
+                } else {
+                    p.parent().unwrap_or(Path::new("/"))
+                };
+                let _ = std::process::Command::new("xdg-open").arg(target).spawn();
             }
         }
         NotificationAction::OpenFolder { path } => {
-            let _ = std::process::Command::new("explorer.exe")
-                .arg(path)
-                .spawn();
+            #[cfg(target_os = "windows")]
+            {
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(path)
+                    .spawn();
+            }
+            #[cfg(target_os = "macos")]
+            {
+                let _ = std::process::Command::new("open").arg(path).spawn();
+            }
+            #[cfg(all(unix, not(target_os = "macos")))]
+            {
+                let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+            }
         }
     }
 }
@@ -453,13 +485,32 @@ fn show_native_notification(
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = action;
-        app.notification()
-            .builder()
-            .title(title)
+        #[cfg(target_os = "macos")]
+        {
+            static MAC_APP_INIT: std::sync::Once = std::sync::Once::new();
+            MAC_APP_INIT.call_once(|| {
+                let _ = notify_rust::set_application("com.recursosupna.app");
+            });
+        }
+
+        let handle = notify_rust::Notification::new()
+            .appname("Recursos UPNA")
+            .summary(title)
             .body(body)
+            .action("default", "Abrir")
             .show()
-            .map_err(|e| format!("Error enviando notificación: {e}"))
+            .map_err(|e| format!("Error enviando notificación: {e}"))?;
+
+        let app_handle = app.clone();
+        std::thread::spawn(move || {
+            handle.wait_for_action(|invoked| {
+                if invoked != "__closed" {
+                    handle_notification_action(&app_handle, &action);
+                }
+            });
+        });
+
+        Ok(())
     }
 }
 

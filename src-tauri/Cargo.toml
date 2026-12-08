@@ -55,3 +55,6 @@ windows = { version = "0.62", features = [
     "UI_Notifications",
 ] }
 windows-core = "0.62"
+
+[target.'cfg(not(windows))'.dependencies]
+notify-rust = "4"
