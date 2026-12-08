@@ -30,7 +30,6 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
   String? _error;
   String _search = '';
   String? _siteFilter;
-  String _statusFilter = 'all';
 
   @override
   void initState() {
@@ -38,14 +37,9 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
     _load(refresh: false).then((_) => _load(refresh: true));
   }
 
-  String _statusKey(AssignmentItem item) {
+  bool _isUpcoming(AssignmentItem item) {
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (item.graded) return 'graded';
-    if (item.submitted) return 'submitted';
-    if (item.status != 'OPEN' || (item.dueTimeMs > 0 && item.dueTimeMs < now)) {
-      return 'closed';
-    }
-    return 'pending';
+    return item.status == 'OPEN' && item.dueTimeMs >= now;
   }
 
   Future<void> _load({required bool refresh}) async {
@@ -79,7 +73,7 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
         final list = raw
             .map((e) => AssignmentItem.fromJson(e as Map<String, dynamic>))
             .toList();
-        final pending = list.where((a) => _statusKey(a) == 'pending').length;
+        final pending = list.where(_isUpcoming).length;
         widget.appState.setAssignmentsPendingCount(pending);
         if (mounted) {
           setState(() {
@@ -104,39 +98,6 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
   String _formatDate(int ms) {
     if (ms <= 0) return '—';
     return DateFormat('dd MMM yyyy · HH:mm').format(DateTime.fromMillisecondsSinceEpoch(ms));
-  }
-
-  Color _statusColor(String key, ColorScheme cs) {
-    switch (key) {
-      case 'graded':
-        return Colors.green;
-      case 'submitted':
-        return Colors.blue;
-      case 'pending':
-        return Colors.amber.shade700;
-      default:
-        return cs.onSurfaceVariant;
-    }
-  }
-
-  String _statusLabel(AssignmentItem item, String key) {
-    final i18n = widget.appState.i18n;
-    switch (key) {
-      case 'graded':
-        final base = i18n.t('assignments.statusGraded');
-        if (item.grade != null && item.grade!.isNotEmpty) {
-          return item.maxGrade != null && item.maxGrade!.isNotEmpty
-              ? '$base (${item.grade}/${item.maxGrade})'
-              : '$base (${item.grade})';
-        }
-        return base;
-      case 'submitted':
-        return i18n.t('assignments.statusSubmitted');
-      case 'pending':
-        return i18n.t('assignments.statusPending');
-      default:
-        return i18n.t('assignments.statusClosed');
-    }
   }
 
   Future<void> _openDetail(AssignmentItem item) async {
@@ -170,7 +131,6 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
       if (widget.subjectId == null && _siteFilter != null && _siteFilter!.isNotEmpty) {
         if (a.siteId != _siteFilter) return false;
       }
-      if (_statusFilter != 'all' && _statusKey(a) != _statusFilter) return false;
       if (_search.isNotEmpty) {
         final hay = '${a.title} ${a.siteTitle}'.toLowerCase();
         if (!hay.contains(_search)) return false;
@@ -208,28 +168,6 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
                     prefixIcon: const Icon(Icons.search, size: 20),
                     isDense: true,
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      for (final entry in [
-                        ('all', i18n.t('assignments.filterAll')),
-                        ('pending', i18n.t('assignments.filterPending')),
-                        ('submitted', i18n.t('assignments.filterSubmitted')),
-                        ('graded', i18n.t('assignments.filterGraded')),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text(entry.$2),
-                            selected: _statusFilter == entry.$1,
-                            onSelected: (_) => setState(() => _statusFilter = entry.$1),
-                          ),
-                        ),
-                    ],
                   ),
                 ),
                 if (widget.subjectId == null && siteEntries.length > 1) ...[
@@ -287,26 +225,33 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
                                 separatorBuilder: (_, __) => const Divider(height: 1),
                                 itemBuilder: (_, idx) {
                                   final item = filtered[idx];
-                                  final key = _statusKey(item);
-                                  final col = _statusColor(key, cs);
+                                  final upcoming = _isUpcoming(item);
                                   return ListTile(
                                     onTap: () => _openDetail(item),
                                     leading: CircleAvatar(
-                                      backgroundColor: col.withValues(alpha: 0.16),
-                                      child: Icon(Icons.assignment_outlined, size: 20, color: col),
+                                      backgroundColor: upcoming
+                                          ? cs.primaryContainer
+                                          : cs.surfaceContainerHighest,
+                                      child: Icon(
+                                        Icons.assignment_outlined,
+                                        size: 20,
+                                        color: upcoming ? cs.primary : cs.onSurfaceVariant,
+                                      ),
                                     ),
                                     title: Text(
                                       item.title.isEmpty ? '(Sin título)' : item.title,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontWeight: FontWeight.w600),
+                                      style: TextStyle(
+                                        fontWeight: upcoming ? FontWeight.w700 : FontWeight.w500,
+                                      ),
                                     ),
                                     subtitle: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         const SizedBox(height: 2),
                                         Text(
-                                          item.siteTitle.isNotEmpty ? item.siteTitle : item.siteId,
+                                          item.siteTitle.isNotEmpty ? item.siteTitle : 'GENERAL',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -323,24 +268,6 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
                                           ),
                                         ),
                                       ],
-                                    ),
-                                    trailing: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 4,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: col.withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(12),
-                                      ),
-                                      child: Text(
-                                        _statusLabel(item, key),
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color: col,
-                                        ),
-                                      ),
                                     ),
                                   );
                                 },

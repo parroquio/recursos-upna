@@ -1315,7 +1315,7 @@ impl Database {
             }
         }
 
-        (effective_site_id, "General".to_string())
+        (effective_site_id, "GENERAL".to_string())
     }
 
     pub fn list_announcements(
@@ -1416,7 +1416,7 @@ impl Database {
         let cnt: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM assignments
-                 WHERE submitted = 0 AND status = 'OPEN' AND (due_time_ms = 0 OR due_time_ms >= ?1)",
+                 WHERE status = 'OPEN' AND due_time_ms >= ?1",
                 params![now_ms],
                 |r| r.get(0),
             )
@@ -1433,6 +1433,8 @@ impl Database {
         let mut newly_added = Vec::new();
 
         for item in items {
+            let (resolved_site_id, resolved_site_title) =
+                Self::resolve_site_title_locked(&conn, &item.site_id, &item.id);
             let exists: Option<i64> = conn
                 .query_row(
                     "SELECT 1 FROM assignments WHERE id = ?1",
@@ -1466,8 +1468,8 @@ impl Database {
                      WHERE id = ?1",
                     params![
                         item.id,
-                        item.site_id,
-                        item.site_title,
+                        resolved_site_id,
+                        resolved_site_title,
                         item.title,
                         item.instructions_html,
                         item.status,
@@ -1496,8 +1498,8 @@ impl Database {
                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
                     params![
                         item.id,
-                        item.site_id,
-                        item.site_title,
+                        resolved_site_id,
+                        resolved_site_title,
                         item.title,
                         item.instructions_html,
                         item.status,
@@ -1517,6 +1519,8 @@ impl Database {
                 )
                 .map_err(|e| e.to_string())?;
                 let mut cloned = item.clone();
+                cloned.site_id = resolved_site_id;
+                cloned.site_title = resolved_site_title;
                 cloned.is_seen = mark_initial_as_seen;
                 newly_added.push(cloned);
             }
@@ -1547,12 +1551,16 @@ impl Database {
         let mut stmt = conn.prepare(query).map_err(|e| e.to_string())?;
 
         let map_row = |r: &rusqlite::Row| -> rusqlite::Result<crate::assignments::AssignmentItem> {
+            let id: String = r.get(0)?;
+            let raw_site_id: String = r.get(1)?;
             let att_raw: String = r.get(16)?;
             let attachments = serde_json::from_str(&att_raw).unwrap_or_default();
+            let (resolved_site_id, resolved_title) =
+                Self::resolve_site_title_locked(&conn, &raw_site_id, &id);
             Ok(crate::assignments::AssignmentItem {
-                id: r.get(0)?,
-                site_id: r.get(1)?,
-                site_title: r.get(2)?,
+                id,
+                site_id: resolved_site_id,
+                site_title: resolved_title,
                 title: r.get(3)?,
                 instructions_html: r.get(4)?,
                 status: r.get(5)?,

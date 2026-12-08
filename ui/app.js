@@ -4125,10 +4125,11 @@ async function loadAssignments(refresh = false) {
   try {
     const items = await invoke("assignments_list", { refresh });
     state.assignments.items = Array.isArray(items) ? items : [];
-    const pending = state.assignments.items.filter(
-      (a) => getAssignmentStatusInfo(a).key === "pending"
+    const now = Date.now();
+    const upcoming = state.assignments.items.filter(
+      (a) => a.status === "OPEN" && a.due_time_ms >= now
     ).length;
-    updateAssignmentsRailBadge(pending);
+    updateAssignmentsRailBadge(upcoming);
     renderAssignmentsSiteFilter();
     renderAssignmentsList();
   } catch (err) {
@@ -4200,13 +4201,11 @@ function renderAssignmentsList() {
   const listEl = $("assignments-list");
   if (!listEl) return;
   const siteFilter = state.assignments.siteFilter || "";
-  const statusFilter = state.assignments.statusFilter || "all";
   const q = state.assignments.search || "";
+  const now = Date.now();
 
   const filtered = state.assignments.items.filter((a) => {
     if (siteFilter && a.site_id !== siteFilter) return false;
-    const st = getAssignmentStatusInfo(a);
-    if (statusFilter !== "all" && st.key !== statusFilter) return false;
     if (q) {
       const hay = `${a.title} ${a.site_title}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -4221,17 +4220,16 @@ function renderAssignmentsList() {
 
   listEl.innerHTML = "";
   for (const item of filtered) {
-    const st = getAssignmentStatusInfo(item);
+    const isUpcoming = item.status === "OPEN" && item.due_time_ms >= now;
     const row = document.createElement("div");
     row.className =
       "announcement-item" +
-      (st.key === "pending" ? " unread" : "") +
+      (isUpcoming ? " unread" : "") +
       (state.assignments.activeId === item.id ? " active" : "");
 
     row.innerHTML = `
       <div class="announcement-item-top">
-        <span class="announcement-item-site">${escapeHtml(item.site_title || item.site_id || "MiAulario")}</span>
-        <span class="badge ${st.cls}" style="font-size: 10.5px; padding: 2px 7px;">${escapeHtml(st.label)}</span>
+        <span class="announcement-item-site">${escapeHtml(item.site_title || "GENERAL")}</span>
       </div>
       <div class="announcement-item-title-row">
         <span class="announcement-item-title">${escapeHtml(item.title || "(Sin título)")}</span>
@@ -4256,23 +4254,9 @@ function openAssignmentDetail(item) {
   $("assignment-reader-empty").classList.add("hidden");
   $("assignment-reader-content").classList.remove("hidden");
 
-  const st = getAssignmentStatusInfo(item);
   $("assignment-detail-title").textContent = item.title || "(Sin título)";
-  $("assignment-detail-site").textContent = item.site_title || item.site_id || "MiAulario";
-  const statusEl = $("assignment-detail-status-badge");
-  statusEl.textContent = st.label;
-  statusEl.className = `badge ${st.cls}`;
+  $("assignment-detail-site").textContent = item.site_title || "GENERAL";
   $("assignment-detail-due").textContent = formatAnnouncementDate(item.due_time_ms);
-
-  const gradeRow = $("assignment-detail-grade-row");
-  if (item.grade) {
-    $("assignment-detail-grade").textContent = item.max_grade
-      ? `${item.grade} / ${item.max_grade}`
-      : item.grade;
-    gradeRow.classList.remove("hidden");
-  } else {
-    gradeRow.classList.add("hidden");
-  }
 
   const attBar = $("assignment-attachments-bar");
   const atts = Array.isArray(item.attachments) ? item.attachments : [];
