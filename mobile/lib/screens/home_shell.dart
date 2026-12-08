@@ -6,7 +6,6 @@ import '../services/notifications_service.dart';
 import '../state/app_state.dart';
 import 'announcements_screen.dart';
 import 'assignments_screen.dart';
-import 'catalog_screen.dart';
 import 'files_screen.dart';
 import 'mail_screen.dart';
 import 'misitio_screen.dart';
@@ -37,7 +36,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       } else if (payload == 'assignments' || payload.startsWith('assignment:')) {
         setState(() => _index = 3);
       } else if (payload == 'mail') {
-        setState(() => _index = 5);
+        setState(() => _index = 4);
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -50,6 +49,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       widget.appState.updater.checkAndDownload();
+      widget.appState.syncSubjects();
     }
   }
 
@@ -210,17 +210,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         updater.state == 'ready' && updater.availableVersion != null && !updater.bannerDismissed;
 
     final pages = [
-      FilesScreen(
-        appState: widget.appState,
-        onGoToCatalog: () {
-          Haptics.selection();
-          setState(() => _index = 4);
-        },
-      ),
+      FilesScreen(appState: widget.appState),
       MiSitioScreen(appState: widget.appState),
       AnnouncementsScreen(appState: widget.appState),
       AssignmentsScreen(appState: widget.appState),
-      CatalogScreen(appState: widget.appState),
       MailScreen(appState: widget.appState),
       SettingsScreen(appState: widget.appState),
     ];
@@ -318,11 +311,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               child: const Icon(Icons.assignment),
             ),
             label: i18n.t('nav.assignments'),
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.menu_book_outlined),
-            selectedIcon: const Icon(Icons.menu_book),
-            label: i18n.t('nav.catalog'),
           ),
           NavigationDestination(
             icon: Badge(

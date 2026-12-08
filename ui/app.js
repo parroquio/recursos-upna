@@ -1127,16 +1127,43 @@ function showLogin() {
   }
 }
 
+async function syncSubjectsFromMiAulario(showFeedback = false) {
+  try {
+    const synced = await invoke("sync_subjects");
+    if (Array.isArray(synced)) {
+      state.allSubjects = synced;
+      state.enrolledSubjects = synced.filter((s) => s.is_enrolled);
+      if (state.activeSubject) {
+        const updated = state.enrolledSubjects.find(
+          (s) =>
+            (s.site_id && s.site_id === state.activeSubject.site_id) ||
+            s.id === state.activeSubject.id
+        );
+        if (updated) state.activeSubject = updated;
+      }
+      renderEnrolledSidebar();
+      if (showFeedback) {
+        showToast(t("files.subjectsSynced", { count: state.enrolledSubjects.length }), "success");
+      }
+    }
+  } catch (err) {
+    if (showFeedback) {
+      showToast(String(err), "error");
+    }
+  }
+}
+
 async function enterApp({ verifyAuth = false } = {}) {
   $("login-screen").classList.add("hidden");
   $("app-shell").classList.remove("hidden");
   await refreshAllData();
-  const startView = ["files", "misitio", "mail", "catalog"].includes(state.settings?.default_view)
+  const startView = ["files", "misitio", "announcements", "assignments", "mail"].includes(state.settings?.default_view)
     ? state.settings.default_view
     : "files";
   switchView(startView, { recordHistory: false });
   initNavHistory();
   initMailSyncListener();
+  syncSubjectsFromMiAulario(false);
   startInitialMailFullSync();
   startMailBackgroundPolling();
   startAnnouncementsBackgroundPolling();
@@ -1492,7 +1519,7 @@ function renderEnrolledSidebar() {
     el.innerHTML = `
       <div class="subject-item-title" title="${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</div>
       <div class="subject-item-meta">
-        <span>${t("files.yearOrdinal", { year: sub.year_level })} · ${escapeHtml(langLabel)}</span>
+        <span>${escapeHtml(sub.code)} · ${escapeHtml(langLabel)}</span>
       </div>
     `;
     el.addEventListener("click", () => selectSubject(sub));
@@ -2543,7 +2570,7 @@ function populateSettingsForm() {
   if ($("set-notif-assignments")) $("set-notif-assignments").checked = s.notif_assignments ?? true;
   if ($("set-notif-due-soon")) $("set-notif-due-soon").checked = s.notif_due_soon ?? true;
   syncNotificationSubControls();
-  $("set-default-view").value = ["files", "misitio", "mail", "catalog"].includes(s.default_view)
+  $("set-default-view").value = ["files", "misitio", "announcements", "assignments", "mail"].includes(s.default_view)
     ? s.default_view
     : "files";
   $("set-language").value = window.I18N.normalizeLang(s.ui_language || window.I18N.getLang());
@@ -2641,8 +2668,8 @@ function bindEvents() {
     showLogin();
   });
 
-  $("btn-goto-catalog").addEventListener("click", () => switchView("catalog"));
-  $("btn-empty-add").addEventListener("click", () => switchView("catalog"));
+  $("btn-goto-catalog").addEventListener("click", () => syncSubjectsFromMiAulario(true));
+  $("btn-empty-add").addEventListener("click", () => syncSubjectsFromMiAulario(true));
   $("btn-subject-announcements")?.addEventListener("click", () => {
     if (state.activeSubject) {
       openAnnouncementsForSubject(state.activeSubject);

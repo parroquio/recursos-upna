@@ -83,8 +83,8 @@ class AppI18n extends ChangeNotifier {
 
       'files.mySubjects': 'Mis Asignaturas',
       'files.filterSubjects': 'Filtrar asignaturas...',
-      'files.noEnrolled': 'No tienes asignaturas activas.\nAñádelas desde la pestaña Asignaturas.',
-      'files.goToCatalog': 'Ir a Catálogo',
+      'files.noEnrolled': 'No se han cargado asignaturas todavía.\nPulsa para sincronizar desde MiAulario.',
+      'files.goToCatalog': 'Sincronizar asignaturas',
       'files.subjectAnnouncements': 'Anuncios',
       'files.subjectAssignments': 'Tareas',
       'assignments.title': 'Tareas',
@@ -309,8 +309,8 @@ class AppI18n extends ChangeNotifier {
 
       'files.mySubjects': 'Nire irakasgaiak',
       'files.filterSubjects': 'Iragazi irakasgaiak...',
-      'files.noEnrolled': 'Ez duzu irakasgai aktiborik.\nGehitu Irakasgaiak fitxatik.',
-      'files.goToCatalog': 'Joan Katalogora',
+      'files.noEnrolled': 'Ez da irakasgairik kargatu oraindik.\nSakatu MiAulariotik sinkronizatzeko.',
+      'files.goToCatalog': 'Sinkronizatu irakasgaiak',
       'files.subjectAnnouncements': 'Iragarkiak',
       'files.subjectAssignments': 'Zereginak',
       'assignments.title': 'Zereginak',
@@ -535,8 +535,8 @@ class AppI18n extends ChangeNotifier {
 
       'files.mySubjects': 'My Courses',
       'files.filterSubjects': 'Filter courses...',
-      'files.noEnrolled': 'You have no active courses.\nAdd them from the Courses tab.',
-      'files.goToCatalog': 'Go to Catalog',
+      'files.noEnrolled': 'No courses loaded yet.\nTap to sync from MiAulario.',
+      'files.goToCatalog': 'Sync courses',
       'files.subjectAnnouncements': 'Announcements',
       'files.subjectAssignments': 'Tasks',
       'assignments.title': 'Tasks',

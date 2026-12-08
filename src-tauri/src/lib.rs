@@ -7,6 +7,7 @@ use recursos_upna_core::{
     assignments::{self, AssignmentItem},
     db::{self, Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, UserSettings},
     mail,
+    sites,
     webdav::{self, FolderDownloadSummary, FolderUploadSummary, WebDavItem},
 };
 use serde::Serialize;
@@ -189,6 +190,14 @@ async fn resolve_subject_year(state: &AppState, subject: &Subject) -> i32 {
         return y;
     }
     resolve_academic_year(state).await
+}
+
+async fn resolve_subject_root(state: &AppState, subject: &Subject) -> String {
+    if !subject.site_id.trim().is_empty() {
+        return subject.site_id.trim().to_string();
+    }
+    let year = resolve_subject_year(state, subject).await;
+    webdav::subject_root_segment(year, &subject.code, subject.language_code)
 }
 
 #[cfg(target_os = "windows")]
@@ -851,6 +860,13 @@ fn list_subjects(
 }
 
 #[tauri::command]
+async fn sync_subjects(state: State<'_, AppState>) -> Result<Vec<Subject>, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let fetched = sites::fetch_my_course_sites(&user, &pass).await?;
+    state.db.sync_sakai_sites(&fetched)
+}
+
+#[tauri::command]
 fn add_subject(state: State<'_, AppState>, subject: NewSubject) -> Result<Subject, String> {
     state.db.add_subject(&subject)
 }
@@ -889,13 +905,8 @@ async fn get_subject_webdav_url(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject).await;
-    Ok(webdav::build_webdav_url(
-        year,
-        &subject.code,
-        subject.language_code,
-        &rel_path,
-    ))
+    let root = resolve_subject_root(&state, &subject).await;
+    Ok(webdav::build_webdav_url_for_root(&root, &rel_path))
 }
 
 #[tauri::command]
@@ -909,17 +920,9 @@ async fn list_webdav_dir(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject).await;
+    let root = resolve_subject_root(&state, &subject).await;
 
-    webdav::list_directory(
-        &user,
-        &pass,
-        year,
-        &subject.code,
-        subject.language_code,
-        &rel_path,
-    )
-    .await
+    webdav::list_directory_for_root(&user, &pass, &root, &rel_path).await
 }
 
 #[tauri::command]
@@ -935,17 +938,9 @@ async fn preview_webdav_file(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject).await;
+    let root = resolve_subject_root(&state, &subject).await;
 
-    let bytes = webdav::download_file_bytes(
-        &user,
-        &pass,
-        year,
-        &subject.code,
-        subject.language_code,
-        &rel_path,
-    )
-    .await?;
+    let bytes = webdav::download_file_bytes_for_root(&user, &pass, &root, &rel_path).await?;
 
     let cache_root = get_temp_cache_root(&app, &state);
     let cache_dir = cache_root.join(webdav::sanitize_filename(&subject.code));
@@ -1005,17 +1000,9 @@ async fn open_webdav_file_external(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject).await;
+    let root = resolve_subject_root(&state, &subject).await;
 
-    let bytes = webdav::download_file_bytes(
-        &user,
-        &pass,
-        year,
-        &subject.code,
-        subject.language_code,
-        &rel_path,
-    )
-    .await?;
+    let bytes = webdav::download_file_bytes_for_root(&user, &pass, &root, &rel_path).await?;
 
     let cache_root = get_temp_cache_root(&app, &state);
     let cache_dir = cache_root.join(webdav::sanitize_filename(&subject.code));
@@ -1061,7 +1048,7 @@ async fn download_webdav_file(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject).await;
+    let root = resolve_subject_root(&state, &subject).await;
 
     let safe_name = webdav::sanitize_filename(&file_name);
 
@@ -1091,16 +1078,7 @@ async fn download_webdav_file(
             .join(&safe_name)
     };
 
-    webdav::download_file_to_path(
-        &user,
-        &pass,
-        year,
-        &subject.code,
-        subject.language_code,
-        &rel_path,
-        &dest_path,
-    )
-    .await?;
+    webdav::download_file_to_path_for_root(&user, &pass, &root, &rel_path, &dest_path).await?;
 
     let dest_str = dest_path.to_string_lossy().to_string();
     let (title, body) = match get_ui_lang(&state) {
@@ -1143,7 +1121,7 @@ async fn download_webdav_folder(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject).await;
+    let root = resolve_subject_root(&state, &subject).await;
 
     let picked = app.dialog().file().blocking_pick_folder();
     let base_dir: PathBuf = match picked {
@@ -1160,12 +1138,10 @@ async fn download_webdav_folder(
     };
     let dest_dir = base_dir.join(target_name);
 
-    let summary = webdav::download_folder_recursive(
+    let summary = webdav::download_folder_recursive_for_root(
         &user,
         &pass,
-        year,
-        &subject.code,
-        subject.language_code,
+        &root,
         &rel_path,
         &dest_dir,
     )
@@ -1516,7 +1492,7 @@ async fn download_webdav_batch(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject).await;
+    let root = resolve_subject_root(&state, &subject).await;
 
     let picked = app.dialog().file().blocking_pick_folder();
     let base_dir: PathBuf = match picked {
@@ -1530,12 +1506,10 @@ async fn download_webdav_batch(
         let safe_name = webdav::sanitize_filename(&item.name);
         let target = base_dir.join(&safe_name);
         if item.is_dir {
-            let sub = webdav::download_folder_recursive(
+            let sub = webdav::download_folder_recursive_for_root(
                 &user,
                 &pass,
-                year,
-                &subject.code,
-                subject.language_code,
+                &root,
                 &item.rel_path,
                 &target,
             )
@@ -1543,12 +1517,10 @@ async fn download_webdav_batch(
             files_downloaded += sub.files_downloaded;
             folders_created += sub.folders_created;
         } else {
-            webdav::download_file_to_path(
+            webdav::download_file_to_path_for_root(
                 &user,
                 &pass,
-                year,
-                &subject.code,
-                subject.language_code,
+                &root,
                 &item.rel_path,
                 &target,
             )
@@ -2524,8 +2496,7 @@ async fn announcements_list_for_subject(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject).await;
-    let site_id = webdav::subject_root_segment(year, &subject.code, subject.language_code);
+    let site_id = resolve_subject_root(&state, &subject).await;
 
     if refresh {
         let (user, pass) = get_active_credentials(&state)?;
@@ -2680,8 +2651,7 @@ async fn assignments_list_for_subject(
         .db
         .get_subject(subject_id)?
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-    let year = resolve_subject_year(&state, &subject).await;
-    let site_id = webdav::subject_root_segment(year, &subject.code, subject.language_code);
+    let site_id = resolve_subject_root(&state, &subject).await;
 
     if refresh {
         let (user, pass) = get_active_credentials(&state)?;
@@ -3325,6 +3295,7 @@ pub fn run() {
             upsert_language,
             delete_language,
             list_subjects,
+            sync_subjects,
             add_subject,
             set_subject_enrolled,
             delete_subject,

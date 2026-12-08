@@ -34,16 +34,17 @@ CREATE TABLE IF NOT EXISTS languages (
     name                TEXT NOT NULL UNIQUE
 );
 
--- Catálogo de asignaturas
+-- Asignaturas sincronizadas desde MiAulario (Sakai course_asig)
 CREATE TABLE IF NOT EXISTS subjects (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-    degree              TEXT NOT NULL,              -- Carrera
+    degree              TEXT NOT NULL,              -- Carrera / curso
     year_level          INTEGER NOT NULL,           -- Curso (1, 2, 3, 4...)
     code                TEXT NOT NULL,              -- Código de asignatura
-    name                TEXT NOT NULL,              -- Nombre de la asignatura
+    name                TEXT NOT NULL,              -- Nombre de la asignatura (shortDescription)
     language_code       INTEGER NOT NULL,           -- Idioma (FK a languages.code)
     is_enrolled         INTEGER NOT NULL DEFAULT 0, -- Visible en la barra lateral
     custom_year         INTEGER,                    -- Opcional: sobreescribe academic_year (4 dígitos)
+    site_id             TEXT NOT NULL DEFAULT '',   -- ID exacto del sitio en MiAulario (ej. 2026_0_240106_1)
     FOREIGN KEY (language_code) REFERENCES languages(code) ON UPDATE CASCADE,
     UNIQUE (degree, code, language_code)
 );

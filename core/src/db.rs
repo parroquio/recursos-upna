@@ -5,16 +5,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 const SCHEMA_SQL: &str = include_str!("../schema.sql");
-const SEED_SUBJECTS_JSON: &str = include_str!("../seed_subjects.json");
-
-#[derive(Debug, Deserialize)]
-struct SeedSubject {
-    degree: String,
-    year_level: i32,
-    code: String,
-    name: String,
-    language_code: i32,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserSettings {
@@ -76,7 +66,6 @@ pub fn normalize_default_view(view: &str) -> &'static str {
         "mail" => "mail",
         "announcements" => "announcements",
         "assignments" => "assignments",
-        "catalog" => "catalog",
         _ => "files",
     }
 }
@@ -123,6 +112,8 @@ pub struct Subject {
     pub language_name: String,
     pub is_enrolled: bool,
     pub custom_year: Option<i32>,
+    #[serde(default)]
+    pub site_id: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -191,7 +182,7 @@ impl Database {
             .map_err(|e| format!("Error creando directorio de datos: {e}"))?;
 
         let db_path = app_data_dir.join("recursos_upna.db");
-        let mut conn = Connection::open(&db_path)
+        let conn = Connection::open(&db_path)
             .map_err(|e| format!("Error abriendo base de datos SQLite: {e}"))?;
 
         conn.execute_batch(SCHEMA_SQL)
@@ -254,8 +245,12 @@ impl Database {
             "ALTER TABLE assignments ADD COLUMN due_soon_notified INTEGER NOT NULL DEFAULT 0",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE subjects ADD COLUMN site_id TEXT NOT NULL DEFAULT ''",
+            [],
+        );
 
-        // Seed default languages if table is empty
+        // Seed default languages if table is empty (required by FK on subjects.language_code)
         let lang_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM languages", [], |r| r.get(0))
             .unwrap_or(0);
@@ -270,38 +265,8 @@ impl Database {
             }
         }
 
-        // Seed full UPNA catalog (Grados y Másteres) if not yet populated
-        let subj_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM subjects", [], |r| r.get(0))
-            .unwrap_or(0);
-
-        if subj_count < 100 {
-            let seed_items: Vec<SeedSubject> = serde_json::from_str(SEED_SUBJECTS_JSON)
-                .map_err(|e| format!("Error leyendo catálogo integrado de asignaturas: {e}"))?;
-            let tx = conn
-                .transaction()
-                .map_err(|e| format!("Error iniciando transacción de catálogo: {e}"))?;
-            {
-                let mut stmt = tx
-                    .prepare(
-                        "INSERT OR IGNORE INTO subjects (degree, year_level, code, name, language_code, is_enrolled)
-                         VALUES (?1, ?2, ?3, ?4, ?5, 0)",
-                    )
-                    .map_err(|e| format!("Error preparando inserción de catálogo: {e}"))?;
-                for item in &seed_items {
-                    stmt.execute(params![
-                        item.degree,
-                        item.year_level,
-                        item.code,
-                        item.name,
-                        item.language_code,
-                    ])
-                    .map_err(|e| format!("Error insertando asignatura {}: {e}", item.code))?;
-                }
-            }
-            tx.commit()
-                .map_err(|e| format!("Error confirmando transacción de catálogo: {e}"))?;
-        }
+        // Remove legacy 3501-row static PDF catalog rows if present (non-enrolled legacy rows)
+        let _ = conn.execute("DELETE FROM subjects WHERE is_enrolled = 0", []);
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -559,17 +524,17 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let query = if only_enrolled {
             "SELECT s.id, s.degree, s.year_level, s.code, s.name, s.language_code,
-                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year
+                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year, s.site_id
              FROM subjects s
              LEFT JOIN languages l ON l.code = s.language_code
              WHERE s.is_enrolled = 1
-             ORDER BY s.year_level ASC, s.name ASC"
+             ORDER BY s.name COLLATE NOCASE ASC"
         } else {
             "SELECT s.id, s.degree, s.year_level, s.code, s.name, s.language_code,
-                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year
+                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year, s.site_id
              FROM subjects s
              LEFT JOIN languages l ON l.code = s.language_code
-             ORDER BY s.degree ASC, s.year_level ASC, s.name ASC"
+             ORDER BY s.name COLLATE NOCASE ASC"
         };
 
         let mut stmt = conn.prepare(query).map_err(|e| e.to_string())?;
@@ -585,6 +550,7 @@ impl Database {
                     language_name: r.get(6)?,
                     is_enrolled: r.get::<_, i32>(7)? != 0,
                     custom_year: r.get(8)?,
+                    site_id: r.get::<_, String>(9).unwrap_or_default(),
                 })
             })
             .map_err(|e| e.to_string())?;
@@ -600,7 +566,7 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.query_row(
             "SELECT s.id, s.degree, s.year_level, s.code, s.name, s.language_code,
-                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year
+                    COALESCE(l.name, 'Idioma ' || s.language_code), s.is_enrolled, s.custom_year, s.site_id
              FROM subjects s
              LEFT JOIN languages l ON l.code = s.language_code
              WHERE s.id = ?1",
@@ -616,11 +582,55 @@ impl Database {
                     language_name: r.get(6)?,
                     is_enrolled: r.get::<_, i32>(7)? != 0,
                     custom_year: r.get(8)?,
+                    site_id: r.get::<_, String>(9).unwrap_or_default(),
                 })
             },
         )
         .optional()
         .map_err(|e| format!("Error leyendo asignatura: {e}"))
+    }
+
+    /// Replaces the local subject cache with the user's live `course_asig` sites from MiAulario.
+    pub fn sync_sakai_sites(&self, sites: &[crate::sites::SakaiSite]) -> Result<Vec<Subject>, String> {
+        if !sites.is_empty() {
+            let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            tx.execute("DELETE FROM subjects", [])
+                .map_err(|e| format!("Error limpiando asignaturas cacheadas: {e}"))?;
+            for site in sites {
+                let lang_name = match site.language_code {
+                    1 => "Castellano".to_string(),
+                    2 => "Euskera".to_string(),
+                    3 => "Inglés".to_string(),
+                    n => format!("Idioma {n}"),
+                };
+                tx.execute(
+                    "INSERT OR IGNORE INTO languages (code, name) VALUES (?1, ?2)",
+                    params![site.language_code, lang_name],
+                )
+                .map_err(|e| e.to_string())?;
+                tx.execute(
+                    "INSERT INTO subjects (degree, year_level, code, name, language_code, is_enrolled, custom_year, site_id)
+                     VALUES (?1, 0, ?2, ?3, ?4, 1, ?5, ?6)
+                     ON CONFLICT(degree, code, language_code) DO UPDATE SET
+                        name = excluded.name,
+                        is_enrolled = 1,
+                        custom_year = excluded.custom_year,
+                        site_id = excluded.site_id",
+                    params![
+                        site.site_id,
+                        site.code,
+                        site.name,
+                        site.language_code,
+                        site.academic_year,
+                        site.site_id,
+                    ],
+                )
+                .map_err(|e| format!("Error guardando asignatura {}: {e}", site.name))?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+        self.list_subjects(true)
     }
 
     pub fn add_subject(&self, item: &NewSubject) -> Result<Subject, String> {
@@ -1338,6 +1348,19 @@ impl Database {
             site_id.to_string()
         };
 
+        if !effective_site_id.is_empty() {
+            if let Ok(Some(name)) = conn
+                .query_row(
+                    "SELECT name FROM subjects WHERE site_id = ?1 LIMIT 1",
+                    params![effective_site_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+            {
+                return (effective_site_id, name);
+            }
+        }
+
         let parts: Vec<&str> = effective_site_id.split('_').collect();
         if parts.len() >= 4 {
             let code = parts[2];
@@ -1737,7 +1760,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_seed_catalog_loads_cleanly() {
+    fn test_sync_sakai_sites_and_resolve_title() {
         let tmp_dir = std::env::temp_dir().join(format!(
             "recursos_upna_test_{}",
             std::process::id()
@@ -1745,24 +1768,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp_dir);
 
         let db = Database::open(&tmp_dir).expect("Database::open should succeed");
-        let subjects = db.list_subjects(false).expect("list_subjects should succeed");
-        assert_eq!(subjects.len(), 3501, "Expected 3501 seeded UPNA subjects");
-        assert!(
-            subjects.iter().all(|s| s.language_code == 1),
-            "All seeded subjects should default to language_code = 1"
-        );
+        let raw_json = r#"{
+            "site_collection": [
+                {
+                    "id": "2026_0_240106_1",
+                    "type": "course_asig",
+                    "shortDescription": "Estructura de Computadores",
+                    "title": "2026_0_240106_1"
+                },
+                {
+                    "id": "upna_general",
+                    "type": "project",
+                    "shortDescription": "General UPNA"
+                }
+            ]
+        }"#;
+        let parsed = crate::sites::parse_course_sites_json(raw_json).expect("parse should succeed");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].site_id, "2026_0_240106_1");
+        assert_eq!(parsed[0].name, "Estructura de Computadores");
 
-        let mut degrees: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        for s in &subjects {
-            degrees.insert(&s.degree);
-        }
-        assert_eq!(degrees.len(), 95, "Expected 95 UPNA degrees (Grados + Másteres)");
-
-        // Re-opening must be idempotent
-        drop(db);
-        let db2 = Database::open(&tmp_dir).expect("Re-opening DB should succeed");
-        let subjects2 = db2.list_subjects(false).expect("list_subjects 2 should succeed");
-        assert_eq!(subjects2.len(), 3501);
+        let synced = db.sync_sakai_sites(&parsed).expect("sync should succeed");
+        assert_eq!(synced.len(), 1);
+        assert_eq!(synced[0].site_id, "2026_0_240106_1");
+        assert_eq!(synced[0].name, "Estructura de Computadores");
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }

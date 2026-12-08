@@ -4,6 +4,7 @@ use recursos_upna_core::{
     assignments,
     db::{self, Database, MailFolder, MailSummary, Subject, UserSettings},
     mail,
+    sites,
     webdav,
 };
 use serde::{Deserialize, Serialize};
@@ -98,6 +99,14 @@ async fn resolve_subject_year(st: &MobileState, subject: &Subject) -> i32 {
         return y;
     }
     resolve_academic_year(st).await
+}
+
+async fn resolve_subject_root(st: &MobileState, subject: &Subject) -> String {
+    if !subject.site_id.trim().is_empty() {
+        return subject.site_id.trim().to_string();
+    }
+    let year = resolve_subject_year(st, subject).await;
+    webdav::subject_root_segment(year, &subject.code, subject.language_code)
 }
 
 fn collect_cache_files(dir: &Path, out: &mut Vec<(PathBuf, u64, SystemTime)>) {
@@ -399,6 +408,14 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             serde_json::to_value(st.db.list_subjects(a.only_enrolled)?).map_err(|e| e.to_string())
         }
 
+        "sync_subjects" => {
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let fetched = runtime().block_on(sites::fetch_my_course_sites(&user, &pass))?;
+            let synced = st.db.sync_sakai_sites(&fetched)?;
+            serde_json::to_value(synced).map_err(|e| e.to_string())
+        }
+
         "set_subject_enrolled" => {
             #[derive(Deserialize)]
             struct Args {
@@ -425,16 +442,8 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .get_subject(a.subject_id)?
                 .ok_or_else(|| "Asignatura no encontrada".to_string())?;
             runtime().block_on(async {
-                let year = resolve_subject_year(st, &subject).await;
-                let items = webdav::list_directory(
-                    &user,
-                    &pass,
-                    year,
-                    &subject.code,
-                    subject.language_code,
-                    &a.rel_path,
-                )
-                .await?;
+                let root = resolve_subject_root(st, &subject).await;
+                let items = webdav::list_directory_for_root(&user, &pass, &root, &a.rel_path).await?;
                 serde_json::to_value(items).map_err(|e| e.to_string())
             })
         }
@@ -454,16 +463,8 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .get_subject(a.subject_id)?
                 .ok_or_else(|| "Asignatura no encontrada".to_string())?;
             runtime().block_on(async {
-                let year = resolve_subject_year(st, &subject).await;
-                let bytes = webdav::download_file_bytes(
-                    &user,
-                    &pass,
-                    year,
-                    &subject.code,
-                    subject.language_code,
-                    &a.rel_path,
-                )
-                .await?;
+                let root = resolve_subject_root(st, &subject).await;
+                let bytes = webdav::download_file_bytes_for_root(&user, &pass, &root, &a.rel_path).await?;
                 let cache_dir = st.cache_dir.join(webdav::sanitize_filename(&subject.code));
                 tokio::fs::create_dir_all(&cache_dir)
                     .await
@@ -516,17 +517,9 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .join(webdav::sanitize_filename(&subject.name))
                 .join(&safe_name);
             runtime().block_on(async {
-                let year = resolve_subject_year(st, &subject).await;
-                webdav::download_file_to_path(
-                    &user,
-                    &pass,
-                    year,
-                    &subject.code,
-                    subject.language_code,
-                    &a.rel_path,
-                    &dest_path,
-                )
-                .await?;
+                let root = resolve_subject_root(st, &subject).await;
+                webdav::download_file_to_path_for_root(&user, &pass, &root, &a.rel_path, &dest_path)
+                    .await?;
                 Ok(json!(dest_path.to_string_lossy().to_string()))
             })
         }
@@ -553,17 +546,10 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             };
             let dest = PathBuf::from(&a.dest_dir).join(target_name);
             runtime().block_on(async {
-                let year = resolve_subject_year(st, &subject).await;
-                let summary = webdav::download_folder_recursive(
-                    &user,
-                    &pass,
-                    year,
-                    &subject.code,
-                    subject.language_code,
-                    &a.rel_path,
-                    &dest,
-                )
-                .await?;
+                let root = resolve_subject_root(st, &subject).await;
+                let summary =
+                    webdav::download_folder_recursive_for_root(&user, &pass, &root, &a.rel_path, &dest)
+                        .await?;
                 serde_json::to_value(summary).map_err(|e| e.to_string())
             })
         }
@@ -1224,8 +1210,7 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .db
                 .get_subject(a.subject_id)?
                 .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-            let year = runtime().block_on(resolve_subject_year(st, &subject));
-            let site_id = webdav::subject_root_segment(year, &subject.code, subject.language_code);
+            let site_id = runtime().block_on(resolve_subject_root(st, &subject));
             if a.refresh {
                 let (user, pass) = get_active_credentials(st)?;
                 let had_baseline = st.db.count_cached_announcements().unwrap_or(0) > 0;
@@ -1327,8 +1312,7 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 .db
                 .get_subject(a.subject_id)?
                 .ok_or_else(|| "Asignatura no encontrada".to_string())?;
-            let year = runtime().block_on(resolve_subject_year(st, &subject));
-            let site_id = webdav::subject_root_segment(year, &subject.code, subject.language_code);
+            let site_id = runtime().block_on(resolve_subject_root(st, &subject));
             if a.refresh {
                 let (user, pass) = get_active_credentials(st)?;
                 let had_baseline = st.db.count_cached_assignments().unwrap_or(0) > 0;

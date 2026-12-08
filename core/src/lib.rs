@@ -3,4 +3,5 @@ pub mod assignments;
 pub mod crypto;
 pub mod db;
 pub mod mail;
+pub mod sites;
 pub mod webdav;

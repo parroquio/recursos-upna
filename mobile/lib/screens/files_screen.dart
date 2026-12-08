@@ -48,8 +48,7 @@ Future<String> getMobileDownloadRoot() async {
 
 class FilesScreen extends StatefulWidget {
   final AppState appState;
-  final VoidCallback onGoToCatalog;
-  const FilesScreen({super.key, required this.appState, required this.onGoToCatalog});
+  const FilesScreen({super.key, required this.appState});
 
   @override
   State<FilesScreen> createState() => _FilesScreenState();
@@ -74,9 +73,12 @@ class _FilesScreenState extends State<FilesScreen> {
         title: Text(i18n.t('files.mySubjects')),
         actions: [
           IconButton(
-            icon: const Icon(Icons.add),
+            icon: const Icon(Icons.refresh),
             tooltip: i18n.t('files.goToCatalog'),
-            onPressed: widget.onGoToCatalog,
+            onPressed: () {
+              Haptics.light();
+              widget.appState.syncSubjects(force: true);
+            },
           ),
         ],
       ),
@@ -107,15 +109,21 @@ class _FilesScreenState extends State<FilesScreen> {
                           const SizedBox(height: 12),
                           Text(i18n.t('files.noEnrolled'), textAlign: TextAlign.center),
                           const SizedBox(height: 16),
-                          FilledButton(
-                            onPressed: widget.onGoToCatalog,
-                            child: Text(i18n.t('files.goToCatalog')),
+                          FilledButton.icon(
+                            icon: const Icon(Icons.refresh, size: 18),
+                            onPressed: () {
+                              Haptics.light();
+                              widget.appState.syncSubjects(force: true);
+                            },
+                            label: Text(i18n.t('files.goToCatalog')),
                           ),
                         ],
                       ),
                     ),
                   )
-                : ListView.separated(
+                : RefreshIndicator(
+                    onRefresh: () => widget.appState.syncSubjects(force: true),
+                    child: ListView.separated(
                     itemCount: subjects.length,
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (ctx, i) {
@@ -125,7 +133,7 @@ class _FilesScreenState extends State<FilesScreen> {
                         leading: const CircleAvatar(child: Icon(Icons.folder)),
                         title: Text(s.name, maxLines: 2, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
-                          '${s.degree} · ${i18n.t('files.yearOrdinal', {'year': s.yearLevel})} · $langLabel',
+                          '${s.code} · $langLabel',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -140,6 +148,7 @@ class _FilesScreenState extends State<FilesScreen> {
                         },
                       );
                     },
+                  ),
                   ),
           ),
         ],

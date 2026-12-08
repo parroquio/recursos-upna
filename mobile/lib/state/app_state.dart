@@ -51,6 +51,7 @@ class AppState extends ChangeNotifier {
       loggedIn = session['logged_in'] == true;
       if (loggedIn) {
         await refreshCatalogData();
+        unawaited(syncSubjects(force: true));
         _startForegroundMailPolling();
         unawaited(_verifyCredentialsOnStartup());
       }
@@ -83,6 +84,7 @@ class AppState extends ChangeNotifier {
     loggedIn = true;
     passwordExpired = false;
     await refreshCatalogData();
+    unawaited(syncSubjects(force: true));
     _startForegroundMailPolling();
     unawaited(RustBridge.invoke('mail_sync_all').catchError((_) => null));
     notifyListeners();
@@ -105,6 +107,30 @@ class AppState extends ChangeNotifier {
     announcementsUnreadCount = 0;
     assignmentsPendingCount = 0;
     notifyListeners();
+  }
+
+  DateTime? _lastSubjectsSyncAt;
+  bool _subjectsSyncing = false;
+
+  Future<void> syncSubjects({bool force = false}) async {
+    if (!loggedIn || _subjectsSyncing) return;
+    if (!force &&
+        _lastSubjectsSyncAt != null &&
+        DateTime.now().difference(_lastSubjectsSyncAt!) < const Duration(minutes: 5)) {
+      return;
+    }
+    _subjectsSyncing = true;
+    try {
+      final raw = await RustBridge.invoke('sync_subjects') as List;
+      _lastSubjectsSyncAt = DateTime.now();
+      allSubjects = raw.map((e) => Subject.fromJson(e as Map<String, dynamic>)).toList();
+      enrolledSubjects = allSubjects.where((s) => s.isEnrolled).toList();
+      notifyListeners();
+    } catch (_) {
+      // Keep cached subjects on transient network failure
+    } finally {
+      _subjectsSyncing = false;
+    }
   }
 
   Future<void> refreshCatalogData() async {
