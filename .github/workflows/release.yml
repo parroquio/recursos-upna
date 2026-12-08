@@ -1,0 +1,195 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  create-release:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            VER=$(grep -m1 '"version"' src-tauri/tauri.conf.json | sed -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure draft GitHub Release exists
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Recursos UPNA ${{ steps.meta.outputs.tag }}"
+          body: "Instaladores de Recursos UPNA para Windows (NSIS), macOS, Linux y Android (APK)."
+          draft: true
+          prerelease: false
+
+  publish-tauri:
+    needs: create-release
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            args: ""
+          - platform: macos-latest
+            args: "--target universal-apple-darwin"
+          - platform: self-hosted
+            args: "--bundles nsis"
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+
+      - name: Setup Rust
+        if: matrix.platform != 'self-hosted'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Rust cache
+        if: matrix.platform != 'self-hosted'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build & Upload Tauri Release (Linux / macOS)
+        if: matrix.platform != 'self-hosted'
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: src-tauri
+          tagName: ${{ needs.create-release.outputs.tag }}
+          releaseName: "Recursos UPNA ${{ needs.create-release.outputs.tag }}"
+          releaseBody: "Instaladores de Recursos UPNA para Windows (NSIS), macOS, Linux y Android (APK)."
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      - name: Build Tauri Release (self-hosted Windows)
+        if: matrix.platform == 'self-hosted'
+        working-directory: src-tauri
+        shell: powershell
+        run: |
+          cargo tauri build --bundles nsis
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows Installer to GitHub Release
+        if: matrix.platform == 'self-hosted'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.create-release.outputs.tag }}
+          name: "Recursos UPNA ${{ needs.create-release.outputs.tag }}"
+          body: "Instaladores de Recursos UPNA para Windows (NSIS), macOS, Linux y Android (APK)."
+          draft: true
+          prerelease: false
+          files: src-tauri/target/release/bundle/nsis/*.exe
+
+  build-android:
+    needs: create-release
+    permissions:
+      contents: write
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Rust Android shared libraries
+        working-directory: mobile/rust
+        shell: powershell
+        run: |
+          $ndk = "$env:ANDROID_HOME\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin"
+          if (-not (Test-Path $ndk)) {
+            $ndkRoot = Get-ChildItem "$env:ANDROID_HOME\ndk" | Sort-Object Name -Descending | Select-Object -First 1
+            $ndk = "$($ndkRoot.FullName)\toolchains\llvm\prebuilt\windows-x86_64\bin"
+          }
+          $env:CC_aarch64_linux_android = "$ndk\aarch64-linux-android24-clang.cmd"
+          $env:CXX_aarch64_linux_android = "$ndk\aarch64-linux-android24-clang++.cmd"
+          $env:AR_aarch64_linux_android = "$ndk\llvm-ar.exe"
+          $env:CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER = "$ndk\aarch64-linux-android24-clang.cmd"
+          $env:CC_armv7_linux_androideabi = "$ndk\armv7a-linux-androideabi24-clang.cmd"
+          $env:CXX_armv7_linux_androideabi = "$ndk\armv7a-linux-androideabi24-clang++.cmd"
+          $env:AR_armv7_linux_androideabi = "$ndk\llvm-ar.exe"
+          $env:CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER = "$ndk\armv7a-linux-androideabi24-clang.cmd"
+
+          cargo build --target aarch64-linux-android --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --target armv7-linux-androideabi --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          New-Item -ItemType Directory -Force -Path ..\android\app\src\main\jniLibs\arm64-v8a | Out-Null
+          New-Item -ItemType Directory -Force -Path ..\android\app\src\main\jniLibs\armeabi-v7a | Out-Null
+          Copy-Item -Force target\aarch64-linux-android\release\librecursos_upna_mobile.so ..\android\app\src\main\jniLibs\arm64-v8a\librecursos_upna_mobile.so
+          Copy-Item -Force target\armv7-linux-androideabi\release\librecursos_upna_mobile.so ..\android\app\src\main\jniLibs\armeabi-v7a\librecursos_upna_mobile.so
+
+      - name: Decode Android Keystore (if configured)
+        shell: powershell
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if ($env:ANDROID_KEYSTORE_BASE64) {
+            $bytes = [Convert]::FromBase64String($env:ANDROID_KEYSTORE_BASE64)
+            $ksPath = Join-Path $env:RUNNER_TEMP "release.keystore"
+            [IO.File]::WriteAllBytes($ksPath, $bytes)
+            [IO.File]::AppendAllText($env:GITHUB_ENV, "ANDROID_KEYSTORE_PATH=$ksPath`n", [Text.UTF8Encoding]::new($false))
+            Write-Output "Decoded release keystore to $ksPath ($($bytes.Length) bytes)."
+          } else {
+            Write-Warning "ANDROID_KEYSTORE_BASE64 secret is not configured; APK will be signed with the debug keystore."
+          }
+
+      - name: Build Android APK
+        working-directory: mobile
+        shell: powershell
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = "${{ needs.create-release.outputs.version }}"
+          if (-not $version) {
+            $verLine = (Select-String -Path pubspec.yaml -Pattern '^version:' | Select-Object -First 1).Line
+            $version = ($verLine -split ':')[1].Trim().Split('+')[0]
+          }
+          flutter build apk --release --dart-define="APP_VERSION=$version" --android-skip-build-dependency-validation
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $apkName = "Recursos-UPNA_${version}_android.apk"
+          Copy-Item -Force "build\app\outputs\flutter-apk\app-release.apk" $apkName
+          [IO.File]::AppendAllText($env:GITHUB_ENV, "APK_PATH=mobile/$apkName`n", [Text.UTF8Encoding]::new($false))
+
+      - name: Upload APK to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.create-release.outputs.tag }}
+          name: "Recursos UPNA ${{ needs.create-release.outputs.tag }}"
+          body: "Instaladores de Recursos UPNA para Windows (NSIS), macOS, Linux y Android (APK)."
+          draft: true
+          prerelease: false
+          files: ${{ env.APK_PATH }}
