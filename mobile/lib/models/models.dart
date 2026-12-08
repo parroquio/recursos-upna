@@ -383,3 +383,68 @@ class AnnouncementItem {
         isRead: (j['is_read'] ?? false) as bool,
       );
 }
+
+class AssignmentItem {
+  final String id;
+  final String siteId;
+  final String siteTitle;
+  final String title;
+  final String instructionsHtml;
+  final String status;
+  final int openTimeMs;
+  final int dueTimeMs;
+  final int closeTimeMs;
+  final String submissionStatus;
+  final bool submitted;
+  final bool graded;
+  final String? grade;
+  final String? maxGrade;
+  final bool allowResubmission;
+  final String webUrl;
+  final List<AnnouncementAttachment> attachments;
+  bool isSeen;
+
+  AssignmentItem({
+    required this.id,
+    required this.siteId,
+    required this.siteTitle,
+    required this.title,
+    required this.instructionsHtml,
+    required this.status,
+    required this.openTimeMs,
+    required this.dueTimeMs,
+    required this.closeTimeMs,
+    required this.submissionStatus,
+    required this.submitted,
+    required this.graded,
+    this.grade,
+    this.maxGrade,
+    required this.allowResubmission,
+    required this.webUrl,
+    required this.attachments,
+    required this.isSeen,
+  });
+
+  factory AssignmentItem.fromJson(Map<String, dynamic> j) => AssignmentItem(
+        id: (j['id'] ?? '') as String,
+        siteId: (j['site_id'] ?? '') as String,
+        siteTitle: (j['site_title'] ?? '') as String,
+        title: (j['title'] ?? '') as String,
+        instructionsHtml: (j['instructions_html'] ?? '') as String,
+        status: (j['status'] ?? 'OPEN') as String,
+        openTimeMs: (j['open_time_ms'] ?? 0) as int,
+        dueTimeMs: (j['due_time_ms'] ?? 0) as int,
+        closeTimeMs: (j['close_time_ms'] ?? 0) as int,
+        submissionStatus: (j['submission_status'] ?? '') as String,
+        submitted: (j['submitted'] ?? false) as bool,
+        graded: (j['graded'] ?? false) as bool,
+        grade: j['grade'] as String?,
+        maxGrade: j['max_grade'] as String?,
+        allowResubmission: (j['allow_resubmission'] ?? false) as bool,
+        webUrl: (j['web_url'] ?? '') as String,
+        attachments: ((j['attachments'] as List?) ?? const [])
+            .map((e) => AnnouncementAttachment.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        isSeen: (j['is_seen'] ?? false) as bool,
+      );
+}

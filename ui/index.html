@@ -108,6 +108,15 @@
           <span id="rail-announcements-badge" class="rail-badge hidden">0</span>
         </button>
 
+        <button class="rail-btn" data-view="assignments" data-i18n-title="rail.assignmentsTitle" title="Tareas y entregas de MiAulario">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 11l3 3L22 4"/>
+            <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+          </svg>
+          <span data-i18n="rail.assignments">Tareas</span>
+          <span id="rail-assignments-badge" class="rail-badge hidden">0</span>
+        </button>
+
         <button class="rail-btn" data-view="mail" data-i18n-title="rail.mailTitle" title="Correo Universitario">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
             <rect x="2" y="4" width="20" height="16" rx="2"/>
@@ -207,6 +216,13 @@
                   <path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>
                 </svg>
                 <span data-i18n="files.subjectAnnouncements">Anuncios</span>
+              </button>
+              <button id="btn-subject-assignments" class="btn btn-secondary" data-i18n-title="files.subjectAssignmentsTitle" title="Ver tareas de esta asignatura">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M9 11l3 3L22 4"/>
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+                </svg>
+                <span data-i18n="files.subjectAssignments">Tareas</span>
               </button>
               <button id="btn-refresh-dir" class="btn btn-secondary" data-i18n="files.refresh" data-i18n-title="files.refreshTitle" title="Recargar carpeta">Actualizar</button>
               <button id="btn-download-current-folder" class="btn btn-primary" data-i18n="files.downloadFolder" data-i18n-title="files.downloadFolderTitle" title="Descargar toda la carpeta actual">Descargar carpeta</button>
@@ -427,6 +443,82 @@
               <div id="announcement-attachments-bar" class="mail-attachments-bar hidden"></div>
             </header>
             <div id="announcement-body-container" class="mail-body-container"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <!-- VIEW 2C: ASSIGNMENTS (SAKAI TASKS) -->
+    <main id="view-assignments" class="view-pane">
+      <div class="announcements-layout">
+        <section class="announcements-list-pane">
+          <div class="announcements-list-header">
+            <div class="mail-list-title-row">
+              <h2 data-i18n="assignments.title">Tareas</h2>
+              <div class="mail-list-actions">
+                <button id="btn-assignments-refresh" class="btn btn-secondary btn-sm" data-i18n-title="assignments.refresh" title="Actualizar">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                    <path d="M21 3v6h-6"/>
+                  </svg>
+                  <span data-i18n="assignments.refresh">Actualizar</span>
+                </button>
+              </div>
+            </div>
+            <div class="announcements-filter-row">
+              <select id="assignments-site-filter">
+                <option value="" data-i18n="assignments.allSubjects">Todas las asignaturas</option>
+              </select>
+            </div>
+            <div class="assignments-status-pills" id="assignments-status-pills">
+              <button type="button" class="status-pill active" data-status="all" data-i18n="assignments.filterAll">Todas</button>
+              <button type="button" class="status-pill" data-status="pending" data-i18n="assignments.filterPending">Pendientes</button>
+              <button type="button" class="status-pill" data-status="submitted" data-i18n="assignments.filterSubmitted">Entregadas</button>
+              <button type="button" class="status-pill" data-status="graded" data-i18n="assignments.filterGraded">Calificadas</button>
+            </div>
+            <input id="assignments-search-input" type="text" data-i18n-placeholder="assignments.searchPlaceholder" placeholder="Buscar tarea por título o asignatura..." />
+          </div>
+
+          <div id="assignments-list" class="mail-message-list">
+            <div class="muted" style="padding: 20px; text-align: center;" data-i18n="assignments.loading">Cargando tareas...</div>
+          </div>
+        </section>
+
+        <section class="mail-reader-pane">
+          <div id="assignment-reader-empty" class="empty-state">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M9 11l3 3L22 4"/>
+                <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+              </svg>
+            </div>
+            <h3 data-i18n="assignments.selectTitle">Selecciona una tarea</h3>
+            <p data-i18n="assignments.selectDesc">Elige una tarea de la lista para ver su enunciado, fecha límite, nota y entregar archivos en MiAulario.</p>
+          </div>
+
+          <div id="assignment-reader-content" class="mail-reader-content hidden">
+            <header class="mail-reader-header">
+              <div class="mail-reader-subject-row">
+                <h2 id="assignment-detail-title">Tarea</h2>
+                <div class="mail-reader-toolbar">
+                  <button id="btn-assignment-open-portal" type="button" class="btn btn-primary btn-sm">
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                      <polyline points="17 8 12 3 7 8"/>
+                      <line x1="12" y1="3" x2="12" y2="15"/>
+                    </svg>
+                    <span data-i18n="assignments.submitBtn">Entregar en MiAulario</span>
+                  </button>
+                </div>
+              </div>
+              <div class="mail-reader-meta">
+                <div><span id="assignment-detail-site" class="badge"></span> <span id="assignment-detail-status-badge" class="badge"></span></div>
+                <div><strong data-i18n="assignments.dueLabel">Fecha límite:</strong> <span id="assignment-detail-due"></span></div>
+                <div id="assignment-detail-grade-row" class="hidden"><strong data-i18n="assignments.gradeLabel">Nota:</strong> <span id="assignment-detail-grade"></span></div>
+              </div>
+              <div id="assignment-attachments-bar" class="mail-attachments-bar hidden"></div>
+            </header>
+            <div id="assignment-body-container" class="mail-body-container"></div>
           </div>
         </section>
       </div>
@@ -677,6 +769,7 @@
                 <option value="files" data-i18n="rail.files">Asignaturas</option>
                 <option value="misitio" data-i18n="rail.misitio">MiSitio</option>
                 <option value="announcements" data-i18n="rail.announcements">Anuncios</option>
+                <option value="assignments" data-i18n="rail.assignments">Tareas</option>
                 <option value="mail" data-i18n="rail.mail">Correo</option>
                 <option value="catalog" data-i18n="rail.catalog">Catálogo</option>
               </select>

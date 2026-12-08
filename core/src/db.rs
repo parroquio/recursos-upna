@@ -65,6 +65,7 @@ pub fn normalize_default_view(view: &str) -> &'static str {
         "misitio" => "misitio",
         "mail" => "mail",
         "announcements" => "announcements",
+        "assignments" => "assignments",
         "catalog" => "catalog",
         _ => "files",
     }
@@ -1342,6 +1343,204 @@ impl Database {
     pub fn clear_announcements_cache(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let _ = conn.execute("DELETE FROM announcements", []);
+        Ok(())
+    }
+
+    // --- Assignments Cache ---
+
+    pub fn count_cached_assignments(&self) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let cnt: i64 = conn
+            .query_row("SELECT COUNT(*) FROM assignments", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        Ok(cnt.max(0) as usize)
+    }
+
+    pub fn count_pending_assignments(&self) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM assignments
+                 WHERE submitted = 0 AND status = 'OPEN' AND (due_time_ms = 0 OR due_time_ms >= ?1)",
+                params![now_ms],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(cnt.max(0) as usize)
+    }
+
+    pub fn upsert_assignments(
+        &self,
+        items: &[crate::assignments::AssignmentItem],
+        mark_initial_as_seen: bool,
+    ) -> Result<Vec<crate::assignments::AssignmentItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut newly_added = Vec::new();
+
+        for item in items {
+            let exists: Option<i64> = conn
+                .query_row(
+                    "SELECT 1 FROM assignments WHERE id = ?1",
+                    params![item.id],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+
+            let att_json = serde_json::to_string(&item.attachments).unwrap_or_else(|_| "[]".to_string());
+
+            if exists.is_some() {
+                conn.execute(
+                    "UPDATE assignments
+                     SET site_id = CASE WHEN ?2 != '' THEN ?2 ELSE site_id END,
+                         site_title = CASE WHEN ?3 != '' THEN ?3 ELSE site_title END,
+                         title = ?4,
+                         instructions_html = ?5,
+                         status = ?6,
+                         open_time_ms = ?7,
+                         due_time_ms = ?8,
+                         close_time_ms = ?9,
+                         submission_status = ?10,
+                         submitted = ?11,
+                         graded = ?12,
+                         grade = ?13,
+                         max_grade = ?14,
+                         allow_resubmission = ?15,
+                         web_url = ?16,
+                         attachments_json = ?17
+                     WHERE id = ?1",
+                    params![
+                        item.id,
+                        item.site_id,
+                        item.site_title,
+                        item.title,
+                        item.instructions_html,
+                        item.status,
+                        item.open_time_ms,
+                        item.due_time_ms,
+                        item.close_time_ms,
+                        item.submission_status,
+                        if item.submitted { 1i64 } else { 0i64 },
+                        if item.graded { 1i64 } else { 0i64 },
+                        item.grade,
+                        item.max_grade,
+                        if item.allow_resubmission { 1i64 } else { 0i64 },
+                        item.web_url,
+                        att_json,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+            } else {
+                let initial_seen = if mark_initial_as_seen { 1i64 } else { 0i64 };
+                conn.execute(
+                    "INSERT INTO assignments (
+                        id, site_id, site_title, title, instructions_html, status,
+                        open_time_ms, due_time_ms, close_time_ms, submission_status,
+                        submitted, graded, grade, max_grade, allow_resubmission,
+                        web_url, attachments_json, is_seen
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
+                    params![
+                        item.id,
+                        item.site_id,
+                        item.site_title,
+                        item.title,
+                        item.instructions_html,
+                        item.status,
+                        item.open_time_ms,
+                        item.due_time_ms,
+                        item.close_time_ms,
+                        item.submission_status,
+                        if item.submitted { 1i64 } else { 0i64 },
+                        if item.graded { 1i64 } else { 0i64 },
+                        item.grade,
+                        item.max_grade,
+                        if item.allow_resubmission { 1i64 } else { 0i64 },
+                        item.web_url,
+                        att_json,
+                        initial_seen,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+                let mut cloned = item.clone();
+                cloned.is_seen = mark_initial_as_seen;
+                newly_added.push(cloned);
+            }
+        }
+
+        Ok(newly_added)
+    }
+
+    pub fn list_assignments(
+        &self,
+        site_id: Option<&str>,
+    ) -> Result<Vec<crate::assignments::AssignmentItem>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        let query = if site_id.is_some() {
+            "SELECT id, site_id, site_title, title, instructions_html, status,
+                    open_time_ms, due_time_ms, close_time_ms, submission_status,
+                    submitted, graded, grade, max_grade, allow_resubmission,
+                    web_url, attachments_json, is_seen
+             FROM assignments WHERE site_id = ?1 ORDER BY due_time_ms DESC"
+        } else {
+            "SELECT id, site_id, site_title, title, instructions_html, status,
+                    open_time_ms, due_time_ms, close_time_ms, submission_status,
+                    submitted, graded, grade, max_grade, allow_resubmission,
+                    web_url, attachments_json, is_seen
+             FROM assignments ORDER BY due_time_ms DESC"
+        };
+        let mut stmt = conn.prepare(query).map_err(|e| e.to_string())?;
+
+        let map_row = |r: &rusqlite::Row| -> rusqlite::Result<crate::assignments::AssignmentItem> {
+            let att_raw: String = r.get(16)?;
+            let attachments = serde_json::from_str(&att_raw).unwrap_or_default();
+            Ok(crate::assignments::AssignmentItem {
+                id: r.get(0)?,
+                site_id: r.get(1)?,
+                site_title: r.get(2)?,
+                title: r.get(3)?,
+                instructions_html: r.get(4)?,
+                status: r.get(5)?,
+                open_time_ms: r.get(6)?,
+                due_time_ms: r.get(7)?,
+                close_time_ms: r.get(8)?,
+                submission_status: r.get(9)?,
+                submitted: r.get::<_, i64>(10)? != 0,
+                graded: r.get::<_, i64>(11)? != 0,
+                grade: r.get(12)?,
+                max_grade: r.get(13)?,
+                allow_resubmission: r.get::<_, i64>(14)? != 0,
+                web_url: r.get(15)?,
+                attachments,
+                is_seen: r.get::<_, i64>(17)? != 0,
+            })
+        };
+
+        if let Some(sid) = site_id {
+            let rows = stmt.query_map(params![sid], map_row).map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let rows = stmt.query_map([], map_row).map_err(|e| e.to_string())?;
+            for row in rows {
+                out.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn mark_assignment_seen(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("UPDATE assignments SET is_seen = 1 WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear_assignments_cache(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let _ = conn.execute("DELETE FROM assignments", []);
         Ok(())
     }
 }

@@ -58,6 +58,25 @@ void callbackDispatcher() {
           );
         }
       }
+
+      final assRes = await RustBridge.invoke('assignments_check_new') as Map<String, dynamic>;
+      final newAssCount = (assRes['new_count'] ?? 0) as int;
+      if (newAssCount > 0) {
+        await NotificationsService.init();
+        if (newAssCount == 1) {
+          await NotificationsService.show(
+            title: i18n.t('assignments.notifSingleTitle', {'site': assRes['latest_site_title'] ?? ''}),
+            body: i18n.t('assignments.notifSingleBody', {'title': assRes['latest_title'] ?? ''}),
+            payload: 'assignments',
+          );
+        } else {
+          await NotificationsService.show(
+            title: i18n.t('assignments.notifMultiTitle'),
+            body: i18n.t('assignments.notifMultiBody', {'count': newAssCount}),
+            payload: 'assignments',
+          );
+        }
+      }
       return true;
     } catch (_) {
       return true;

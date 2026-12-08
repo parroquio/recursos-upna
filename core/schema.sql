@@ -102,8 +102,33 @@ CREATE TABLE IF NOT EXISTS announcements (
     first_seen_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Tareas de MiAulario (Sakai) cacheadas en local
+CREATE TABLE IF NOT EXISTS assignments (
+    id                  TEXT PRIMARY KEY,
+    site_id             TEXT NOT NULL DEFAULT '',
+    site_title          TEXT NOT NULL DEFAULT '',
+    title               TEXT NOT NULL DEFAULT '',
+    instructions_html   TEXT NOT NULL DEFAULT '',
+    status              TEXT NOT NULL DEFAULT 'OPEN',
+    open_time_ms        INTEGER NOT NULL DEFAULT 0,
+    due_time_ms         INTEGER NOT NULL DEFAULT 0,
+    close_time_ms       INTEGER NOT NULL DEFAULT 0,
+    submission_status   TEXT NOT NULL DEFAULT '',
+    submitted           INTEGER NOT NULL DEFAULT 0,
+    graded              INTEGER NOT NULL DEFAULT 0,
+    grade               TEXT,
+    max_grade           TEXT,
+    allow_resubmission  INTEGER NOT NULL DEFAULT 0,
+    web_url             TEXT NOT NULL DEFAULT '',
+    attachments_json    TEXT NOT NULL DEFAULT '[]',
+    is_seen             INTEGER NOT NULL DEFAULT 0,
+    first_seen_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS idx_subjects_degree_year ON subjects(degree, year_level);
 CREATE INDEX IF NOT EXISTS idx_subjects_enrolled ON subjects(is_enrolled);
 CREATE INDEX IF NOT EXISTS idx_mail_messages_folder_date ON mail_messages(folder, date_ts DESC, uid DESC);
 CREATE INDEX IF NOT EXISTS idx_announcements_date ON announcements(created_on_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_announcements_site ON announcements(site_id, created_on_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_assignments_due ON assignments(due_time_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_assignments_site ON assignments(site_id, due_time_ms DESC);

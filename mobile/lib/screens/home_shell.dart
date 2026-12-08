@@ -4,6 +4,7 @@ import '../services/haptics.dart';
 import '../services/notifications_service.dart';
 import '../state/app_state.dart';
 import 'announcements_screen.dart';
+import 'assignments_screen.dart';
 import 'catalog_screen.dart';
 import 'files_screen.dart';
 import 'mail_screen.dart';
@@ -30,8 +31,10 @@ class _HomeShellState extends State<HomeShell> {
       if (!mounted) return;
       if (payload == 'announcements' || payload.startsWith('announcement:')) {
         setState(() => _index = 2);
+      } else if (payload == 'assignments' || payload.startsWith('assignment:')) {
+        setState(() => _index = 3);
       } else if (payload == 'mail') {
-        setState(() => _index = 4);
+        setState(() => _index = 5);
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) => _checkPasswordExpired());
@@ -144,6 +147,7 @@ class _HomeShellState extends State<HomeShell> {
     final i18n = widget.appState.i18n;
     final unread = widget.appState.mailUnreadCount;
     final annUnread = widget.appState.announcementsUnreadCount;
+    final assPending = widget.appState.assignmentsPendingCount;
     final updater = widget.appState.updater;
     final showUpdateBanner =
         updater.state == 'ready' && updater.availableVersion != null && !updater.bannerDismissed;
@@ -153,11 +157,12 @@ class _HomeShellState extends State<HomeShell> {
         appState: widget.appState,
         onGoToCatalog: () {
           Haptics.selection();
-          setState(() => _index = 3);
+          setState(() => _index = 4);
         },
       ),
       MiSitioScreen(appState: widget.appState),
       AnnouncementsScreen(appState: widget.appState),
+      AssignmentsScreen(appState: widget.appState),
       CatalogScreen(appState: widget.appState),
       MailScreen(appState: widget.appState),
       SettingsScreen(appState: widget.appState),
@@ -214,6 +219,7 @@ class _HomeShellState extends State<HomeShell> {
         ],
       ),
       bottomNavigationBar: NavigationBar(
+        labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
         selectedIndex: _index,
         onDestinationSelected: (i) {
           Haptics.selection();
@@ -242,6 +248,19 @@ class _HomeShellState extends State<HomeShell> {
               child: const Icon(Icons.campaign),
             ),
             label: i18n.t('nav.announcements'),
+          ),
+          NavigationDestination(
+            icon: Badge(
+              isLabelVisible: assPending > 0,
+              label: Text(assPending > 99 ? '99+' : '$assPending'),
+              child: const Icon(Icons.assignment_outlined),
+            ),
+            selectedIcon: Badge(
+              isLabelVisible: assPending > 0,
+              label: Text(assPending > 99 ? '99+' : '$assPending'),
+              child: const Icon(Icons.assignment),
+            ),
+            label: i18n.t('nav.assignments'),
           ),
           NavigationDestination(
             icon: const Icon(Icons.menu_book_outlined),

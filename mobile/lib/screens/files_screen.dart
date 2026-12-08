@@ -12,6 +12,7 @@ import '../services/notifications_service.dart';
 import '../services/rust_bridge.dart';
 import '../state/app_state.dart';
 import 'announcements_screen.dart';
+import 'assignments_screen.dart';
 
 String formatFileSize(int bytes) {
   if (bytes <= 0) return '—';
@@ -428,6 +429,22 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => AnnouncementsScreen(
+                      appState: widget.appState,
+                      subjectId: widget.subject.id,
+                      subjectName: widget.subject.name,
+                    ),
+                  ),
+                );
+              },
+            ),
+            IconButton(
+              icon: const Icon(Icons.assignment_outlined),
+              tooltip: i18n.t('files.subjectAssignments'),
+              onPressed: () {
+                Haptics.selection();
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => AssignmentsScreen(
                       appState: widget.appState,
                       subjectId: widget.subject.id,
                       subjectName: widget.subject.name,

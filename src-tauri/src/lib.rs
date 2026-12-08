@@ -4,6 +4,7 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use chrono::Datelike;
 use recursos_upna_core::{
     announcements::{self, AnnouncementItem},
+    assignments::{self, AssignmentItem},
     db::{self, Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, UserSettings},
     mail,
     webdav::{self, FolderDownloadSummary, FolderUploadSummary, WebDavItem},
@@ -324,6 +325,8 @@ enum NotificationAction {
     OpenMailMessage { folder: String, uid: u32 },
     OpenAnnouncements,
     OpenAnnouncement { id: String, site_id: String },
+    OpenAssignments,
+    OpenAssignment { id: String, site_id: String },
     RevealFile { path: String },
     OpenFolder { path: String },
 }
@@ -361,7 +364,9 @@ fn handle_notification_action(app: &AppHandle, action: &NotificationAction) {
         NotificationAction::OpenMailInbox
         | NotificationAction::OpenMailMessage { .. }
         | NotificationAction::OpenAnnouncements
-        | NotificationAction::OpenAnnouncement { .. } => {
+        | NotificationAction::OpenAnnouncement { .. }
+        | NotificationAction::OpenAssignments
+        | NotificationAction::OpenAssignment { .. } => {
             bring_main_window_to_front(app);
             let _ = app.emit("notification-action", action);
         }
@@ -753,6 +758,7 @@ fn logout(state: State<'_, AppState>, clear_saved: bool) -> Result<(), String> {
         state.db.clear_session()?;
         let _ = state.db.clear_mail_cache();
         let _ = state.db.clear_announcements_cache();
+        let _ = state.db.clear_assignments_cache();
     }
     Ok(())
 }
@@ -2606,6 +2612,237 @@ fn announcements_mark_all_read(
     state.db.count_unread_announcements()
 }
 
+#[derive(Debug, Serialize)]
+struct AssignmentsCheckResult {
+    new_count: usize,
+    pending_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+struct SubjectAssignmentsResult {
+    site_id: String,
+    site_title: String,
+    items: Vec<AssignmentItem>,
+}
+
+#[tauri::command]
+async fn assignments_list(
+    state: State<'_, AppState>,
+    refresh: bool,
+) -> Result<Vec<AssignmentItem>, String> {
+    if refresh {
+        let (user, pass) = get_active_credentials(&state)?;
+        let had_baseline = state.db.count_cached_assignments().unwrap_or(0) > 0;
+        let fetched = assignments::fetch_my_assignments(&user, &pass).await?;
+        let _ = state.db.upsert_assignments(&fetched, !had_baseline);
+    }
+    state.db.list_assignments(None)
+}
+
+#[tauri::command]
+async fn assignments_list_for_subject(
+    state: State<'_, AppState>,
+    subject_id: i64,
+    refresh: bool,
+) -> Result<SubjectAssignmentsResult, String> {
+    let subject = state
+        .db
+        .get_subject(subject_id)?
+        .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+    let year = resolve_subject_year(&state, &subject).await;
+    let site_id = webdav::subject_root_segment(year, &subject.code, subject.language_code);
+
+    if refresh {
+        let (user, pass) = get_active_credentials(&state)?;
+        let had_baseline = state.db.count_cached_assignments().unwrap_or(0) > 0;
+        if let Ok(fetched) = assignments::fetch_site_assignments(
+            &user,
+            &pass,
+            &site_id,
+            Some(&subject.name),
+        )
+        .await
+        {
+            let _ = state.db.upsert_assignments(&fetched, !had_baseline);
+        }
+    }
+
+    let items = state.db.list_assignments(Some(&site_id))?;
+    Ok(SubjectAssignmentsResult {
+        site_id,
+        site_title: subject.name,
+        items,
+    })
+}
+
+#[tauri::command]
+async fn assignments_check_new(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<AssignmentsCheckResult, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let had_baseline = state.db.count_cached_assignments().unwrap_or(0) > 0;
+    let fetched = assignments::fetch_my_assignments(&user, &pass).await?;
+    let newly_added = state.db.upsert_assignments(&fetched, !had_baseline)?;
+
+    if had_baseline && !newly_added.is_empty() {
+        let lang = get_ui_lang(&state);
+        if newly_added.len() == 1 {
+            let a = &newly_added[0];
+            let (title, body) = match lang {
+                "eu" => (format!("Zeregin berria: {}", a.site_title), a.title.clone()),
+                "en" => (format!("New assignment: {}", a.site_title), a.title.clone()),
+                _ => (format!("Nueva tarea: {}", a.site_title), a.title.clone()),
+            };
+            notify_if_enabled(
+                &app,
+                &state,
+                &title,
+                &body,
+                NotificationAction::OpenAssignment {
+                    id: a.id.clone(),
+                    site_id: a.site_id.clone(),
+                },
+            );
+        } else {
+            let (title, body) = match lang {
+                "eu" => (
+                    "Zeregin berriak MiAularion",
+                    format!("{} zeregin berri dituzu.", newly_added.len()),
+                ),
+                "en" => (
+                    "New assignments in MiAulario",
+                    format!("You have {} new assignments.", newly_added.len()),
+                ),
+                _ => (
+                    "Nuevas tareas en MiAulario",
+                    format!("Tienes {} tareas nuevas.", newly_added.len()),
+                ),
+            };
+            notify_if_enabled(
+                &app,
+                &state,
+                title,
+                &body,
+                NotificationAction::OpenAssignments,
+            );
+        }
+    }
+
+    let pending_count = state.db.count_pending_assignments().unwrap_or(0);
+    Ok(AssignmentsCheckResult {
+        new_count: if had_baseline { newly_added.len() } else { 0 },
+        pending_count,
+    })
+}
+
+#[tauri::command]
+fn assignments_mark_seen(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.db.mark_assignment_seen(&id)
+}
+
+#[tauri::command]
+async fn open_assignment_portal(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    site_id: String,
+    assignment_id: String,
+    fallback_url: String,
+    title: String,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (target_url, cookie_header) = assignments::get_authenticated_assignment_web_session(
+        &user,
+        &pass,
+        &site_id,
+        &assignment_id,
+        &fallback_url,
+    )
+    .await?;
+
+    if let Some(existing) = app.get_webview_window("assignment-submit") {
+        let _ = existing.close();
+    }
+
+    let win_title = if title.trim().is_empty() {
+        "MiAulario — Entregar tarea".to_string()
+    } else {
+        format!("MiAulario — {}", title.trim())
+    };
+
+    #[cfg(target_os = "windows")]
+    {
+        let blank_url: tauri::Url = "about:blank"
+            .parse()
+            .map_err(|e| format!("URL inválida: {e}"))?;
+        let win = tauri::WebviewWindowBuilder::new(
+            &app,
+            "assignment-submit",
+            tauri::WebviewUrl::External(blank_url),
+        )
+        .title(&win_title)
+        .inner_size(1120.0, 780.0)
+        .center()
+        .build()
+        .map_err(|e| format!("Error abriendo ventana de entrega: {e}"))?;
+
+        let target_clone = target_url.clone();
+        let cookie_clone = cookie_header.clone();
+        let _ = win.with_webview(move |webview| {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
+            use windows_core::{Interface, HSTRING};
+            unsafe {
+                if let Ok(core) = webview.controller().CoreWebView2() {
+                    if let Ok(core2) = core.cast::<ICoreWebView2_2>() {
+                        if let Ok(mgr) = core2.CookieManager() {
+                            for pair in cookie_clone.split(';') {
+                                if let Some((k, v)) = pair.trim().split_once('=') {
+                                    let name = k.trim();
+                                    let val = v.trim();
+                                    if !name.is_empty() && !val.is_empty() {
+                                        if let Ok(cookie) = mgr.CreateCookie(
+                                            &HSTRING::from(name),
+                                            &HSTRING::from(val),
+                                            &HSTRING::from("miaulario.unavarra.es"),
+                                            &HSTRING::from("/"),
+                                        ) {
+                                            let _ = cookie.SetIsSecure(true);
+                                            let _ = mgr.AddOrUpdateCookie(&cookie);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let _ = core.Navigate(&HSTRING::from(&target_clone));
+                }
+            }
+        });
+        let _ = win.set_focus();
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cookie_header;
+        let parsed: tauri::Url = target_url
+            .parse()
+            .map_err(|e| format!("URL inválida: {e}"))?;
+        let win = tauri::WebviewWindowBuilder::new(
+            &app,
+            "assignment-submit",
+            tauri::WebviewUrl::External(parsed),
+        )
+        .title(&win_title)
+        .inner_size(1120.0, 780.0)
+        .center()
+        .build()
+        .map_err(|e| format!("Error abriendo ventana de entrega: {e}"))?;
+        let _ = win.set_focus();
+        Ok(())
+    }
+}
+
 #[tauri::command]
 async fn mail_check_new(
     app: AppHandle,
@@ -3031,6 +3268,11 @@ pub fn run() {
             announcements_check_new,
             announcements_mark_read,
             announcements_mark_all_read,
+            assignments_list,
+            assignments_list_for_subject,
+            assignments_check_new,
+            assignments_mark_seen,
+            open_assignment_portal,
             get_update_status,
             consume_just_updated,
             check_for_updates,

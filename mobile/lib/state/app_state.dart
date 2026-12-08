@@ -21,6 +21,7 @@ class AppState extends ChangeNotifier {
   List<Subject> enrolledSubjects = [];
   int mailUnreadCount = 0;
   int announcementsUnreadCount = 0;
+  int assignmentsPendingCount = 0;
 
   Timer? _mailPollTimer;
 
@@ -102,6 +103,7 @@ class AppState extends ChangeNotifier {
     passwordExpired = false;
     mailUnreadCount = 0;
     announcementsUnreadCount = 0;
+    assignmentsPendingCount = 0;
     notifyListeners();
   }
 
@@ -156,6 +158,12 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setAssignmentsPendingCount(int count) {
+    if (assignmentsPendingCount == count) return;
+    assignmentsPendingCount = count;
+    notifyListeners();
+  }
+
   void _startForegroundMailPolling() {
     _mailPollTimer?.cancel();
     Future<void> check() async {
@@ -199,6 +207,28 @@ class AppState extends ChangeNotifier {
               title: i18n.t('announcements.notifMultiTitle'),
               body: i18n.t('announcements.notifMultiBody', {'count': newAnn}),
               payload: 'announcements',
+            );
+          }
+        }
+      } catch (_) {}
+
+      try {
+        final assRes = await RustBridge.invoke('assignments_check_new') as Map<String, dynamic>;
+        final assPending = (assRes['pending_count'] ?? 0) as int;
+        final newAss = (assRes['new_count'] ?? 0) as int;
+        setAssignmentsPendingCount(assPending);
+        if (newAss > 0 && (settings?.notifications ?? true)) {
+          if (newAss == 1) {
+            await NotificationsService.show(
+              title: i18n.t('assignments.notifSingleTitle', {'site': assRes['latest_site_title'] ?? ''}),
+              body: i18n.t('assignments.notifSingleBody', {'title': assRes['latest_title'] ?? ''}),
+              payload: 'assignments',
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('assignments.notifMultiTitle'),
+              body: i18n.t('assignments.notifMultiBody', {'count': newAss}),
+              payload: 'assignments',
             );
           }
         }

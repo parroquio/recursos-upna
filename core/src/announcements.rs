@@ -323,6 +323,25 @@ async fn fetch_json_authenticated(
     Err("No se pudo autenticar con MiAulario".to_string())
 }
 
+pub async fn get_sakai_session_cookie(
+    username: &str,
+    password: &str,
+    force_refresh: bool,
+) -> Result<String, String> {
+    let client = build_client()?;
+    get_or_login_cookie(&client, username, password, force_refresh).await
+}
+
+pub async fn fetch_sakai_json(
+    username: &str,
+    password: &str,
+    path_and_query: &str,
+) -> Result<String, String> {
+    let client = build_client()?;
+    let url = format!("{SAKAI_DIRECT_BASE}{path_and_query}");
+    fetch_json_authenticated(&client, username, password, &url).await
+}
+
 pub async fn fetch_user_announcements(
     username: &str,
     password: &str,

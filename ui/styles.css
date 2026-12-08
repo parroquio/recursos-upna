@@ -2897,6 +2897,55 @@ textarea:focus {
   text-overflow: ellipsis;
 }
 
+.assignments-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.status-pill {
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+
+.status-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.status-pill.active {
+  background: rgba(227, 37, 38, 0.16);
+  border-color: rgba(227, 37, 38, 0.5);
+  color: var(--accent-bright);
+}
+
+.assignment-badge-pending {
+  background: rgba(234, 179, 8, 0.18);
+  color: #eab308;
+}
+
+.assignment-badge-submitted {
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+}
+
+.assignment-badge-graded {
+  background: rgba(63, 185, 127, 0.18);
+  color: var(--success);
+}
+
+.assignment-badge-closed {
+  background: var(--bg-hover);
+  color: var(--text-muted);
+}
+
 /* Accessibility: respect reduced motion preference */
 @media (prefers-reduced-motion: reduce) {
   *,
