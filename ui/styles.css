@@ -412,7 +412,7 @@ input:focus, select:focus, textarea:focus {
   color: var(--accent-bright);
 }
 
-.rail-btn.active::before {
+.rail-btn::before {
   content: "";
   position: absolute;
   left: 0;
@@ -421,18 +421,47 @@ input:focus, select:focus, textarea:focus {
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--accent-bright);
+  opacity: 0;
+  transform: scaleY(0.35);
+  transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rail-btn.active::before {
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.rail-btn svg {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.rail-btn:hover svg {
+  transform: scale(1.08);
+}
+
+.rail-btn:active svg {
+  transform: scale(0.94);
+}
+
+#rail-nav .rail-btn {
+  touch-action: none;
+  will-change: transform;
+}
+
+.rail-nav.rail-dragging,
+.rail-nav.rail-dragging .rail-btn {
+  cursor: grabbing;
 }
 
 .rail-btn.dragging {
-  opacity: 0.45;
-}
-
-.rail-btn.drag-over-top {
-  box-shadow: inset 0 2px 0 0 var(--accent-bright);
-}
-
-.rail-btn.drag-over-bottom {
-  box-shadow: inset 0 -2px 0 0 var(--accent-bright);
+  position: relative;
+  z-index: 20;
+  background: var(--bg-card);
+  color: var(--text);
+  border-radius: 8px;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.35);
+  cursor: grabbing;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
 }
 
 /* Views */
@@ -2469,4 +2498,299 @@ input:focus, select:focus, textarea:focus {
 /* Avoid double top inset when update banner is visible */
 .update-top-banner:not(.hidden) ~ .view-pane {
   --titlebar-inset: 0px;
+}
+
+/* ==========================================================================
+   Global Motion & Smooth Animations
+   ========================================================================== */
+@keyframes overlayFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes overlayFadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes previewPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes previewPopOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+}
+
+@keyframes modalPopOut {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+@keyframes viewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeInSoft {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes rowFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideDownIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slideUpIn {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 10px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes toastIn {
+  from {
+    opacity: 0;
+    transform: translateX(22px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes toastOut {
+  from {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(22px) scale(0.96);
+  }
+}
+
+@keyframes badgePopIn {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Modals & Preview (open + close) */
+.modal-overlay {
+  animation: overlayFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.modal-overlay.closing {
+  pointer-events: none;
+  animation: overlayFadeOut 0.17s ease-in forwards;
+}
+
+.preview-dialog {
+  animation: previewPopIn 0.26s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+.modal-overlay.closing .preview-dialog {
+  animation: previewPopOut 0.17s ease-in forwards;
+}
+
+.compose-dialog,
+.dialog-card {
+  animation: modalPopIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform, opacity;
+}
+
+.modal-overlay.closing .compose-dialog,
+.modal-overlay.closing .dialog-card,
+.modal-overlay.closing .onboarding-dialog {
+  animation: modalPopOut 0.16s ease-in forwards;
+}
+
+.preview-body > * {
+  animation: fadeInSoft 0.22s ease-out;
+}
+
+.image-zoom-controls {
+  animation: slideUpIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Views & Content Transitions */
+.view-pane.active {
+  animation: viewEnter 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.login-card {
+  animation: modalPopIn 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.files-workspace:not(.hidden),
+.mail-reader-content:not(.hidden),
+.catalog-table-wrap:not(.hidden),
+.empty-state:not(.hidden) {
+  animation: fadeInSoft 0.2s ease-out;
+}
+
+/* Lists, Rows, Cards & Banners */
+.files-table tbody tr {
+  transition: background 0.14s ease, color 0.14s ease;
+  animation: rowFadeIn 0.18s ease-out both;
+}
+
+.subject-item {
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.subject-item:hover {
+  transform: translateX(2px);
+}
+
+.subject-item:active {
+  transform: translateX(1px) scale(0.99);
+}
+
+.mail-folder-item,
+.mail-msg-item {
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.14s ease;
+}
+
+.mail-msg-item {
+  animation: fadeInSoft 0.18s ease-out both;
+}
+
+.bulk-action-bar:not(.hidden),
+.status-bar:not(.hidden),
+.update-top-banner:not(.hidden),
+.error-banner:not(.hidden) {
+  animation: slideDownIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.settings-grid .card {
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease;
+  animation: viewEnter 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.settings-grid .card:hover {
+  border-color: rgba(227, 37, 38, 0.28);
+}
+
+/* Controls & Micro-interactions */
+input[type="text"],
+input[type="password"],
+input[type="number"],
+select,
+textarea {
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  box-shadow: 0 0 0 3px rgba(227, 37, 38, 0.15);
+}
+
+.btn {
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.15s ease;
+}
+
+.btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.icon-btn,
+.zoom-btn {
+  transition: background 0.15s ease, color 0.15s ease, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.icon-btn:active:not(:disabled),
+.zoom-btn:active:not(:disabled) {
+  transform: scale(0.91);
+}
+
+.rail-badge:not(.hidden) {
+  animation: badgePopIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Toasts */
+.toast {
+  animation: toastIn 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.toast.toast-leaving {
+  animation: toastOut 0.2s ease-in forwards;
+}
+
+/* Accessibility: respect reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

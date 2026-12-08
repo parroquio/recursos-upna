@@ -61,12 +61,64 @@ function $(id) {
   return document.getElementById(id);
 }
 
+const modalCloseTimers = new WeakMap();
+
+function isModalVisible(modal) {
+  return !!modal && !modal.classList.contains("hidden") && !modal.classList.contains("closing");
+}
+
+function openModalAnimated(modal) {
+  if (!modal) return;
+  const pending = modalCloseTimers.get(modal);
+  if (pending) {
+    clearTimeout(pending.timer);
+    modalCloseTimers.delete(modal);
+  }
+  modal.classList.remove("closing", "hidden");
+}
+
+function closeModalAnimated(modal, onClosed) {
+  if (!modal) {
+    if (onClosed) onClosed();
+    return;
+  }
+  const pending = modalCloseTimers.get(modal);
+  if (pending) {
+    clearTimeout(pending.timer);
+    modalCloseTimers.delete(modal);
+  }
+  if (modal.classList.contains("hidden")) {
+    modal.classList.remove("closing");
+    if (onClosed) onClosed();
+    return;
+  }
+  const prefersReduced =
+    window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (prefersReduced) {
+    modal.classList.remove("closing");
+    modal.classList.add("hidden");
+    if (onClosed) onClosed();
+    return;
+  }
+  modal.classList.add("closing");
+  const timer = setTimeout(() => {
+    modalCloseTimers.delete(modal);
+    modal.classList.add("hidden");
+    modal.classList.remove("closing");
+    if (onClosed) onClosed();
+  }, 170);
+  modalCloseTimers.set(modal, { timer, onClosed });
+}
+
 function showToast(message, type = "info") {
   const el = document.createElement("div");
   el.className = `toast ${type}`;
   el.textContent = message;
   $("toast-container").appendChild(el);
-  setTimeout(() => el.remove(), 3800);
+  setTimeout(() => {
+    el.classList.add("toast-leaving");
+    setTimeout(() => el.remove(), 220);
+  }, 3600);
 }
 
 function formatSize(bytes) {
@@ -432,7 +484,7 @@ function openPromptModal({
       inputEl.required = false;
     }
 
-    modal.classList.remove("hidden");
+    openModalAnimated(modal);
     if (inputMode) {
       setTimeout(() => {
         inputEl.focus();
@@ -443,13 +495,14 @@ function openPromptModal({
     }
 
     const cleanup = (result) => {
-      modal.classList.add("hidden");
-      confirmBtn.style.background = "";
       form.removeEventListener("submit", onSubmit);
       cancelBtn.removeEventListener("click", onCancel);
       closeBtn.removeEventListener("click", onCancel);
       modal.removeEventListener("click", onBackdrop);
-      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("keydown", onKey, true);
+      closeModalAnimated(modal, () => {
+        confirmBtn.style.background = "";
+      });
       resolve(result);
     };
 
@@ -683,7 +736,7 @@ function showJustUpdatedModal(info) {
     notesWrap.classList.add("hidden");
   }
 
-  modal.classList.remove("hidden");
+  openModalAnimated(modal);
 }
 
 async function initUpdaterUi() {
@@ -720,7 +773,7 @@ function showPasswordExpiredModal() {
   $("reauth-password").value = "";
   $("reauth-error").classList.add("hidden");
   $("reauth-error").textContent = "";
-  modal.classList.remove("hidden");
+  openModalAnimated(modal);
   setTimeout(() => $("reauth-password")?.focus(), 30);
 }
 
@@ -781,56 +834,165 @@ function saveCurrentRailOrder() {
 function initRailDragAndDrop() {
   const nav = $("rail-nav");
   if (!nav) return;
-  let draggedBtn = null;
 
-  const clearIndicators = () => {
-    nav.querySelectorAll(".rail-btn").forEach((b) => {
-      b.classList.remove("drag-over-top", "drag-over-bottom");
+  const DRAG_THRESHOLD = 6;
+  let activeDrag = null;
+  let suppressClick = false;
+
+  // Prevent accidental view switch right after a drag-drop
+  nav.addEventListener(
+    "click",
+    (e) => {
+      if (suppressClick) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        suppressClick = false;
+      }
+    },
+    true
+  );
+
+  const getButtons = () => Array.from(nav.querySelectorAll(".rail-btn[data-view]"));
+
+  const animateSiblingFlip = (siblings, firstRects) => {
+    siblings.forEach((el) => {
+      const first = firstRects.get(el);
+      if (!first) return;
+      const last = el.getBoundingClientRect();
+      const deltaY = first.top - last.top;
+      if (Math.abs(deltaY) < 0.5) return;
+      el.style.transition = "none";
+      el.style.transform = `translateY(${deltaY}px)`;
+      void el.offsetHeight;
+      el.style.transition = "transform 0.2s cubic-bezier(0.22, 1, 0.36, 1)";
+      el.style.transform = "";
+      const cleanup = () => {
+        el.style.transition = "";
+      };
+      el.addEventListener("transitionend", cleanup, { once: true });
+      setTimeout(cleanup, 240);
     });
   };
 
-  nav.querySelectorAll(".rail-btn[data-view]").forEach((btn) => {
-    btn.addEventListener("dragstart", (e) => {
-      draggedBtn = btn;
-      btn.classList.add("dragging");
-      if (e.dataTransfer) {
-        e.dataTransfer.effectAllowed = "move";
-        e.dataTransfer.setData("text/plain", btn.dataset.view || "");
-      }
-    });
+  const finishDrag = (cancelled = false) => {
+    if (!activeDrag) return;
+    const { btn, dragging, initialOrder } = activeDrag;
+    window.removeEventListener("pointermove", onPointerMove);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerCancel);
+    activeDrag = null;
 
-    btn.addEventListener("dragover", (e) => {
-      if (!draggedBtn || draggedBtn === btn) return;
-      e.preventDefault();
-      if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
-      clearIndicators();
-      const rect = btn.getBoundingClientRect();
-      const before = e.clientY < rect.top + rect.height / 2;
-      btn.classList.add(before ? "drag-over-top" : "drag-over-bottom");
-    });
+    if (!dragging) return;
 
-    btn.addEventListener("dragleave", () => {
-      btn.classList.remove("drag-over-top", "drag-over-bottom");
-    });
+    suppressClick = true;
+    setTimeout(() => {
+      suppressClick = false;
+    }, 120);
 
-    btn.addEventListener("drop", (e) => {
-      e.preventDefault();
-      if (!draggedBtn || draggedBtn === btn) return;
-      const rect = btn.getBoundingClientRect();
-      const before = e.clientY < rect.top + rect.height / 2;
-      if (before) {
-        nav.insertBefore(draggedBtn, btn);
-      } else {
-        nav.insertBefore(draggedBtn, btn.nextSibling);
-      }
-      clearIndicators();
-      saveCurrentRailOrder();
-    });
+    if (cancelled && initialOrder) {
+      initialOrder.forEach((b) => nav.appendChild(b));
+    }
 
-    btn.addEventListener("dragend", () => {
+    nav.classList.remove("rail-dragging");
+    btn.style.transition = "transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s ease";
+    btn.style.transform = "translateY(0) scale(1)";
+
+    const finalize = () => {
       btn.classList.remove("dragging");
-      clearIndicators();
-      draggedBtn = null;
+      btn.style.transition = "";
+      btn.style.transform = "";
+    };
+    btn.addEventListener("transitionend", finalize, { once: true });
+    setTimeout(finalize, 200);
+
+    if (!cancelled) {
+      saveCurrentRailOrder();
+    }
+  };
+
+  const onPointerMove = (e) => {
+    if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+    const dy = e.clientY - activeDrag.startY;
+
+    if (!activeDrag.dragging) {
+      if (Math.abs(dy) < DRAG_THRESHOLD) return;
+      activeDrag.dragging = true;
+      activeDrag.btn.classList.add("dragging");
+      nav.classList.add("rail-dragging");
+    }
+
+    e.preventDefault();
+    const { btn } = activeDrag;
+
+    const navRect = nav.getBoundingClientRect();
+    const minOffset = navRect.top - activeDrag.originTop - 8;
+    const maxOffset = navRect.bottom - (activeDrag.originTop + activeDrag.btnHeight) + 8;
+    const clampedDy = Math.max(minOffset, Math.min(maxOffset, dy));
+    btn.style.transform = `translateY(${clampedDy}px) scale(1.04)`;
+
+    const btnCenterY = activeDrag.originTop + activeDrag.btnHeight / 2 + clampedDy;
+    const siblings = getButtons().filter((b) => b !== btn);
+
+    for (const sib of siblings) {
+      const sibRect = sib.getBoundingClientRect();
+      const sibMid = sibRect.top + sibRect.height / 2;
+      const buttons = getButtons();
+      const btnIdx = buttons.indexOf(btn);
+      const sibIdx = buttons.indexOf(sib);
+
+      if (btnIdx < sibIdx && btnCenterY > sibMid) {
+        const firstRects = new Map(siblings.map((el) => [el, el.getBoundingClientRect()]));
+        const prevTop = btn.offsetTop;
+        nav.insertBefore(btn, sib.nextSibling);
+        const shift = btn.offsetTop - prevTop;
+        activeDrag.startY += shift;
+        activeDrag.originTop += shift;
+        const newDy = e.clientY - activeDrag.startY;
+        btn.style.transform = `translateY(${newDy}px) scale(1.04)`;
+        animateSiblingFlip(siblings, firstRects);
+        break;
+      } else if (btnIdx > sibIdx && btnCenterY < sibMid) {
+        const firstRects = new Map(siblings.map((el) => [el, el.getBoundingClientRect()]));
+        const prevTop = btn.offsetTop;
+        nav.insertBefore(btn, sib);
+        const shift = btn.offsetTop - prevTop;
+        activeDrag.startY += shift;
+        activeDrag.originTop += shift;
+        const newDy = e.clientY - activeDrag.startY;
+        btn.style.transform = `translateY(${newDy}px) scale(1.04)`;
+        animateSiblingFlip(siblings, firstRects);
+        break;
+      }
+    }
+  };
+
+  const onPointerUp = (e) => {
+    if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+    finishDrag(false);
+  };
+
+  const onPointerCancel = (e) => {
+    if (!activeDrag || e.pointerId !== activeDrag.pointerId) return;
+    finishDrag(true);
+  };
+
+  getButtons().forEach((btn) => {
+    btn.removeAttribute("draggable");
+    btn.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      const rect = btn.getBoundingClientRect();
+      activeDrag = {
+        btn,
+        pointerId: e.pointerId,
+        startY: e.clientY,
+        originTop: rect.top,
+        btnHeight: rect.height,
+        dragging: false,
+        initialOrder: getButtons(),
+      };
+      window.addEventListener("pointermove", onPointerMove, { passive: false });
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerCancel);
     });
   });
 }
@@ -1006,12 +1168,12 @@ function recordNavHistory(snapshot = getCurrentNavSnapshot()) {
 
 function isAnyBlockingModalOpen() {
   return (
-    !$("app-prompt-modal").classList.contains("hidden") ||
-    !$("preview-modal").classList.contains("hidden") ||
-    !$("mail-compose-modal").classList.contains("hidden") ||
-    !$("app-updated-modal").classList.contains("hidden") ||
-    !$("mail-onboarding-modal").classList.contains("hidden") ||
-    !$("password-expired-modal").classList.contains("hidden")
+    isModalVisible($("app-prompt-modal")) ||
+    isModalVisible($("preview-modal")) ||
+    isModalVisible($("mail-compose-modal")) ||
+    isModalVisible($("app-updated-modal")) ||
+    isModalVisible($("mail-onboarding-modal")) ||
+    isModalVisible($("password-expired-modal"))
   );
 }
 
@@ -1020,26 +1182,26 @@ function handleModalOnBack() {
     hideContextMenu();
     return true;
   }
-  if (!$("password-expired-modal").classList.contains("hidden")) {
+  if (isModalVisible($("password-expired-modal"))) {
     return true;
   }
-  if (!$("app-prompt-modal").classList.contains("hidden")) {
+  if (isModalVisible($("app-prompt-modal"))) {
     $("btn-prompt-cancel")?.click();
     return true;
   }
-  if (!$("preview-modal").classList.contains("hidden")) {
+  if (isModalVisible($("preview-modal"))) {
     closePreview();
     return true;
   }
-  if (!$("mail-compose-modal").classList.contains("hidden")) {
+  if (isModalVisible($("mail-compose-modal"))) {
     closeComposeModal();
     return true;
   }
-  if (!$("app-updated-modal").classList.contains("hidden")) {
-    $("app-updated-modal").classList.add("hidden");
+  if (isModalVisible($("app-updated-modal"))) {
+    closeModalAnimated($("app-updated-modal"));
     return true;
   }
-  if (!$("mail-onboarding-modal").classList.contains("hidden")) {
+  if (isModalVisible($("mail-onboarding-modal"))) {
     return true;
   }
   return false;
@@ -1756,7 +1918,7 @@ async function openPreview(item) {
   $("preview-filename").textContent = item.name;
   $("preview-meta").textContent = `${(item.extension || t("files.typeFile")).toUpperCase()} · ${formatSize(item.size)}`;
   $("preview-body").innerHTML = `<div class="empty-state"><p>${escapeHtml(t("preview.loading"))}</p></div>`;
-  $("preview-modal").classList.remove("hidden");
+  openModalAnimated($("preview-modal"));
 
   try {
     const payload = await invoke("preview_webdav_file", {
@@ -1965,7 +2127,7 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
   };
 
   const onKeyDown = (e) => {
-    if ($("preview-modal").classList.contains("hidden")) return;
+    if (!isModalVisible($("preview-modal"))) return;
     if (e.key === "+" || e.key === "=") {
       e.preventDefault();
       zoomIn();
@@ -2031,10 +2193,11 @@ function closePreview() {
     state.imageZoomCleanup();
     state.imageZoomCleanup = null;
   }
-  $("preview-modal").classList.add("hidden");
-  $("preview-body").innerHTML = "";
   state.activePreview = null;
-  revokePreviewBlobs();
+  closeModalAnimated($("preview-modal"), () => {
+    $("preview-body").innerHTML = "";
+    revokePreviewBlobs();
+  });
 }
 
 // --- Catalog ---
@@ -2404,9 +2567,9 @@ function bindEvents() {
     if (e.key === "Escape") {
       if (!$("custom-context-menu").classList.contains("hidden")) {
         hideContextMenu();
-      } else if (!$("preview-modal").classList.contains("hidden")) {
+      } else if (isModalVisible($("preview-modal"))) {
         closePreview();
-      } else if (!$("mail-compose-modal").classList.contains("hidden")) {
+      } else if (isModalVisible($("mail-compose-modal"))) {
         closeComposeModal();
       } else if ($("view-files").classList.contains("active") && state.selectedFiles.size > 0) {
         clearFilesSelection();
@@ -2545,7 +2708,7 @@ function bindEvents() {
 
   // Password expired / changed modal
   $("btn-reauth-logout").addEventListener("click", () => {
-    $("password-expired-modal").classList.add("hidden");
+    closeModalAnimated($("password-expired-modal"));
     $("btn-logout").click();
   });
 
@@ -2561,7 +2724,7 @@ function bindEvents() {
     try {
       await invoke("update_session_password", { password: newPassword });
       $("reauth-password").value = "";
-      $("password-expired-modal").classList.add("hidden");
+      closeModalAnimated($("password-expired-modal"));
       showToast(t("settings.passwordUpdatedToast"), "success");
       if (state.activeSubject) {
         loadDirectory(state.currentRelPath, { recordHistory: false });
@@ -2675,7 +2838,7 @@ function bindEvents() {
   });
 
   $("btn-updated-close").addEventListener("click", () => {
-    $("app-updated-modal").classList.add("hidden");
+    closeModalAnimated($("app-updated-modal"));
   });
 
   // Mail UI events
@@ -3131,7 +3294,7 @@ async function openMisitioPreview(item) {
   $("preview-filename").textContent = item.name;
   $("preview-meta").textContent = `${(item.extension || t("files.typeFile")).toUpperCase()} · ${formatSize(item.size)}`;
   $("preview-body").innerHTML = `<div class="empty-state"><p>${escapeHtml(t("preview.loading"))}</p></div>`;
-  $("preview-modal").classList.remove("hidden");
+  openModalAnimated($("preview-modal"));
 
   try {
     const payload = await invoke("misitio_preview_file", {
@@ -3531,7 +3694,7 @@ function ensureMailProfileConfigured() {
     firstInput.addEventListener("input", updateOnboardPreview);
     lastInput.addEventListener("input", updateOnboardPreview);
 
-    modal.classList.remove("hidden");
+    openModalAnimated(modal);
     firstInput.focus();
 
     const cleanup = () => {
@@ -3562,7 +3725,7 @@ function ensureMailProfileConfigured() {
         $("set-mail-first-name").value = updated.mail_first_name || "";
         $("set-mail-last-name").value = updated.mail_last_name || "";
         updateMailSettingsPreview();
-        modal.classList.add("hidden");
+        closeModalAnimated(modal);
         cleanup();
         resolve();
       } catch (err) {
@@ -4683,7 +4846,7 @@ function openComposeModal({ title = t("compose.newMail"), to = "", cc = "", subj
   state.mail.composeInReplyTo = inReplyTo;
   state.mail.composeAttachments = [];
   renderComposeAttachments();
-  $("mail-compose-modal").classList.remove("hidden");
+  openModalAnimated($("mail-compose-modal"));
   if (!to) {
     $("compose-to").focus();
   } else {
@@ -4693,7 +4856,7 @@ function openComposeModal({ title = t("compose.newMail"), to = "", cc = "", subj
 }
 
 function closeComposeModal() {
-  $("mail-compose-modal").classList.add("hidden");
+  closeModalAnimated($("mail-compose-modal"));
 }
 
 function renderComposeAttachments() {
