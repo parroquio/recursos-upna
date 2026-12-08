@@ -650,7 +650,7 @@ fn spawn_installer(installer_path: &Path, relaunch: bool) -> Result<(), String> 
          \x20 Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue\r\n\
          \x20 Start-Sleep -Milliseconds 500\r\n\
          \x20 Log \"Launching installer: {installer}\"\r\n\
-         \x20 $proc = Start-Process -FilePath '{installer}' -ArgumentList '/S','{scope_flag}'{verb_arg} -PassThru -Wait\r\n\
+         \x20 $proc = Start-Process -FilePath '{installer}' -ArgumentList '/S','/UPDATE','{scope_flag}'{verb_arg} -PassThru -Wait\r\n\
          \x20 Log \"Installer finished (exit=$($proc.ExitCode))\"\r\n\
          {relaunch_block}\
          }} catch {{\r\n\

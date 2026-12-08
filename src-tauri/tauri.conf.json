@@ -42,7 +42,8 @@
           "English"
         ],
         "displayLanguageSelector": true,
-        "installMode": "both"
+        "installMode": "both",
+        "installerHooks": "./windows/hooks.nsh"
       }
     }
   }
