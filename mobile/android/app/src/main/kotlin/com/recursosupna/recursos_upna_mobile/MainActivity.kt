@@ -54,6 +54,26 @@ class MainActivity : FlutterActivity() {
                         }
                         result.success(opened)
                     }
+                    "canRequestPackageInstalls" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            result.success(packageManager.canRequestPackageInstalls())
+                        } else {
+                            result.success(true)
+                        }
+                    }
+                    "openUnknownSourcesSettings" -> {
+                        var opened = false
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            try {
+                                val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                                    data = Uri.parse("package:$packageName")
+                                }
+                                startActivity(intent)
+                                opened = true
+                            } catch (_: Exception) {}
+                        }
+                        result.success(opened)
+                    }
                     else -> result.notImplemented()
                 }
             }

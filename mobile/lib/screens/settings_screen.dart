@@ -458,7 +458,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ? null
                             : () {
                                 Haptics.light();
-                                up.checkAndDownload();
+                                up.checkAndDownload(force: true);
                               },
                         child: Text(i18n.t('updates.checkBtn')),
                       ),

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
@@ -14,12 +15,15 @@ const String _kGithubOwner = 'parroquio';
 const String _kGithubRepo = 'recursos-upna';
 
 class AndroidUpdater extends ChangeNotifier {
+  static const MethodChannel _systemChannel = MethodChannel('com.recursosupna.app/system');
+
   String state = 'idle'; // idle | checking | downloading | ready | up_to_date | error
   String? availableVersion;
   String? releaseNotes;
   String? downloadedApkPath;
   String? error;
   bool bannerDismissed = false;
+  DateTime? _lastCheckedAt;
 
   static String normalizeVersion(String raw) {
     return raw.trim().replaceFirst(RegExp(r'^(android-|desktop-)?[vV]?'), '');
@@ -51,8 +55,14 @@ class AndroidUpdater extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> checkAndDownload() async {
+  Future<void> checkAndDownload({bool force = false}) async {
     if (state == 'checking' || state == 'downloading') return;
+    if (!force &&
+        _lastCheckedAt != null &&
+        DateTime.now().difference(_lastCheckedAt!) < const Duration(seconds: 30)) {
+      return;
+    }
+    _lastCheckedAt = DateTime.now();
     state = 'checking';
     error = null;
     notifyListeners();
@@ -134,19 +144,36 @@ class AndroidUpdater extends ChangeNotifier {
       notifyListeners();
 
       final dlUrl = Uri.parse(apkAsset['browser_download_url'].toString());
-      final dlResp = await http.get(dlUrl, headers: {
-        'User-Agent': 'recursos-upna-android/$kAndroidAppVersion',
-      }).timeout(const Duration(minutes: 5));
-
-      if (dlResp.statusCode != 200 || dlResp.bodyBytes.isEmpty) {
-        state = 'error';
-        error = 'Download failed (HTTP ${dlResp.statusCode})';
-        notifyListeners();
-        return;
-      }
-
       final partFile = File('${apkFile.path}.part');
-      await partFile.writeAsBytes(dlResp.bodyBytes, flush: true);
+      final client = http.Client();
+      try {
+        final req = http.Request('GET', dlUrl)
+          ..headers['User-Agent'] = 'recursos-upna-android/$kAndroidAppVersion';
+        final streamed = await client.send(req).timeout(const Duration(minutes: 5));
+        if (streamed.statusCode != 200) {
+          state = 'error';
+          error = 'Download failed (HTTP ${streamed.statusCode})';
+          notifyListeners();
+          return;
+        }
+        final sink = partFile.openWrite();
+        int totalBytes = 0;
+        await for (final chunk in streamed.stream) {
+          sink.add(chunk);
+          totalBytes += chunk.length;
+        }
+        await sink.flush();
+        await sink.close();
+        if (totalBytes < 1024 * 1024) {
+          if (await partFile.exists()) await partFile.delete();
+          state = 'error';
+          error = 'APK descargado incompleto ($totalBytes bytes)';
+          notifyListeners();
+          return;
+        }
+      } finally {
+        client.close();
+      }
       if (await apkFile.exists()) await apkFile.delete();
       await partFile.rename(apkFile.path);
 
@@ -175,6 +202,22 @@ class AndroidUpdater extends ChangeNotifier {
     if (path == null || !await File(path).exists()) {
       throw Exception('No hay ningún APK descargado listo para instalar.');
     }
-    await OpenFilex.open(path, type: 'application/vnd.android.package-archive');
+    try {
+      final canInstall = await _systemChannel.invokeMethod<bool>('canRequestPackageInstalls');
+      if (canInstall == false) {
+        await _systemChannel.invokeMethod<bool>('openUnknownSourcesSettings');
+        throw Exception('Activa "Permitir desde esta fuente" en Ajustes y vuelve a pulsar Instalar.');
+      }
+    } on PlatformException {
+      // Fall through to OpenFilex if channel unavailable
+    }
+    final res = await OpenFilex.open(path, type: 'application/vnd.android.package-archive');
+    if (res.type != ResultType.done) {
+      throw Exception(
+        res.message.isNotEmpty
+            ? 'No se pudo abrir el instalador: ${res.message}'
+            : 'No se pudo abrir el instalador del APK.',
+      );
+    }
   }
 }

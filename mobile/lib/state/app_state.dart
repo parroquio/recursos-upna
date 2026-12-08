@@ -54,7 +54,7 @@ class AppState extends ChangeNotifier {
         _startForegroundMailPolling();
         unawaited(_verifyCredentialsOnStartup());
       }
-      Future.delayed(const Duration(seconds: 4), () => updater.checkAndDownload());
+      updater.checkAndDownload(force: true);
     } finally {
       loading = false;
       notifyListeners();
