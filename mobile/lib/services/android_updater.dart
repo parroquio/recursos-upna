@@ -8,7 +8,7 @@ import 'package:path_provider/path_provider.dart';
 
 const String kAndroidAppVersion = String.fromEnvironment(
   'APP_VERSION',
-  defaultValue: '3.0.0',
+  defaultValue: '3.1.0',
 );
 const String _kGithubOwner = 'parroquio';
 const String _kGithubRepo = 'recursos-upna';

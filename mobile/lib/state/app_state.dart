@@ -173,7 +173,7 @@ class AppState extends ChangeNotifier {
         final unread = (res['unread_count'] ?? 0) as int;
         final newCount = (res['new_count'] ?? 0) as int;
         setMailUnreadCount(unread);
-        if (newCount > 0 && (settings?.notifications ?? true)) {
+        if (newCount > 0 && (settings?.notifications ?? true) && (settings?.notifMail ?? true)) {
           if (newCount == 1) {
             await NotificationsService.show(
               title: i18n.t('mail.notifSingleTitle', {'subject': res['latest_subject'] ?? ''}),
@@ -195,7 +195,7 @@ class AppState extends ChangeNotifier {
         final annUnread = (annRes['unread_count'] ?? 0) as int;
         final newAnn = (annRes['new_count'] ?? 0) as int;
         setAnnouncementsUnreadCount(annUnread);
-        if (newAnn > 0 && (settings?.notifications ?? true)) {
+        if (newAnn > 0 && (settings?.notifications ?? true) && (settings?.notifAnnouncements ?? true)) {
           if (newAnn == 1) {
             await NotificationsService.show(
               title: i18n.t('announcements.notifSingleTitle', {'site': annRes['latest_site_title'] ?? ''}),
@@ -217,7 +217,7 @@ class AppState extends ChangeNotifier {
         final assPending = (assRes['pending_count'] ?? 0) as int;
         final newAss = (assRes['new_count'] ?? 0) as int;
         setAssignmentsPendingCount(assPending);
-        if (newAss > 0 && (settings?.notifications ?? true)) {
+        if (newAss > 0 && (settings?.notifications ?? true) && (settings?.notifAssignments ?? true)) {
           if (newAss == 1) {
             await NotificationsService.show(
               title: i18n.t('assignments.notifSingleTitle', {'site': assRes['latest_site_title'] ?? ''}),
@@ -233,7 +233,7 @@ class AppState extends ChangeNotifier {
           }
         }
         final dueSoon = (assRes['due_soon_count'] ?? 0) as int;
-        if (dueSoon > 0 && (settings?.notifications ?? true)) {
+        if (dueSoon > 0 && (settings?.notifications ?? true) && (settings?.notifDueSoon ?? true)) {
           if (dueSoon == 1) {
             await NotificationsService.show(
               title: i18n.t('assignments.dueSoonSingleTitle', {'site': assRes['due_soon_latest_site_title'] ?? ''}),

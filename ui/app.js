@@ -2429,6 +2429,23 @@ function syncAutostartDependentControls() {
   subRow.classList.toggle("is-disabled", !autostartOn);
 }
 
+function syncNotificationSubControls() {
+  const masterOn = $("set-notifications")?.checked ?? true;
+  const pairs = [
+    ["row-notif-announcements", "set-notif-announcements"],
+    ["row-notif-assignments", "set-notif-assignments"],
+    ["row-notif-due-soon", "set-notif-due-soon"],
+    ["row-notif-mail", "set-notif-mail"],
+    ["row-notif-downloads", "set-notif-downloads"],
+  ];
+  for (const [rowId, checkId] of pairs) {
+    const row = $(rowId);
+    const chk = $(checkId);
+    if (chk) chk.disabled = !masterOn;
+    if (row) row.classList.toggle("is-disabled", !masterOn);
+  }
+}
+
 function updateMailSettingsPreview() {
   const rawUser = ($("set-username").value || "").trim();
   const localPart = rawUser.split("@")[0].trim() || t("onboarding.userFallback");
@@ -2454,6 +2471,11 @@ function buildSettingsPayloadFromForm() {
     autostart_minimized: autostartOn && $("set-autostart-minimized").checked,
     minimize_to_tray: $("set-tray").checked,
     notifications: $("set-notifications").checked,
+    notif_downloads: $("set-notif-downloads")?.checked ?? true,
+    notif_mail: $("set-notif-mail")?.checked ?? true,
+    notif_announcements: $("set-notif-announcements")?.checked ?? true,
+    notif_assignments: $("set-notif-assignments")?.checked ?? true,
+    notif_due_soon: $("set-notif-due-soon")?.checked ?? true,
     theme: $("set-theme").value,
     ui_language: $("set-language").value,
     default_view: $("set-default-view").value || "files",
@@ -2515,6 +2537,12 @@ function populateSettingsForm() {
   $("set-autostart-minimized").checked = s.autostart_minimized ?? true;
   $("set-tray").checked = s.minimize_to_tray;
   $("set-notifications").checked = s.notifications;
+  if ($("set-notif-downloads")) $("set-notif-downloads").checked = s.notif_downloads ?? true;
+  if ($("set-notif-mail")) $("set-notif-mail").checked = s.notif_mail ?? true;
+  if ($("set-notif-announcements")) $("set-notif-announcements").checked = s.notif_announcements ?? true;
+  if ($("set-notif-assignments")) $("set-notif-assignments").checked = s.notif_assignments ?? true;
+  if ($("set-notif-due-soon")) $("set-notif-due-soon").checked = s.notif_due_soon ?? true;
+  syncNotificationSubControls();
   $("set-default-view").value = ["files", "misitio", "mail", "catalog"].includes(s.default_view)
     ? s.default_view
     : "files";
@@ -2933,7 +2961,19 @@ function bindEvents() {
   $("set-autostart-minimized").addEventListener("change", () => persistSettings());
   $("set-keep-session").addEventListener("change", () => persistSettings());
   $("set-tray").addEventListener("change", () => persistSettings());
-  $("set-notifications").addEventListener("change", () => persistSettings());
+  $("set-notifications").addEventListener("change", () => {
+    syncNotificationSubControls();
+    persistSettings();
+  });
+  for (const id of [
+    "set-notif-announcements",
+    "set-notif-assignments",
+    "set-notif-due-soon",
+    "set-notif-mail",
+    "set-notif-downloads",
+  ]) {
+    $(id)?.addEventListener("change", () => persistSettings());
+  }
 
   $("set-mail-signature-enabled").addEventListener("change", () => {
     syncMailSignatureControls();

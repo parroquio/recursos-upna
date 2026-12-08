@@ -291,6 +291,78 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ],
                     ),
                   ),
+                  Padding(
+                    padding: const EdgeInsets.only(left: 12),
+                    child: Column(
+                      children: [
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(i18n.t('settings.notifAnnouncements')),
+                          subtitle: Text(i18n.t('settings.notifAnnouncementsDesc')),
+                          value: s.notifAnnouncements,
+                          onChanged: s.notifications
+                              ? (v) {
+                                  Haptics.selection();
+                                  _persist(override: s.copyWith(notifAnnouncements: v));
+                                }
+                              : null,
+                        ),
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(i18n.t('settings.notifAssignments')),
+                          subtitle: Text(i18n.t('settings.notifAssignmentsDesc')),
+                          value: s.notifAssignments,
+                          onChanged: s.notifications
+                              ? (v) {
+                                  Haptics.selection();
+                                  _persist(override: s.copyWith(notifAssignments: v));
+                                }
+                              : null,
+                        ),
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(i18n.t('settings.notifDueSoon')),
+                          subtitle: Text(i18n.t('settings.notifDueSoonDesc')),
+                          value: s.notifDueSoon,
+                          onChanged: s.notifications
+                              ? (v) {
+                                  Haptics.selection();
+                                  _persist(override: s.copyWith(notifDueSoon: v));
+                                }
+                              : null,
+                        ),
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(i18n.t('settings.notifMail')),
+                          subtitle: Text(i18n.t('settings.notifMailDesc')),
+                          value: s.notifMail,
+                          onChanged: s.notifications
+                              ? (v) {
+                                  Haptics.selection();
+                                  _persist(override: s.copyWith(notifMail: v));
+                                }
+                              : null,
+                        ),
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(i18n.t('settings.notifDownloads')),
+                          subtitle: Text(i18n.t('settings.notifDownloadsDesc')),
+                          value: s.notifDownloads,
+                          onChanged: s.notifications
+                              ? (v) {
+                                  Haptics.selection();
+                                  _persist(override: s.copyWith(notifDownloads: v));
+                                }
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
                   const Divider(height: 1),
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 8),

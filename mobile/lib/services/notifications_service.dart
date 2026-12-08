@@ -25,7 +25,7 @@ void callbackDispatcher() {
       try {
         final res = await RustBridge.invoke('mail_check_new') as Map<String, dynamic>;
         final newCount = (res['new_count'] ?? 0) as int;
-        if (newCount > 0) {
+        if (newCount > 0 && settings?['notif_mail'] != false) {
           await NotificationsService.init();
           if (newCount == 1) {
             await NotificationsService.show(
@@ -46,7 +46,7 @@ void callbackDispatcher() {
       try {
         final annRes = await RustBridge.invoke('announcements_check_new') as Map<String, dynamic>;
         final newAnnCount = (annRes['new_count'] ?? 0) as int;
-        if (newAnnCount > 0) {
+        if (newAnnCount > 0 && settings?['notif_announcements'] != false) {
           await NotificationsService.init();
           if (newAnnCount == 1) {
             await NotificationsService.show(
@@ -67,7 +67,7 @@ void callbackDispatcher() {
       try {
         final assRes = await RustBridge.invoke('assignments_check_new') as Map<String, dynamic>;
         final newAssCount = (assRes['new_count'] ?? 0) as int;
-        if (newAssCount > 0) {
+        if (newAssCount > 0 && settings?['notif_assignments'] != false) {
           await NotificationsService.init();
           if (newAssCount == 1) {
             await NotificationsService.show(
@@ -85,7 +85,7 @@ void callbackDispatcher() {
         }
 
         final dueSoonCount = (assRes['due_soon_count'] ?? 0) as int;
-        if (dueSoonCount > 0) {
+        if (dueSoonCount > 0 && settings?['notif_due_soon'] != false) {
           await NotificationsService.init();
           if (dueSoonCount == 1) {
             await NotificationsService.show(

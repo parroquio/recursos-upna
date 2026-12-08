@@ -11,6 +11,11 @@ class UserSettings {
   final bool autostartMinimized;
   final bool minimizeToTray;
   final bool notifications;
+  final bool notifDownloads;
+  final bool notifMail;
+  final bool notifAnnouncements;
+  final bool notifAssignments;
+  final bool notifDueSoon;
   final String theme;
   final String uiLanguage;
   final String defaultView;
@@ -29,6 +34,11 @@ class UserSettings {
     required this.autostartMinimized,
     required this.minimizeToTray,
     required this.notifications,
+    this.notifDownloads = true,
+    this.notifMail = true,
+    this.notifAnnouncements = true,
+    this.notifAssignments = true,
+    this.notifDueSoon = true,
     required this.theme,
     required this.uiLanguage,
     this.defaultView = 'files',
@@ -50,6 +60,11 @@ class UserSettings {
       autostartMinimized: (j['autostart_minimized'] ?? true) as bool,
       minimizeToTray: (j['minimize_to_tray'] ?? true) as bool,
       notifications: (j['notifications'] ?? true) as bool,
+      notifDownloads: (j['notif_downloads'] ?? true) as bool,
+      notifMail: (j['notif_mail'] ?? true) as bool,
+      notifAnnouncements: (j['notif_announcements'] ?? true) as bool,
+      notifAssignments: (j['notif_assignments'] ?? true) as bool,
+      notifDueSoon: (j['notif_due_soon'] ?? true) as bool,
       theme: (j['theme'] ?? 'system') as String,
       uiLanguage: (j['ui_language'] ?? 'es') as String,
       defaultView: (j['default_view'] ?? 'files') as String,
@@ -70,6 +85,11 @@ class UserSettings {
         'autostart_minimized': autostartMinimized,
         'minimize_to_tray': minimizeToTray,
         'notifications': notifications,
+        'notif_downloads': notifDownloads,
+        'notif_mail': notifMail,
+        'notif_announcements': notifAnnouncements,
+        'notif_assignments': notifAssignments,
+        'notif_due_soon': notifDueSoon,
         'theme': theme,
         'ui_language': uiLanguage,
         'default_view': defaultView,
@@ -86,6 +106,11 @@ class UserSettings {
     int? academicYear,
     bool? keepSession,
     bool? notifications,
+    bool? notifDownloads,
+    bool? notifMail,
+    bool? notifAnnouncements,
+    bool? notifAssignments,
+    bool? notifDueSoon,
     String? theme,
     String? uiLanguage,
     String? defaultView,
@@ -104,6 +129,11 @@ class UserSettings {
       autostartMinimized: autostartMinimized,
       minimizeToTray: minimizeToTray,
       notifications: notifications ?? this.notifications,
+      notifDownloads: notifDownloads ?? this.notifDownloads,
+      notifMail: notifMail ?? this.notifMail,
+      notifAnnouncements: notifAnnouncements ?? this.notifAnnouncements,
+      notifAssignments: notifAssignments ?? this.notifAssignments,
+      notifDueSoon: notifDueSoon ?? this.notifDueSoon,
       theme: theme ?? this.theme,
       uiLanguage: uiLanguage ?? this.uiLanguage,
       defaultView: defaultView ?? this.defaultView,

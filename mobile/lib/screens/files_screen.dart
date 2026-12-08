@@ -281,7 +281,8 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
         'file_name': item.name,
         'dest_dir': destDir,
       }) as String;
-      if (widget.appState.settings?.notifications ?? true) {
+      if ((widget.appState.settings?.notifications ?? true) &&
+          (widget.appState.settings?.notifDownloads ?? true)) {
         await NotificationsService.show(
           title: i18n.t('files.downloadNotifTitle'),
           body: i18n.t('files.downloadNotifBody', {'name': item.name}),

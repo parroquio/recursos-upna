@@ -26,6 +26,16 @@ pub struct UserSettings {
     pub autostart_minimized: bool,
     pub minimize_to_tray: bool,
     pub notifications: bool,
+    #[serde(default = "default_true")]
+    pub notif_downloads: bool,
+    #[serde(default = "default_true")]
+    pub notif_mail: bool,
+    #[serde(default = "default_true")]
+    pub notif_announcements: bool,
+    #[serde(default = "default_true")]
+    pub notif_assignments: bool,
+    #[serde(default = "default_true")]
+    pub notif_due_soon: bool,
     pub theme: String,
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
@@ -221,6 +231,26 @@ impl Database {
             [],
         );
         let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN notif_downloads INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN notif_mail INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN notif_announcements INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN notif_assignments INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN notif_due_soon INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        let _ = conn.execute(
             "ALTER TABLE assignments ADD COLUMN due_soon_notified INTEGER NOT NULL DEFAULT 0",
             [],
         );
@@ -289,7 +319,8 @@ impl Database {
             "SELECT username, academic_year, keep_session, autostart, autostart_minimized,
                     minimize_to_tray, notifications, theme, ui_language, default_view, download_dir,
                     mail_first_name, mail_last_name, mail_domain,
-                    mail_signature_enabled, mail_signature
+                    mail_signature_enabled, mail_signature,
+                    notif_downloads, notif_mail, notif_announcements, notif_assignments, notif_due_soon
              FROM user_config WHERE id = 1",
             [],
             |row| {
@@ -303,6 +334,11 @@ impl Database {
                     autostart_minimized: row.get::<_, i32>(4)? != 0,
                     minimize_to_tray: row.get::<_, i32>(5)? != 0,
                     notifications: row.get::<_, i32>(6)? != 0,
+                    notif_downloads: row.get::<_, i32>(16)? != 0,
+                    notif_mail: row.get::<_, i32>(17)? != 0,
+                    notif_announcements: row.get::<_, i32>(18)? != 0,
+                    notif_assignments: row.get::<_, i32>(19)? != 0,
+                    notif_due_soon: row.get::<_, i32>(20)? != 0,
                     theme: row.get(7)?,
                     ui_language: normalize_ui_language(&row.get::<_, String>(8)?).to_string(),
                     default_view: normalize_default_view(&row.get::<_, String>(9)?).to_string(),
@@ -422,6 +458,11 @@ impl Database {
                 mail_domain = ?14,
                 mail_signature_enabled = ?15,
                 mail_signature = ?16,
+                notif_downloads = ?17,
+                notif_mail = ?18,
+                notif_announcements = ?19,
+                notif_assignments = ?20,
+                notif_due_soon = ?21,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -441,6 +482,11 @@ impl Database {
                 domain,
                 settings.mail_signature_enabled as i32,
                 settings.mail_signature.trim_end(),
+                settings.notif_downloads as i32,
+                settings.notif_mail as i32,
+                settings.notif_announcements as i32,
+                settings.notif_assignments as i32,
+                settings.notif_due_soon as i32,
             ],
         )
         .map_err(|e| format!("Error actualizando ajustes: {e}"))?;

@@ -754,13 +754,48 @@
             <div class="toggle-row toggle-row-static">
               <label for="set-notifications" class="toggle-row-text">
                 <strong data-i18n="settings.notificationsTitle">Notificaciones del sistema</strong>
-                <small data-i18n="settings.notificationsDesc">Avisos nativos para descargas y correos nuevos</small>
+                <small data-i18n="settings.notificationsDesc">Activa o desactiva todos los avisos nativos</small>
               </label>
               <div class="toggle-row-controls">
                 <button id="btn-test-notif-settings" type="button" class="btn btn-secondary btn-sm" data-i18n="settings.testNotification">Probar notificación</button>
                 <input id="set-notifications" type="checkbox" />
               </div>
             </div>
+            <label id="row-notif-announcements" class="toggle-row toggle-subrow">
+              <div>
+                <strong data-i18n="settings.notifAnnouncementsTitle">Nuevos anuncios</strong>
+                <small data-i18n="settings.notifAnnouncementsDesc">Avisar cuando se publique un anuncio en MiAulario</small>
+              </div>
+              <input id="set-notif-announcements" type="checkbox" />
+            </label>
+            <label id="row-notif-assignments" class="toggle-row toggle-subrow">
+              <div>
+                <strong data-i18n="settings.notifAssignmentsTitle">Nuevas tareas</strong>
+                <small data-i18n="settings.notifAssignmentsDesc">Avisar cuando se publique una nueva tarea</small>
+              </div>
+              <input id="set-notif-assignments" type="checkbox" />
+            </label>
+            <label id="row-notif-due-soon" class="toggle-row toggle-subrow">
+              <div>
+                <strong data-i18n="settings.notifDueSoonTitle">Recordatorio de entregas (&lt; 24 h)</strong>
+                <small data-i18n="settings.notifDueSoonDesc">Avisar cuando falten menos de 24 horas para una tarea sin entregar</small>
+              </div>
+              <input id="set-notif-due-soon" type="checkbox" />
+            </label>
+            <label id="row-notif-mail" class="toggle-row toggle-subrow">
+              <div>
+                <strong data-i18n="settings.notifMailTitle">Nuevos correos</strong>
+                <small data-i18n="settings.notifMailDesc">Avisar cuando lleguen correos universitarios</small>
+              </div>
+              <input id="set-notif-mail" type="checkbox" />
+            </label>
+            <label id="row-notif-downloads" class="toggle-row toggle-subrow">
+              <div>
+                <strong data-i18n="settings.notifDownloadsTitle">Descargas completadas</strong>
+                <small data-i18n="settings.notifDownloadsDesc">Avisar al terminar de descargar archivos o adjuntos</small>
+              </div>
+              <input id="set-notif-downloads" type="checkbox" />
+            </label>
 
             <div class="field" style="margin-top: 14px;">
               <label for="set-default-view" data-i18n="settings.defaultViewLabel">Sección inicial al abrir</label>

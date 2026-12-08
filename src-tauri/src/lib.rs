@@ -525,9 +525,19 @@ fn show_native_notification(
     }
 }
 
-fn notify_if_enabled(
+#[derive(Clone, Copy)]
+enum NotificationKind {
+    Downloads,
+    Mail,
+    Announcements,
+    Assignments,
+    DueSoon,
+}
+
+fn notify_category_if_enabled(
     app: &AppHandle,
     state: &AppState,
+    kind: NotificationKind,
     title: &str,
     body: &str,
     action: NotificationAction,
@@ -537,12 +547,31 @@ fn notify_if_enabled(
         .get_user_settings()
         .ok()
         .flatten()
-        .map(|s| s.notifications)
+        .map(|s| {
+            s.notifications
+                && match kind {
+                    NotificationKind::Downloads => s.notif_downloads,
+                    NotificationKind::Mail => s.notif_mail,
+                    NotificationKind::Announcements => s.notif_announcements,
+                    NotificationKind::Assignments => s.notif_assignments,
+                    NotificationKind::DueSoon => s.notif_due_soon,
+                }
+        })
         .unwrap_or(true);
 
     if enabled {
         let _ = show_native_notification(app, title, body, action);
     }
+}
+
+fn notify_if_enabled(
+    app: &AppHandle,
+    state: &AppState,
+    title: &str,
+    body: &str,
+    action: NotificationAction,
+) {
+    notify_category_if_enabled(app, state, NotificationKind::Downloads, title, body, action);
 }
 
 fn sync_autostart(app: &AppHandle, enabled: bool) {
@@ -2551,9 +2580,10 @@ async fn announcements_check_new(
                     a.title.clone(),
                 ),
             };
-            notify_if_enabled(
+            notify_category_if_enabled(
                 &app,
                 &state,
+                NotificationKind::Announcements,
                 &title,
                 &body,
                 NotificationAction::OpenAnnouncement {
@@ -2576,9 +2606,10 @@ async fn announcements_check_new(
                     format!("Tienes {} anuncios nuevos.", newly_added.len()),
                 ),
             };
-            notify_if_enabled(
+            notify_category_if_enabled(
                 &app,
                 &state,
+                NotificationKind::Announcements,
                 title,
                 &body,
                 NotificationAction::OpenAnnouncements,
@@ -2694,9 +2725,10 @@ async fn assignments_check_new(
                 "en" => (format!("New assignment: {}", a.site_title), a.title.clone()),
                 _ => (format!("Nueva tarea: {}", a.site_title), a.title.clone()),
             };
-            notify_if_enabled(
+            notify_category_if_enabled(
                 &app,
                 &state,
+                NotificationKind::Assignments,
                 &title,
                 &body,
                 NotificationAction::OpenAssignment {
@@ -2719,9 +2751,10 @@ async fn assignments_check_new(
                     format!("Tienes {} tareas nuevas.", newly_added.len()),
                 ),
             };
-            notify_if_enabled(
+            notify_category_if_enabled(
                 &app,
                 &state,
+                NotificationKind::Assignments,
                 title,
                 &body,
                 NotificationAction::OpenAssignments,
@@ -2749,9 +2782,10 @@ async fn assignments_check_new(
                         format!("{} — pendiente de entrega", a.title),
                     ),
                 };
-                notify_if_enabled(
+                notify_category_if_enabled(
                     &app,
                     &state,
+                    NotificationKind::DueSoon,
                     &title,
                     &body,
                     NotificationAction::OpenAssignment {
@@ -2774,9 +2808,10 @@ async fn assignments_check_new(
                         format!("Tienes {} tareas sin entregar que cierran en menos de 24 horas.", due_soon.len()),
                     ),
                 };
-                notify_if_enabled(
+                notify_category_if_enabled(
                     &app,
                     &state,
+                    NotificationKind::DueSoon,
                     title,
                     &body,
                     NotificationAction::OpenAssignments,
@@ -2940,9 +2975,10 @@ async fn mail_check_new(
                         format!("De: {}", m.from_addr),
                     ),
                 };
-                notify_if_enabled(
+                notify_category_if_enabled(
                     &app,
                     &state,
+                    NotificationKind::Mail,
                     &title,
                     &body,
                     NotificationAction::OpenMailMessage {
@@ -2965,9 +3001,10 @@ async fn mail_check_new(
                         format!("Tienes {} correos nuevos en la bandeja de entrada.", new_msgs.len()),
                     ),
                 };
-                notify_if_enabled(
+                notify_category_if_enabled(
                     &app,
                     &state,
+                    NotificationKind::Mail,
                     title,
                     &body,
                     NotificationAction::OpenMailInbox,
