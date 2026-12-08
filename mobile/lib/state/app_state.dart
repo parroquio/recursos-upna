@@ -232,6 +232,22 @@ class AppState extends ChangeNotifier {
             );
           }
         }
+        final dueSoon = (assRes['due_soon_count'] ?? 0) as int;
+        if (dueSoon > 0 && (settings?.notifications ?? true)) {
+          if (dueSoon == 1) {
+            await NotificationsService.show(
+              title: i18n.t('assignments.dueSoonSingleTitle', {'site': assRes['due_soon_latest_site_title'] ?? ''}),
+              body: i18n.t('assignments.dueSoonSingleBody', {'title': assRes['due_soon_latest_title'] ?? ''}),
+              payload: 'assignments',
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('assignments.dueSoonMultiTitle'),
+              body: i18n.t('assignments.dueSoonMultiBody', {'count': dueSoon}),
+              payload: 'assignments',
+            );
+          }
+        }
       } catch (_) {}
     }
 

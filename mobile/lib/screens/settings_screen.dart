@@ -23,6 +23,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _lastCtrl;
   late final TextEditingController _sigCtrl;
   Timer? _debounce;
+  bool? _ignoringBatteryOpt;
 
   @override
   void initState() {
@@ -32,6 +33,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _firstCtrl = TextEditingController(text: s?.mailFirstName ?? '');
     _lastCtrl = TextEditingController(text: s?.mailLastName ?? '');
     _sigCtrl = TextEditingController(text: s?.mailSignature ?? '');
+    _refreshBatteryStatus();
+  }
+
+  Future<void> _refreshBatteryStatus() async {
+    final ignoring = await NotificationsService.isIgnoringBatteryOptimizations();
+    if (mounted) setState(() => _ignoringBatteryOpt = ignoring);
   }
 
   @override
@@ -280,6 +287,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             Haptics.selection();
                             _persist(override: s.copyWith(notifications: v));
                           },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(i18n.t('settings.batteryTitle'), style: Theme.of(context).textTheme.bodyLarge),
+                              Text(
+                                _ignoringBatteryOpt == true
+                                    ? i18n.t('settings.batteryUnrestricted')
+                                    : i18n.t('settings.batteryDesc'),
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          onPressed: () async {
+                            Haptics.light();
+                            await NotificationsService.openBatteryOptimizationSettings();
+                            await Future<void>.delayed(const Duration(seconds: 1));
+                            await _refreshBatteryStatus();
+                          },
+                          child: Text(i18n.t('settings.batteryOpenBtn')),
                         ),
                       ],
                     ),

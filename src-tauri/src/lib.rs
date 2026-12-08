@@ -2729,6 +2729,62 @@ async fn assignments_check_new(
         }
     }
 
+    // Remind about unsubmitted assignments closing within the next 24 hours (once per assignment)
+    if let Ok(due_soon) = state.db.claim_due_soon_assignments() {
+        if !due_soon.is_empty() {
+            let lang = get_ui_lang(&state);
+            if due_soon.len() == 1 {
+                let a = &due_soon[0];
+                let (title, body) = match lang {
+                    "eu" => (
+                        format!("24 h baino gutxiago: {}", a.site_title),
+                        format!("{} — oraindik entregatu gabe", a.title),
+                    ),
+                    "en" => (
+                        format!("Due in less than 24h: {}", a.site_title),
+                        format!("{} — not submitted yet", a.title),
+                    ),
+                    _ => (
+                        format!("Cierra en menos de 24 h: {}", a.site_title),
+                        format!("{} — pendiente de entrega", a.title),
+                    ),
+                };
+                notify_if_enabled(
+                    &app,
+                    &state,
+                    &title,
+                    &body,
+                    NotificationAction::OpenAssignment {
+                        id: a.id.clone(),
+                        site_id: a.site_id.clone(),
+                    },
+                );
+            } else {
+                let (title, body) = match lang {
+                    "eu" => (
+                        "24 h baino gutxiago zereginak ixteko",
+                        format!("{} zeregin dituzu entregatu gabe 24 ordu baino gutxiagoan ixteko.", due_soon.len()),
+                    ),
+                    "en" => (
+                        "Assignments closing within 24h",
+                        format!("You have {} unsubmitted assignments closing in less than 24 hours.", due_soon.len()),
+                    ),
+                    _ => (
+                        "Tareas que cierran en menos de 24 h",
+                        format!("Tienes {} tareas sin entregar que cierran en menos de 24 horas.", due_soon.len()),
+                    ),
+                };
+                notify_if_enabled(
+                    &app,
+                    &state,
+                    title,
+                    &body,
+                    NotificationAction::OpenAssignments,
+                );
+            }
+        }
+    }
+
     let pending_count = state.db.count_pending_assignments().unwrap_or(0);
     Ok(AssignmentsCheckResult {
         new_count: if had_baseline { newly_added.len() } else { 0 },

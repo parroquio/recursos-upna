@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/haptics.dart';
 import '../services/notifications_service.dart';
@@ -22,6 +23,7 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
   bool _passwordDialogShown = false;
+  bool _batteryPromptChecked = false;
 
   @override
   void initState() {
@@ -37,7 +39,10 @@ class _HomeShellState extends State<HomeShell> {
         setState(() => _index = 5);
       }
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) => _checkPasswordExpired());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkPasswordExpired();
+      _maybePromptBatteryOptimization();
+    });
   }
 
   @override
@@ -51,6 +56,49 @@ class _HomeShellState extends State<HomeShell> {
       setState(() {});
       _checkPasswordExpired();
     }
+  }
+
+  Future<void> _maybePromptBatteryOptimization() async {
+    if (_batteryPromptChecked || !mounted) return;
+    _batteryPromptChecked = true;
+    final settings = widget.appState.settings;
+    if (settings != null && !settings.notifications) return;
+
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool('battery_opt_prompt_shown') == true) return;
+
+    final ignoring = await NotificationsService.isIgnoringBatteryOptimizations();
+    if (ignoring || !mounted) return;
+
+    await prefs.setBool('battery_opt_prompt_shown', true);
+    if (!mounted) return;
+
+    final i18n = widget.appState.i18n;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.battery_saver_outlined),
+        title: Text(i18n.t('settings.batteryDialogTitle')),
+        content: Text(i18n.t('settings.batteryDialogBody')),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Haptics.light();
+              Navigator.of(ctx).pop();
+            },
+            child: Text(i18n.t('settings.batteryLater')),
+          ),
+          FilledButton(
+            onPressed: () {
+              Haptics.medium();
+              Navigator.of(ctx).pop();
+              NotificationsService.openBatteryOptimizationSettings();
+            },
+            child: Text(i18n.t('settings.batteryOpenBtn')),
+          ),
+        ],
+      ),
+    );
   }
 
   void _checkPasswordExpired() {

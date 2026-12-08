@@ -122,6 +122,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     web_url             TEXT NOT NULL DEFAULT '',
     attachments_json    TEXT NOT NULL DEFAULT '[]',
     is_seen             INTEGER NOT NULL DEFAULT 0,
+    due_soon_notified   INTEGER NOT NULL DEFAULT 0,
     first_seen_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 

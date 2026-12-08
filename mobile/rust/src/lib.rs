@@ -1355,14 +1355,19 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             let had_baseline = st.db.count_cached_assignments().unwrap_or(0) > 0;
             let fetched = runtime().block_on(assignments::fetch_my_assignments(&user, &pass))?;
             let newly_added = st.db.upsert_assignments(&fetched, !had_baseline)?;
+            let due_soon = st.db.claim_due_soon_assignments().unwrap_or_default();
             let pending_count = st.db.count_pending_assignments().unwrap_or(0);
             let latest = newly_added.first();
+            let due_latest = due_soon.first();
             Ok(json!({
                 "new_count": if had_baseline { newly_added.len() } else { 0 },
                 "pending_count": pending_count,
                 "latest_id": latest.map(|a| a.id.clone()),
                 "latest_site_title": latest.map(|a| a.site_title.clone()),
                 "latest_title": latest.map(|a| a.title.clone()),
+                "due_soon_count": due_soon.len(),
+                "due_soon_latest_site_title": due_latest.map(|a| a.site_title.clone()),
+                "due_soon_latest_title": due_latest.map(|a| a.title.clone()),
             }))
         }
 

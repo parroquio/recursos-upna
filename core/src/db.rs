@@ -220,6 +220,10 @@ impl Database {
             "ALTER TABLE user_config ADD COLUMN default_view TEXT NOT NULL DEFAULT 'files'",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE assignments ADD COLUMN due_soon_notified INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
 
         // Seed default languages if table is empty
         let lang_count: i64 = conn
@@ -1598,6 +1602,81 @@ impl Database {
         conn.execute("UPDATE assignments SET is_seen = 1 WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    /// Returns unsubmitted assignments whose `due_time_ms` is within the next 24 hours
+    /// and that have not yet triggered a 24h due-soon reminder, atomically marking them notified.
+    pub fn claim_due_soon_assignments(&self) -> Result<Vec<crate::assignments::AssignmentItem>, String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let cutoff_ms = now_ms + 24 * 60 * 60 * 1000;
+
+        let mut items = Vec::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, site_id, site_title, title, instructions_html, status,
+                            open_time_ms, due_time_ms, close_time_ms, submission_status,
+                            submitted, graded, grade, max_grade, allow_resubmission,
+                            web_url, attachments_json, is_seen
+                     FROM assignments
+                     WHERE submitted = 0
+                       AND due_time_ms > ?1
+                       AND due_time_ms <= ?2
+                       AND due_soon_notified = 0
+                     ORDER BY due_time_ms ASC",
+                )
+                .map_err(|e| e.to_string())?;
+
+            let rows = stmt
+                .query_map(params![now_ms, cutoff_ms], |r| {
+                    let id: String = r.get(0)?;
+                    let raw_site_id: String = r.get(1)?;
+                    let att_raw: String = r.get(16)?;
+                    let attachments = serde_json::from_str(&att_raw).unwrap_or_default();
+                    let (resolved_site_id, resolved_title) =
+                        Self::resolve_site_title_locked(&conn, &raw_site_id, &id);
+                    Ok(crate::assignments::AssignmentItem {
+                        id,
+                        site_id: resolved_site_id,
+                        site_title: resolved_title,
+                        title: r.get(3)?,
+                        instructions_html: r.get(4)?,
+                        status: r.get(5)?,
+                        open_time_ms: r.get(6)?,
+                        due_time_ms: r.get(7)?,
+                        close_time_ms: r.get(8)?,
+                        submission_status: r.get(9)?,
+                        submitted: r.get::<_, i64>(10)? != 0,
+                        graded: r.get::<_, i64>(11)? != 0,
+                        grade: r.get(12)?,
+                        max_grade: r.get(13)?,
+                        allow_resubmission: r.get::<_, i64>(14)? != 0,
+                        web_url: r.get(15)?,
+                        attachments,
+                        is_seen: r.get::<_, i64>(17)? != 0,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+
+            for row in rows {
+                items.push(row.map_err(|e| e.to_string())?);
+            }
+        }
+
+        if !items.is_empty() {
+            let tx = conn.transaction().map_err(|e| e.to_string())?;
+            for item in &items {
+                tx.execute(
+                    "UPDATE assignments SET due_soon_notified = 1 WHERE id = ?1",
+                    params![item.id],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+        }
+
+        Ok(items)
     }
 
     pub fn clear_assignments_cache(&self) -> Result<(), String> {

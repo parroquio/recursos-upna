@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:workmanager/workmanager.dart';
@@ -21,62 +22,87 @@ void callbackDispatcher() {
       final i18n = AppI18n();
       await i18n.setLang(settings?['ui_language'] as String? ?? 'es', persist: false);
 
-      final res = await RustBridge.invoke('mail_check_new') as Map<String, dynamic>;
-      final newCount = (res['new_count'] ?? 0) as int;
-      if (newCount > 0) {
-        await NotificationsService.init();
-        if (newCount == 1) {
-          await NotificationsService.show(
-            title: i18n.t('mail.notifSingleTitle', {'subject': res['latest_subject'] ?? ''}),
-            body: i18n.t('mail.notifSingleBody', {'from': res['latest_from'] ?? ''}),
-            payload: 'mail',
-          );
-        } else {
-          await NotificationsService.show(
-            title: i18n.t('mail.notifMultiTitle'),
-            body: i18n.t('mail.notifMultiBody', {'count': newCount}),
-            payload: 'mail',
-          );
+      try {
+        final res = await RustBridge.invoke('mail_check_new') as Map<String, dynamic>;
+        final newCount = (res['new_count'] ?? 0) as int;
+        if (newCount > 0) {
+          await NotificationsService.init();
+          if (newCount == 1) {
+            await NotificationsService.show(
+              title: i18n.t('mail.notifSingleTitle', {'subject': res['latest_subject'] ?? ''}),
+              body: i18n.t('mail.notifSingleBody', {'from': res['latest_from'] ?? ''}),
+              payload: 'mail',
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('mail.notifMultiTitle'),
+              body: i18n.t('mail.notifMultiBody', {'count': newCount}),
+              payload: 'mail',
+            );
+          }
         }
-      }
+      } catch (_) {}
 
-      final annRes = await RustBridge.invoke('announcements_check_new') as Map<String, dynamic>;
-      final newAnnCount = (annRes['new_count'] ?? 0) as int;
-      if (newAnnCount > 0) {
-        await NotificationsService.init();
-        if (newAnnCount == 1) {
-          await NotificationsService.show(
-            title: i18n.t('announcements.notifSingleTitle', {'site': annRes['latest_site_title'] ?? ''}),
-            body: i18n.t('announcements.notifSingleBody', {'title': annRes['latest_title'] ?? ''}),
-            payload: 'announcements',
-          );
-        } else {
-          await NotificationsService.show(
-            title: i18n.t('announcements.notifMultiTitle'),
-            body: i18n.t('announcements.notifMultiBody', {'count': newAnnCount}),
-            payload: 'announcements',
-          );
+      try {
+        final annRes = await RustBridge.invoke('announcements_check_new') as Map<String, dynamic>;
+        final newAnnCount = (annRes['new_count'] ?? 0) as int;
+        if (newAnnCount > 0) {
+          await NotificationsService.init();
+          if (newAnnCount == 1) {
+            await NotificationsService.show(
+              title: i18n.t('announcements.notifSingleTitle', {'site': annRes['latest_site_title'] ?? ''}),
+              body: i18n.t('announcements.notifSingleBody', {'title': annRes['latest_title'] ?? ''}),
+              payload: 'announcements',
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('announcements.notifMultiTitle'),
+              body: i18n.t('announcements.notifMultiBody', {'count': newAnnCount}),
+              payload: 'announcements',
+            );
+          }
         }
-      }
+      } catch (_) {}
 
-      final assRes = await RustBridge.invoke('assignments_check_new') as Map<String, dynamic>;
-      final newAssCount = (assRes['new_count'] ?? 0) as int;
-      if (newAssCount > 0) {
-        await NotificationsService.init();
-        if (newAssCount == 1) {
-          await NotificationsService.show(
-            title: i18n.t('assignments.notifSingleTitle', {'site': assRes['latest_site_title'] ?? ''}),
-            body: i18n.t('assignments.notifSingleBody', {'title': assRes['latest_title'] ?? ''}),
-            payload: 'assignments',
-          );
-        } else {
-          await NotificationsService.show(
-            title: i18n.t('assignments.notifMultiTitle'),
-            body: i18n.t('assignments.notifMultiBody', {'count': newAssCount}),
-            payload: 'assignments',
-          );
+      try {
+        final assRes = await RustBridge.invoke('assignments_check_new') as Map<String, dynamic>;
+        final newAssCount = (assRes['new_count'] ?? 0) as int;
+        if (newAssCount > 0) {
+          await NotificationsService.init();
+          if (newAssCount == 1) {
+            await NotificationsService.show(
+              title: i18n.t('assignments.notifSingleTitle', {'site': assRes['latest_site_title'] ?? ''}),
+              body: i18n.t('assignments.notifSingleBody', {'title': assRes['latest_title'] ?? ''}),
+              payload: 'assignments',
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('assignments.notifMultiTitle'),
+              body: i18n.t('assignments.notifMultiBody', {'count': newAssCount}),
+              payload: 'assignments',
+            );
+          }
         }
-      }
+
+        final dueSoonCount = (assRes['due_soon_count'] ?? 0) as int;
+        if (dueSoonCount > 0) {
+          await NotificationsService.init();
+          if (dueSoonCount == 1) {
+            await NotificationsService.show(
+              title: i18n.t('assignments.dueSoonSingleTitle', {'site': assRes['due_soon_latest_site_title'] ?? ''}),
+              body: i18n.t('assignments.dueSoonSingleBody', {'title': assRes['due_soon_latest_title'] ?? ''}),
+              payload: 'assignments',
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('assignments.dueSoonMultiTitle'),
+              body: i18n.t('assignments.dueSoonMultiBody', {'count': dueSoonCount}),
+              payload: 'assignments',
+            );
+          }
+        }
+      } catch (_) {}
+
       return true;
     } catch (_) {
       return true;
@@ -86,9 +112,26 @@ void callbackDispatcher() {
 
 class NotificationsService {
   static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  static const MethodChannel _systemChannel = MethodChannel('com.recursosupna.app/system');
   static bool _initialized = false;
+  static int _idCounter = 0;
   static void Function(String payload)? _onTap;
   static String? _pendingPayload;
+
+  static Future<bool> isIgnoringBatteryOptimizations() async {
+    try {
+      final res = await _systemChannel.invokeMethod<bool>('isIgnoringBatteryOptimizations');
+      return res ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  static Future<void> openBatteryOptimizationSettings() async {
+    try {
+      await _systemChannel.invokeMethod<bool>('openBatteryOptimizationSettings');
+    } catch (_) {}
+  }
 
   static void setOnTapHandler(void Function(String payload) handler) {
     _onTap = handler;
@@ -130,13 +173,15 @@ class NotificationsService {
     const androidDetails = AndroidNotificationDetails(
       'recursos_upna_general',
       'Recursos UPNA',
-      channelDescription: 'Descargas, anuncios y correos nuevos de Recursos UPNA',
+      channelDescription: 'Descargas, anuncios, tareas y correos nuevos de Recursos UPNA',
       importance: Importance.high,
       priority: Priority.high,
     );
     const details = NotificationDetails(android: androidDetails);
+    _idCounter = (_idCounter + 1) % 1000;
+    final id = (DateTime.now().millisecondsSinceEpoch.remainder(90000)) + _idCounter;
     await _plugin.show(
-      DateTime.now().millisecondsSinceEpoch.remainder(100000),
+      id,
       title,
       body,
       details,
