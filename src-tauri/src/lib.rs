@@ -232,8 +232,9 @@ fn register_windows_aumid(app_data_dir: &Path) {
     const AUMID: &str = "com.recursosupna.app";
 
     // Use a content-hashed filename so Windows Action Center invalidates its IconUri cache
-    // whenever the bundled app icon changes (e.g. old cyan icon -> red UPNA logo).
-    let icon_bytes = include_bytes!("../icons/icon.png");
+    // whenever the bundled app icon changes. notif-icon.png includes subtle multi-hue corner
+    // pixels so Windows 11 does not classify the red+white logo as monochrome and invert it to cyan.
+    let icon_bytes = include_bytes!("../icons/notif-icon.png");
     let mut hash: u64 = 0xcbf29ce484222325;
     for &b in icon_bytes {
         hash ^= b as u64;
@@ -296,6 +297,17 @@ fn register_windows_aumid(app_data_dir: &Path) {
                 REG_SZ,
                 icon_v.as_ptr() as *const u8,
                 (icon_v.len() * 2) as u32,
+            );
+
+            let bg_k = to_wide_null("IconBackgroundColor");
+            let bg_v = to_wide_null("0");
+            let _ = RegSetValueExW(
+                hkey,
+                bg_k.as_ptr(),
+                0,
+                REG_SZ,
+                bg_v.as_ptr() as *const u8,
+                (bg_v.len() * 2) as u32,
             );
 
             let _ = RegCloseKey(hkey);
@@ -2439,6 +2451,47 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_decorations(false);
                 let _ = window.set_shadow(true);
+                let _ = window.with_webview(|webview| {
+                    use webview2_com::Microsoft::Web::WebView2::Win32::{
+                        ICoreWebView2Settings7,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_BOOKMARKS,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_FIT_PAGE,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_FULL_SCREEN,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_MORE_SETTINGS,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PAGE_LAYOUT,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PAGE_SELECTOR,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_ROTATE,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SEARCH,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_ZOOM_IN,
+                        COREWEBVIEW2_PDF_TOOLBAR_ITEMS_ZOOM_OUT,
+                    };
+                    use windows_core::Interface;
+                    unsafe {
+                        if let Ok(core) = webview.controller().CoreWebView2() {
+                            if let Ok(settings) = core.Settings() {
+                                if let Ok(settings7) = settings.cast::<ICoreWebView2Settings7>() {
+                                    let all_items = COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PRINT
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SAVE_AS
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_ZOOM_IN
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_ZOOM_OUT
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_ROTATE
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_FIT_PAGE
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PAGE_LAYOUT
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_BOOKMARKS
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_PAGE_SELECTOR
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_SEARCH
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_FULL_SCREEN
+                                        | COREWEBVIEW2_PDF_TOOLBAR_ITEMS_MORE_SETTINGS;
+                                    let _ = settings7.SetHiddenPdfToolbarItems(all_items);
+                                }
+                            }
+                        }
+                    }
+                });
             }
             if should_hide_on_start {
                 if let Some(window) = app.get_webview_window("main") {

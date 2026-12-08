@@ -1959,7 +1959,7 @@ async function renderPreviewContent(payload) {
   if (ext === "pdf") {
     const iframe = document.createElement("iframe");
     iframe.className = "preview-iframe";
-    iframe.src = blobUrl;
+    iframe.src = `${blobUrl}#toolbar=0&navpanes=0`;
     body.appendChild(iframe);
     return;
   }

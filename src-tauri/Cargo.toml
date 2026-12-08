@@ -1,6 +1,6 @@
 [package]
 name = "recursos-upna"
-version = "2.4.0"
+version = "2.4.1"
 description = "Cliente WebDAV multiplataforma para asignaturas universitarias"
 license = "GPL-3.0-or-later"
 authors = ["parroquio"]
@@ -49,3 +49,5 @@ lettre = { version = "0.11", default-features = false, features = ["tokio1", "to
 
 [target.'cfg(windows)'.dependencies]
 notify-rust = "4"
+webview2-com = "0.39"
+windows-core = "0.62"
