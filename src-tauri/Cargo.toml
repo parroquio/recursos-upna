@@ -1,6 +1,6 @@
 [package]
 name = "recursos-upna"
-version = "2.4.1"
+version = "2.4.2"
 description = "Cliente WebDAV multiplataforma para asignaturas universitarias"
 license = "GPL-3.0-or-later"
 authors = ["parroquio"]
@@ -48,6 +48,10 @@ mail-parser = "0.9"
 lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls-tls", "smtp-transport", "builder", "hostname"] }
 
 [target.'cfg(windows)'.dependencies]
-notify-rust = "4"
 webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
+] }
 windows-core = "0.62"

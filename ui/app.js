@@ -739,6 +739,46 @@ function showJustUpdatedModal(info) {
   openModalAnimated(modal);
 }
 
+async function handleNotificationAction(payload) {
+  if (!payload || !payload.kind) return;
+  if (payload.kind === "open_mail_inbox") {
+    switchView("mail");
+    if (state.mail.initialized) {
+      if (state.mail.activeFolder !== "INBOX") {
+        await selectMailFolder("INBOX");
+      } else {
+        await loadMailMessages("INBOX", false);
+      }
+    } else {
+      state.mail.pendingNotificationTarget = { folder: "INBOX", uid: null };
+    }
+  } else if (payload.kind === "open_mail_message") {
+    const folder = payload.folder || "INBOX";
+    const uid = Number(payload.uid);
+    switchView("mail");
+    if (!state.mail.initialized) {
+      state.mail.pendingNotificationTarget = { folder, uid };
+      return;
+    }
+    await openMailFromNotification(folder, uid);
+  }
+}
+
+async function openMailFromNotification(folder, uid) {
+  if (state.mail.activeFolder !== folder) {
+    await selectMailFolder(folder);
+  } else {
+    await loadMailMessages(folder, false);
+  }
+  if (!Number.isFinite(uid) || uid <= 0) return;
+  let summary = state.mail.messages.find((m) => Number(m.uid) === uid);
+  if (!summary) {
+    await loadMailMessages(folder, true);
+    summary = state.mail.messages.find((m) => Number(m.uid) === uid);
+  }
+  await openMailMessage(summary || { folder, uid, subject: "", from_addr: "", to_addr: "" });
+}
+
 async function initUpdaterUi() {
   try {
     const status = await invoke("get_update_status");
@@ -749,6 +789,9 @@ async function initUpdaterUi() {
     if (window.__TAURI__?.event?.listen) {
       await window.__TAURI__.event.listen("update-status-changed", (event) => {
         renderUpdateStatus(event.payload);
+      });
+      await window.__TAURI__.event.listen("notification-action", (event) => {
+        handleNotificationAction(event.payload).catch(() => {});
       });
     }
   } catch (_) {}
@@ -3755,6 +3798,12 @@ async function initMailView() {
   // Load all cached folders & messages immediately from SQLite
   await loadMailFolders(false);
   await loadMailMessages(state.mail.activeFolder, false);
+
+  if (state.mail.pendingNotificationTarget) {
+    const target = state.mail.pendingNotificationTarget;
+    state.mail.pendingNotificationTarget = null;
+    openMailFromNotification(target.folder || "INBOX", target.uid).catch(() => {});
+  }
 
   // If initial full sync hasn't finished yet, kick it off (guarded against duplicates in Rust)
   if (!state.mail.fullSyncDone) {

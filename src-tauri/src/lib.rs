@@ -259,6 +259,8 @@ fn register_windows_aumid(app_data_dir: &Path) {
         }
     }
 
+    let _ = NOTIF_ICON_PATH.set(icon_path.clone());
+
     let aumid_w = to_wide_null(AUMID);
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(aumid_w.as_ptr());
@@ -315,20 +317,143 @@ fn register_windows_aumid(app_data_dir: &Path) {
     }
 }
 
-fn show_native_notification(app: &AppHandle, title: &str, body: &str) -> Result<(), String> {
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum NotificationAction {
+    OpenApp,
+    OpenMailInbox,
+    OpenMailMessage { folder: String, uid: u32 },
+    RevealFile { path: String },
+    OpenFolder { path: String },
+}
+
+#[cfg(target_os = "windows")]
+static NOTIF_ICON_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "windows")]
+static ACTIVE_TOASTS: std::sync::OnceLock<
+    Mutex<std::collections::VecDeque<windows::UI::Notifications::ToastNotification>>,
+> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "windows")]
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
+
+fn bring_main_window_to_front(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn handle_notification_action(app: &AppHandle, action: &NotificationAction) {
+    match action {
+        NotificationAction::OpenApp => {
+            bring_main_window_to_front(app);
+        }
+        NotificationAction::OpenMailInbox | NotificationAction::OpenMailMessage { .. } => {
+            bring_main_window_to_front(app);
+            let _ = app.emit("notification-action", action);
+        }
+        NotificationAction::RevealFile { path } => {
+            let p = Path::new(path);
+            if p.exists() {
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(format!("/select,{}", path))
+                    .spawn();
+            } else if let Some(parent) = p.parent() {
+                let _ = std::process::Command::new("explorer.exe")
+                    .arg(parent)
+                    .spawn();
+            }
+        }
+        NotificationAction::OpenFolder { path } => {
+            let _ = std::process::Command::new("explorer.exe")
+                .arg(path)
+                .spawn();
+        }
+    }
+}
+
+fn show_native_notification(
+    app: &AppHandle,
+    title: &str,
+    body: &str,
+    action: NotificationAction,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        let _ = app;
-        notify_rust::Notification::new()
-            .app_id("com.recursosupna.app")
-            .summary(title)
-            .body(body)
-            .show()
-            .map(|_| ())
-            .map_err(|e| format!("Error enviando notificación: {e}"))
+        use windows::core::{IInspectable, HSTRING};
+        use windows::Data::Xml::Dom::XmlDocument;
+        use windows::Foundation::TypedEventHandler;
+        use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+
+        let logo_tag = NOTIF_ICON_PATH
+            .get()
+            .filter(|p| p.exists())
+            .map(|p| {
+                let uri = format!(
+                    "file:///{}",
+                    p.to_string_lossy().replace('\\', "/")
+                );
+                format!(
+                    r#"<image placement="appLogoOverride" hint-crop="none" src="{}"/>"#,
+                    xml_escape(&uri)
+                )
+            })
+            .unwrap_or_default();
+
+        let xml = format!(
+            r#"<toast launch="open"><visual><binding template="ToastGeneric">{logo_tag}<text>{}</text><text>{}</text></binding></visual></toast>"#,
+            xml_escape(title),
+            xml_escape(body),
+        );
+
+        let doc = XmlDocument::new().map_err(|e| format!("Error creando XML de notificación: {e}"))?;
+        doc.LoadXml(&HSTRING::from(&xml))
+            .map_err(|e| format!("Error cargando XML de notificación: {e}"))?;
+
+        let toast = ToastNotification::CreateToastNotification(&doc)
+            .map_err(|e| format!("Error creando notificación: {e}"))?;
+
+        let app_handle = app.clone();
+        let act = action.clone();
+        let _ = toast.Activated(&TypedEventHandler::<ToastNotification, IInspectable>::new(
+            move |_sender, _args| {
+                handle_notification_action(&app_handle, &act);
+                Ok(())
+            },
+        ));
+
+        let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(
+            "com.recursosupna.app",
+        ))
+        .map_err(|e| format!("Error obteniendo notificador de Windows: {e}"))?;
+
+        notifier
+            .Show(&toast)
+            .map_err(|e| format!("Error enviando notificación: {e}"))?;
+
+        // Keep recent ToastNotification COM objects alive so Activated callbacks fire on click
+        let pool = ACTIVE_TOASTS.get_or_init(|| Mutex::new(std::collections::VecDeque::new()));
+        if let Ok(mut guard) = pool.lock() {
+            guard.push_back(toast);
+            while guard.len() > 32 {
+                guard.pop_front();
+            }
+        }
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = action;
         app.notification()
             .builder()
             .title(title)
@@ -338,7 +463,13 @@ fn show_native_notification(app: &AppHandle, title: &str, body: &str) -> Result<
     }
 }
 
-fn notify_if_enabled(app: &AppHandle, state: &AppState, title: &str, body: &str) {
+fn notify_if_enabled(
+    app: &AppHandle,
+    state: &AppState,
+    title: &str,
+    body: &str,
+    action: NotificationAction,
+) {
     let enabled = state
         .db
         .get_user_settings()
@@ -348,7 +479,7 @@ fn notify_if_enabled(app: &AppHandle, state: &AppState, title: &str, body: &str)
         .unwrap_or(true);
 
     if enabled {
-        let _ = show_native_notification(app, title, body);
+        let _ = show_native_notification(app, title, body, action);
     }
 }
 
@@ -892,7 +1023,15 @@ async fn download_webdav_file(
             format!("{file_name} guardado correctamente."),
         ),
     };
-    notify_if_enabled(&app, &state, title, &body);
+    notify_if_enabled(
+        &app,
+        &state,
+        title,
+        &body,
+        NotificationAction::RevealFile {
+            path: dest_str.clone(),
+        },
+    );
 
     Ok(dest_str)
 }
@@ -961,7 +1100,15 @@ async fn download_webdav_folder(
             ),
         ),
     };
-    notify_if_enabled(&app, &state, title, &body);
+    notify_if_enabled(
+        &app,
+        &state,
+        title,
+        &body,
+        NotificationAction::OpenFolder {
+            path: summary.target_path.clone(),
+        },
+    );
 
     Ok(summary)
 }
@@ -1105,7 +1252,15 @@ async fn misitio_download_file(
         "en" => ("Download completed", format!("{file_name} saved successfully.")),
         _ => ("Descarga completada", format!("{file_name} guardado correctamente.")),
     };
-    notify_if_enabled(&app, &state, title, &body);
+    notify_if_enabled(
+        &app,
+        &state,
+        title,
+        &body,
+        NotificationAction::RevealFile {
+            path: dest_str.clone(),
+        },
+    );
     Ok(dest_str)
 }
 
@@ -1149,7 +1304,15 @@ async fn misitio_download_folder(
             format!("{} archivos descargados en {}", summary.files_downloaded, summary.target_path),
         ),
     };
-    notify_if_enabled(&app, &state, title, &body);
+    notify_if_enabled(
+        &app,
+        &state,
+        title,
+        &body,
+        NotificationAction::OpenFolder {
+            path: summary.target_path.clone(),
+        },
+    );
     Ok(summary)
 }
 
@@ -1319,7 +1482,15 @@ async fn download_webdav_batch(
             format!("{} archivos descargados en {}", summary.files_downloaded, summary.target_path),
         ),
     };
-    notify_if_enabled(&app, &state, title, &body);
+    notify_if_enabled(
+        &app,
+        &state,
+        title,
+        &body,
+        NotificationAction::OpenFolder {
+            path: summary.target_path.clone(),
+        },
+    );
     Ok(summary)
 }
 
@@ -1383,7 +1554,15 @@ async fn misitio_download_batch(
             format!("{} archivos descargados en {}", summary.files_downloaded, summary.target_path),
         ),
     };
-    notify_if_enabled(&app, &state, title, &body);
+    notify_if_enabled(
+        &app,
+        &state,
+        title,
+        &body,
+        NotificationAction::OpenFolder {
+            path: summary.target_path.clone(),
+        },
+    );
     Ok(summary)
 }
 
@@ -1412,7 +1591,7 @@ fn send_test_notification(app: AppHandle, state: State<'_, AppState>) -> Result<
         "en" => "System notifications are enabled.",
         _ => "Las notificaciones del sistema están activas.",
     };
-    show_native_notification(&app, "Recursos UPNA", body)
+    show_native_notification(&app, "Recursos UPNA", body, NotificationAction::OpenApp)
 }
 
 #[cfg(target_os = "windows")]
@@ -2156,9 +2335,18 @@ async fn mail_download_attachment(
             format!("{safe_name} guardado correctamente."),
         ),
     };
-    notify_if_enabled(&app, &state, title, &body);
+    let dest_str = dest_path.to_string_lossy().to_string();
+    notify_if_enabled(
+        &app,
+        &state,
+        title,
+        &body,
+        NotificationAction::RevealFile {
+            path: dest_str.clone(),
+        },
+    );
 
-    Ok(dest_path.to_string_lossy().to_string())
+    Ok(dest_str)
 }
 
 #[tauri::command]
@@ -2235,7 +2423,16 @@ async fn mail_check_new(
                         format!("De: {}", m.from_addr),
                     ),
                 };
-                notify_if_enabled(&app, &state, &title, &body);
+                notify_if_enabled(
+                    &app,
+                    &state,
+                    &title,
+                    &body,
+                    NotificationAction::OpenMailMessage {
+                        folder: "INBOX".to_string(),
+                        uid: m.uid,
+                    },
+                );
             } else {
                 let (title, body) = match lang {
                     "eu" => (
@@ -2251,7 +2448,13 @@ async fn mail_check_new(
                         format!("Tienes {} correos nuevos en la bandeja de entrada.", new_msgs.len()),
                     ),
                 };
-                notify_if_enabled(&app, &state, title, &body);
+                notify_if_enabled(
+                    &app,
+                    &state,
+                    title,
+                    &body,
+                    NotificationAction::OpenMailInbox,
+                );
             }
         }
     }
