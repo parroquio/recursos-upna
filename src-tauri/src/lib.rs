@@ -2760,10 +2760,6 @@ async fn open_assignment_portal(
     )
     .await?;
 
-    if let Some(existing) = app.get_webview_window("assignment-submit") {
-        let _ = existing.close();
-    }
-
     let win_title = if title.trim().is_empty() {
         "MiAulario — Entregar tarea".to_string()
     } else {
@@ -2772,19 +2768,26 @@ async fn open_assignment_portal(
 
     #[cfg(target_os = "windows")]
     {
-        let blank_url: tauri::Url = "about:blank"
-            .parse()
-            .map_err(|e| format!("URL inválida: {e}"))?;
-        let win = tauri::WebviewWindowBuilder::new(
-            &app,
-            "assignment-submit",
-            tauri::WebviewUrl::External(blank_url),
-        )
-        .title(&win_title)
-        .inner_size(1120.0, 780.0)
-        .center()
-        .build()
-        .map_err(|e| format!("Error abriendo ventana de entrega: {e}"))?;
+        let win = if let Some(existing) = app.get_webview_window("assignment-submit") {
+            let _ = existing.set_title(&win_title);
+            let _ = existing.show();
+            let _ = existing.unminimize();
+            existing
+        } else {
+            let blank_url: tauri::Url = "about:blank"
+                .parse()
+                .map_err(|e| format!("URL inválida: {e}"))?;
+            tauri::WebviewWindowBuilder::new(
+                &app,
+                "assignment-submit",
+                tauri::WebviewUrl::External(blank_url),
+            )
+            .title(&win_title)
+            .inner_size(1120.0, 780.0)
+            .center()
+            .build()
+            .map_err(|e| format!("Error abriendo ventana de entrega: {e}"))?
+        };
 
         let target_clone = target_url.clone();
         let cookie_clone = cookie_header.clone();
@@ -2828,16 +2831,24 @@ async fn open_assignment_portal(
         let parsed: tauri::Url = target_url
             .parse()
             .map_err(|e| format!("URL inválida: {e}"))?;
-        let win = tauri::WebviewWindowBuilder::new(
-            &app,
-            "assignment-submit",
-            tauri::WebviewUrl::External(parsed),
-        )
-        .title(&win_title)
-        .inner_size(1120.0, 780.0)
-        .center()
-        .build()
-        .map_err(|e| format!("Error abriendo ventana de entrega: {e}"))?;
+        let win = if let Some(existing) = app.get_webview_window("assignment-submit") {
+            let _ = existing.set_title(&win_title);
+            let _ = existing.navigate(parsed);
+            let _ = existing.show();
+            let _ = existing.unminimize();
+            existing
+        } else {
+            tauri::WebviewWindowBuilder::new(
+                &app,
+                "assignment-submit",
+                tauri::WebviewUrl::External(parsed),
+            )
+            .title(&win_title)
+            .inner_size(1120.0, 780.0)
+            .center()
+            .build()
+            .map_err(|e| format!("Error abriendo ventana de entrega: {e}"))?
+        };
         let _ = win.set_focus();
         Ok(())
     }
@@ -3174,6 +3185,11 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                // Only intercept close for the main window; secondary windows (e.g. assignment-submit)
+                // must close and destroy cleanly.
+                if window.label() != "main" {
+                    return;
+                }
                 let app_handle = window.app_handle();
                 let has_pending_update = window
                     .try_state::<AppState>()

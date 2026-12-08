@@ -211,15 +211,22 @@ fn parse_assignments_json(
         let graded = false;
         let grade: Option<String> = None;
 
-        // Direct portal URL to open this assignment in MiAulario
-        let web_url = if !site_id.is_empty() {
-            format!("https://miaulario.unavarra.es/portal/site/{site_id}/tool-reset/sakai.assignment.grades?assignmentReference=/assignment/a/{site_id}/{id}")
-        } else {
-            obj.get("entityURL")
-                .and_then(|v| v.as_str())
-                .unwrap_or("https://miaulario.unavarra.es/portal")
-                .to_string()
-        };
+        // Direct Sakai entityURL for this assignment (redirects to the exact assignment submission view)
+        let web_url = obj
+            .get("entityURL")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| s.starts_with("http://") || s.starts_with("https://"))
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                if !id.is_empty() {
+                    format!("https://miaulario.unavarra.es/direct/assignment/{id}")
+                } else if !site_id.is_empty() {
+                    format!("https://miaulario.unavarra.es/portal/site/{site_id}")
+                } else {
+                    "https://miaulario.unavarra.es/portal".to_string()
+                }
+            });
 
         let attachments = parse_attachments(obj.get("attachments"));
 
@@ -269,7 +276,7 @@ pub async fn fetch_site_assignments(
     parse_assignments_json(&raw, Some(site_id), fallback_site_title)
 }
 
-/// Resolves the official Sakai deepLink URL for an assignment (falling back to site portal URL),
+/// Resolves the assignment's `entityURL` (`https://miaulario.unavarra.es/direct/assignment/{id}`),
 /// along with a fresh `JSESSIONID` cookie pair so an embedded WebView can open it already logged in.
 pub async fn get_authenticated_assignment_web_session(
     username: &str,
@@ -280,37 +287,23 @@ pub async fn get_authenticated_assignment_web_session(
 ) -> Result<(String, String), String> {
     let cookie = get_sakai_session_cookie(username, password, false).await?;
 
-    // Try Sakai's official deepLink endpoint first
-    let mut target_url = fallback_url.to_string();
-    if !site_id.is_empty() && !assignment_id.is_empty() {
-        let dl_path = format!(
-            "/assignment/deepLink/assignment/a/{site_id}/{assignment_id}.json"
-        );
-        if let Ok(raw) = fetch_sakai_json(username, password, &dl_path).await {
-            if let Ok(val) = serde_json::from_str::<Value>(&raw) {
-                let candidate = val
-                    .get("data")
-                    .and_then(|d| d.get("assignmentUrl"))
-                    .and_then(|u| u.as_str())
-                    .or_else(|| val.get("assignmentUrl").and_then(|u| u.as_str()))
-                    .or_else(|| val.as_str());
-                if let Some(u) = candidate {
-                    let clean = u.trim();
-                    if clean.starts_with("http://") || clean.starts_with("https://") {
-                        target_url = clean.to_string();
-                    }
-                }
-            }
-        }
-    }
-
-    if target_url.is_empty() {
-        target_url = if !site_id.is_empty() {
-            format!("https://miaulario.unavarra.es/portal/site/{site_id}")
-        } else {
-            "https://miaulario.unavarra.es/portal".to_string()
-        };
-    }
+    let trimmed_fallback = fallback_url.trim();
+    let target_url = if trimmed_fallback.contains("/direct/assignment/")
+        && (trimmed_fallback.starts_with("http://") || trimmed_fallback.starts_with("https://"))
+    {
+        trimmed_fallback.to_string()
+    } else if !assignment_id.trim().is_empty() {
+        format!(
+            "https://miaulario.unavarra.es/direct/assignment/{}",
+            assignment_id.trim()
+        )
+    } else if trimmed_fallback.starts_with("http://") || trimmed_fallback.starts_with("https://") {
+        trimmed_fallback.to_string()
+    } else if !site_id.is_empty() {
+        format!("https://miaulario.unavarra.es/portal/site/{site_id}")
+    } else {
+        "https://miaulario.unavarra.es/portal".to_string()
+    };
 
     Ok((target_url, cookie))
 }
