@@ -180,7 +180,7 @@ pub fn handle_startup(app_data_dir: &Path) -> StartupAction {
             let release_notes = if state.pending_version.as_deref().map(normalize_version)
                 == Some(normalize_version(&current))
             {
-                state.pending_release_notes.clone()
+                extract_changelog_notes(state.pending_release_notes.clone())
             } else {
                 None
             };
@@ -431,7 +431,7 @@ pub async fn check_and_download_update(
                     current_version: CURRENT_VERSION.to_string(),
                     state: "ready".to_string(),
                     available_version: Some(latest_version),
-                    release_notes: saved.pending_release_notes.clone(),
+                    release_notes: extract_changelog_notes(saved.pending_release_notes.clone()),
                     release_url: saved.pending_release_url.clone(),
                     error: None,
                 };
@@ -446,7 +446,7 @@ pub async fn check_and_download_update(
             current_version: CURRENT_VERSION.to_string(),
             state: "error".to_string(),
             available_version: Some(latest_version),
-            release_notes: release.body,
+            release_notes: extract_changelog_notes(release.body),
             release_url: release.html_url,
             error: Some("No se encontró instalador compatible en este release.".to_string()),
         };
@@ -454,11 +454,13 @@ pub async fn check_and_download_update(
         return st;
     };
 
+    let clean_notes = extract_changelog_notes(release.body);
+
     let downloading = UpdateStatus {
         current_version: CURRENT_VERSION.to_string(),
         state: "downloading".to_string(),
         available_version: Some(latest_version.clone()),
-        release_notes: release.body.clone(),
+        release_notes: clean_notes.clone(),
         release_url: release.html_url.clone(),
         error: None,
     };
@@ -581,7 +583,7 @@ pub async fn check_and_download_update(
 
     saved.pending_version = Some(latest_version.clone());
     saved.pending_installer_path = Some(final_path.to_string_lossy().to_string());
-    saved.pending_release_notes = release.body.clone();
+    saved.pending_release_notes = clean_notes.clone();
     saved.pending_release_url = release.html_url.clone();
     saved.attempted_version = None;
     save_state(app_data_dir, &saved);
@@ -590,12 +592,33 @@ pub async fn check_and_download_update(
         current_version: CURRENT_VERSION.to_string(),
         state: "ready".to_string(),
         available_version: Some(latest_version),
-        release_notes: release.body,
+        release_notes: clean_notes,
         release_url: release.html_url,
         error: None,
     };
     on_status(ready.clone());
     ready
+}
+
+/// Extracts only the inner changelog from a `<details><summary>Changelog</summary>...</details>`
+/// block if present; otherwise returns the trimmed body as-is.
+pub fn extract_changelog_notes(body: Option<String>) -> Option<String> {
+    let raw = body?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if let Some(summary_start) = lower.find("<summary>changelog</summary>") {
+        let content_start = summary_start + "<summary>changelog</summary>".len();
+        if let Some(rel_end) = lower[content_start..].find("</details>") {
+            let inner = trimmed[content_start..content_start + rel_end].trim();
+            if !inner.is_empty() {
+                return Some(inner.to_string());
+            }
+        }
+    }
+    Some(trimmed.to_string())
 }
 
 #[cfg(target_os = "windows")]
@@ -779,5 +802,25 @@ mod tests {
         assert!(after.pending_version.is_none());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_extract_changelog_notes() {
+        let full_body = Some(
+            "### Descargas (v4.1.2)\n\n| Plataforma | Descarga |\n|---|---|\n| Windows | exe |\n\n<details>\n<summary>Changelog</summary>\n\n* Mejora A\n* Corrección B\n\n</details>\n"
+                .to_string(),
+        );
+        assert_eq!(
+            extract_changelog_notes(full_body).as_deref(),
+            Some("* Mejora A\n* Corrección B")
+        );
+
+        let plain_body = Some("* Solo notas simples".to_string());
+        assert_eq!(
+            extract_changelog_notes(plain_body).as_deref(),
+            Some("* Solo notas simples")
+        );
+        assert_eq!(extract_changelog_notes(Some("   ".to_string())), None);
+        assert_eq!(extract_changelog_notes(None), None);
     }
 }

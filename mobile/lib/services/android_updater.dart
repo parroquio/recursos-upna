@@ -9,7 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 const String kAndroidAppVersion = String.fromEnvironment(
   'APP_VERSION',
-  defaultValue: '4.1.1',
+  defaultValue: '4.1.2',
 );
 const String _kGithubOwner = 'parroquio';
 const String _kGithubRepo = 'recursos-upna';
@@ -24,6 +24,21 @@ class AndroidUpdater extends ChangeNotifier {
   String? error;
   bool bannerDismissed = false;
   DateTime? _lastCheckedAt;
+
+  static String? extractChangelogNotes(String? body) {
+    if (body == null) return null;
+    final trimmed = body.trim();
+    if (trimmed.isEmpty) return null;
+    final match = RegExp(
+      r'<summary>\s*changelog\s*</summary>([\s\S]*?)</details>',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (match != null) {
+      final inner = match.group(1)?.trim();
+      if (inner != null && inner.isNotEmpty) return inner;
+    }
+    return trimmed;
+  }
 
   static String normalizeVersion(String raw) {
     return raw.trim().replaceFirst(RegExp(r'^(android-|desktop-)?[vV]?'), '');
@@ -125,7 +140,7 @@ class AndroidUpdater extends ChangeNotifier {
       }
 
       availableVersion = latest;
-      releaseNotes = release['body'] as String?;
+      releaseNotes = extractChangelogNotes(release['body'] as String?);
 
       final tmpDir = await getTemporaryDirectory();
       final updatesDir = Directory('${tmpDir.path}/apk_updates');
