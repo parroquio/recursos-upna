@@ -4527,37 +4527,6 @@ function openAssignmentDetail(item) {
     attBar.classList.add("hidden");
   }
 
-  const bodyContainer = $("assignment-body-container");
-  bodyContainer.innerHTML = "";
-  const iframe = document.createElement("iframe");
-  iframe.className = "mail-html-iframe";
-  iframe.setAttribute("sandbox", "allow-same-origin");
-  iframe.addEventListener("load", () => {
-    const doc = iframe.contentDocument;
-    if (!doc) return;
-    attachMouseNavListeners(doc);
-    doc.addEventListener("click", (e) => {
-      const link = e.target.closest("a[href]");
-      if (!link) return;
-      const href = link.getAttribute("href")?.trim();
-      if (href && (/^https?:\/\//i.test(href) || /^mailto:/i.test(href))) {
-        e.preventDefault();
-        invoke("open_external_url", { url: href }).catch((err) =>
-          showToast(String(err), "error")
-        );
-      }
-    });
-  });
-  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-  const textCol = isDark ? "#eaeaf0" : "#1f2026";
-  const bgCol = isDark ? "#222228" : "#ffffff";
-  const linkCol = isDark ? "#ff6b6b" : "#d42022";
-  iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-    body { font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif; font-size: 14px; line-height: 1.55; color: ${textCol}; background: ${bgCol}; margin: 0; padding: 18px 22px; word-wrap: break-word; }
-    a { color: ${linkCol}; }
-    img { max-width: 100%; height: auto; }
-  </style></head><body>${item.instructions_html || ""}</body></html>`;
-  bodyContainer.appendChild(iframe);
   loadEmbeddedAssignmentPortal(item);
 }
 

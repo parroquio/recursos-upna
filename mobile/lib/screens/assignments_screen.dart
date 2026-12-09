@@ -382,19 +382,9 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
     ].join('\n');
     (document.head || document.documentElement).appendChild(st);
   }
-  var target = document.getElementById('clonableUpload')
-    || document.getElementById('attachmentspanel')
-    || document.getElementById('addSubmissionForm');
-  if (target && window.scrollY < 40) {
-    var panel = target.closest('.highlightPanel') || target;
-    setTimeout(function() {
-      try { panel.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
-    }, 150);
-  }
 })();
 ''';
 
-  WebViewController? _webCtrl;
   WebViewController? _portalCtrl;
   bool _loadingPortal = false;
   bool _portalPageLoading = false;
@@ -404,47 +394,6 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
   void initState() {
     super.initState();
     _loadEmbeddedPortal();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_webCtrl != null) return;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final textCol = isDark ? '#eaeaf0' : '#1f2026';
-    final bgCol = isDark ? '#18181d' : '#ffffff';
-    final linkCol = isDark ? '#ff6b6b' : '#d42022';
-    final html = '''
-<!DOCTYPE html>
-<html>
-<head>
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<style>
-  body { font-family: -apple-system, Roboto, sans-serif; font-size: 15px; line-height: 1.55; color: $textCol; background: $bgCol; margin: 0; padding: 14px 16px; word-wrap: break-word; }
-  a { color: $linkCol; }
-  img { max-width: 100%; height: auto; }
-</style>
-</head>
-<body>${widget.item.instructionsHtml}</body>
-</html>
-''';
-    _webCtrl = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.disabled)
-      ..setBackgroundColor(isDark ? const Color(0xFF18181D) : Colors.white)
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onNavigationRequest: (req) {
-            final uri = Uri.tryParse(req.url);
-            if (uri != null &&
-                (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'mailto')) {
-              launchUrl(uri, mode: LaunchMode.externalApplication);
-              return NavigationDecision.prevent;
-            }
-            return NavigationDecision.navigate;
-          },
-        ),
-      )
-      ..loadHtmlString(html);
   }
 
   Future<void> _loadEmbeddedPortal() async {
@@ -573,32 +522,6 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
             ),
           ),
           Expanded(
-            flex: 4,
-            child: _webCtrl == null
-                ? const Center(child: CircularProgressIndicator())
-                : WebViewWidget(controller: _webCtrl!),
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLow,
-              border: Border(
-                top: BorderSide(color: cs.outlineVariant),
-                bottom: BorderSide(color: cs.outlineVariant),
-              ),
-            ),
-            child: Text(
-              i18n.t('assignments.tabSubmit').toUpperCase(),
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 0.5,
-                color: cs.onSurfaceVariant,
-              ),
-            ),
-          ),
-          Expanded(
-            flex: 6,
             child: _buildEmbeddedPortalPane(i18n),
           ),
         ],

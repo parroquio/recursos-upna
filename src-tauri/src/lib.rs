@@ -2836,15 +2836,6 @@ const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
       ].join('\n');
       (document.head || document.documentElement).appendChild(st);
     }
-    var target = document.getElementById('clonableUpload')
-      || document.getElementById('attachmentspanel')
-      || document.getElementById('addSubmissionForm');
-    if (target && window.scrollY < 40) {
-      var panel = target.closest('.highlightPanel') || target;
-      setTimeout(function() {
-        try { panel.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
-      }, 150);
-    }
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', applyCleanSakai);

@@ -3029,37 +3029,9 @@ textarea:focus {
   color: var(--text-muted);
 }
 
-.assignment-split-body {
+.assignment-submit-host {
   flex: 1;
   min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.assignment-split-top {
-  flex: 1 1 45%;
-  min-height: 110px;
-}
-
-.assignment-split-divider {
-  display: flex;
-  align-items: center;
-  padding: 6px 20px;
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  background: var(--bg-panel);
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.assignment-submit-host {
-  flex: 1 1 55%;
-  min-height: 160px;
   position: relative;
   background: var(--bg-card, var(--bg-panel));
   overflow: hidden;
