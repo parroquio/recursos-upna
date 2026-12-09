@@ -3029,40 +3029,37 @@ textarea:focus {
   color: var(--text-muted);
 }
 
-.assignment-detail-tabs {
+.assignment-split-body {
+  flex: 1;
+  min-height: 0;
   display: flex;
-  gap: 6px;
-  padding: 0 20px;
-  border-bottom: 1px solid var(--border);
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.assignment-split-top {
+  flex: 1 1 45%;
+  min-height: 110px;
+}
+
+.assignment-split-divider {
+  display: flex;
+  align-items: center;
+  padding: 6px 20px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
   background: var(--bg-panel);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
 
-.assignment-tab-btn {
-  appearance: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 13px;
-  font-weight: 600;
-  padding: 10px 12px;
-  cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease;
-}
-
-.assignment-tab-btn:hover {
-  color: var(--text);
-}
-
-.assignment-tab-btn.active {
-  color: var(--accent);
-  border-bottom-color: var(--accent);
-}
-
 .assignment-submit-host {
-  flex: 1;
-  min-height: 0;
+  flex: 1 1 55%;
+  min-height: 160px;
   position: relative;
   background: var(--bg-card, var(--bg-panel));
   overflow: hidden;

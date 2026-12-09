@@ -356,8 +356,7 @@ class AssignmentDetailScreen extends StatefulWidget {
   State<AssignmentDetailScreen> createState() => _AssignmentDetailScreenState();
 }
 
-class _AssignmentDetailScreenState extends State<AssignmentDetailScreen>
-    with SingleTickerProviderStateMixin {
+class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
   static const String _kCleanSakaiAssignmentJs = r'''
 (function() {
   if (!location.hostname.includes('miaulario.unavarra.es')) return;
@@ -395,8 +394,6 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen>
 })();
 ''';
 
-  late final TabController _tabCtrl;
-  int _tabIndex = 0;
   WebViewController? _webCtrl;
   WebViewController? _portalCtrl;
   bool _loadingPortal = false;
@@ -406,22 +403,7 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 2, vsync: this);
-    _tabCtrl.addListener(() {
-      if (_tabCtrl.indexIsChanging) return;
-      if (_tabIndex != _tabCtrl.index) {
-        setState(() => _tabIndex = _tabCtrl.index);
-        if (_tabIndex == 1 && _portalCtrl == null && !_loadingPortal) {
-          _loadEmbeddedPortal();
-        }
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _tabCtrl.dispose();
-    super.dispose();
+    _loadEmbeddedPortal();
   }
 
   @override
@@ -590,26 +572,34 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen>
               ],
             ),
           ),
-          Material(
-            color: cs.surface,
-            child: TabBar(
-              controller: _tabCtrl,
-              tabs: [
-                Tab(text: i18n.t('assignments.tabInstructions')),
-                Tab(text: i18n.t('assignments.tabSubmit')),
-              ],
+          Expanded(
+            flex: 4,
+            child: _webCtrl == null
+                ? const Center(child: CircularProgressIndicator())
+                : WebViewWidget(controller: _webCtrl!),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerLow,
+              border: Border(
+                top: BorderSide(color: cs.outlineVariant),
+                bottom: BorderSide(color: cs.outlineVariant),
+              ),
+            ),
+            child: Text(
+              i18n.t('assignments.tabSubmit').toUpperCase(),
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.5,
+                color: cs.onSurfaceVariant,
+              ),
             ),
           ),
           Expanded(
-            child: IndexedStack(
-              index: _tabIndex,
-              children: [
-                _webCtrl == null
-                    ? const Center(child: CircularProgressIndicator())
-                    : WebViewWidget(controller: _webCtrl!),
-                _buildEmbeddedPortalPane(i18n),
-              ],
-            ),
+            flex: 6,
+            child: _buildEmbeddedPortalPane(i18n),
           ),
         ],
       ),
