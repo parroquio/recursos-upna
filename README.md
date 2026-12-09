@@ -1,101 +1,101 @@
 # Recursos UPNA
 
-Aplicación multiplataforma (**Windows, macOS, Linux y Android**) para los estudiantes de la **Universidad Pública de Navarra (UPNA)**, impulsada por un **motor compartido en Rust** (`core/`), con interfaz de escritorio en **Tauri v2** y app móvil nativa en **Flutter**.
+Aplicación gratuita y multiplataforma (**Windows, macOS, Linux y Android**) para estudiantes de la **Universidad Pública de Navarra (UPNA)**.
 
-Combina el acceso directo a los recursos de **MiAulario (API REST de Sakai + WebDAV)** y un **cliente nativo de correo universitario (IMAP/SMTP)** en una interfaz ligera, multi-idioma (**Castellano, Euskera e Inglés**), sin dependencias de Node.js y con almacenamiento local cifrado.
+Reúne tus **asignaturas, apuntes, MiSitio, anuncios, tareas, citas y correo universitario** en un solo lugar, disponible en **Castellano, Euskera e Inglés**, sin depender del navegador ni volver a iniciar sesión cada vez.
 
-### Consumo de memoria (escritorio)
-Frente a los **938 MB** de un navegador tradicional, **Recursos UPNA** consume apenas **6,5 MB de RAM**, un ahorro de más del **99%** y unas 144 veces menos:
+> *Proyecto independiente y no oficial, desarrollado por y para estudiantes, sin vinculación con la UPNA.*
+
+---
+
+## ¿Qué puedes hacer con Recursos UPNA?
+
+* **Tus apuntes siempre a mano:** accede a los archivos de todas tus asignaturas del curso actual y a tu espacio personal **MiSitio**. Puedes ver PDFs, imágenes, vídeos, audios o código sin salir de la app, abrir archivos de Word, Excel o PowerPoint directamente en tu equipo y descargar archivos sueltos o carpetas completas.
+* **Organízalo a tu gusto:** reordena tus asignaturas arrastrándolas y oculta las que no necesites ver.
+* **Anuncios, tareas y citas:** consulta los avisos y entregas de todas tus asignaturas en un único sitio, recibe **recordatorios automáticos cuando queden menos de 24 horas** para entregar una tarea y accede a las citas de tus asignaturas.
+* **Correo universitario integrado:** lee, responde, organiza y envía correos de tu cuenta de la UPNA sin configurar nada; funciona automáticamente con el mismo usuario y contraseña de MiAulario.
+* **Notificaciones a tu medida:** activa o desactiva por separado los avisos de nuevos anuncios, tareas, recordatorios, correos y descargas.
+* **Súper ligera:** en ordenador consume apenas **6,5 MB de RAM** frente a los **938 MB** de un navegador tradicional (más de un 99 % menos de memoria).
 
 ![Comparativa de consumo de RAM: Firefox (938,0 MB) vs Recursos UPNA (6,5 MB)](assets/ram-comparison.png)
 
 ---
 
-## Características principales
-
-### Multi-idioma y experiencia unificada
-* **Soporte completo en Castellano, Euskera e Inglés:** interfaz, menús contextuales, correo, anuncios, tareas, citas, ajustes, bandeja del sistema y notificaciones nativas.
-* **Selector de idioma en el primer inicio** (pantalla de login) y cambio en vivo desde Ajustes.
-* **Guardado automático y control granular de notificaciones:** todos los cambios se guardan al instante y puedes activar o desactivar por separado avisos de **anuncios nuevos, tareas nuevas, recordatorios (< 24 h), correos y descargas**.
-* **Comprobación de contraseña al iniciar:** verifica la conexión con MiAulario al abrir la app y solicita la nueva contraseña automáticamente si la has cambiado.
-
-### Asignaturas, Archivos y MiSitio (API de MiAulario + WebDAV)
-* **Sincronización automática de asignaturas:** obtiene automáticamente tus asignaturas matriculadas del curso actual (`course_asig`) desde la API de MiAulario (`/direct/site.json?_limit=200`) con su nombre oficial (`shortDescription`) y `site_id` exacto, independientemente del idioma (**castellano, euskera o inglés**).
-* **Organización personalizada:** permite **reordenar** (Drag & Drop) y **ocultar/mostrar** asignaturas conservando tus preferencias entre sincronizaciones.
-* **Acceso directo en tiempo real:** conexión WebDAV con autenticación básica sin depender del navegador ni sufrir caducidades de sesión.
-* **Espacio personal MiSitio:** explora, sube archivos o carpetas, crea carpetas, renombra, elimina y descarga desde tu espacio personal en MiAulario.
-* **Visor integrado y apertura nativa:**
-  * Vista previa integrada para **PDF, imágenes (con zoom/pan), vídeo, audio y archivos de texto/código**.
-  * Apertura directa de documentos de **Microsoft Office** (`.docx`, `.xlsx`, `.pptx`, etc.) con la aplicación predeterminada del sistema, usando una caché temporal con límite automático de **500 MB** (elimina primero los archivos más antiguos).
-* **Descargas flexibles:** descarga individual de archivos o descarga recursiva de carpetas completas, además de búsqueda y ordenación por nombre, tipo, tamaño o fecha.
-
-### Anuncios, Tareas y Citas (API REST de Sakai)
-* **Anuncios de MiAulario:** consulta global y por asignatura (`/direct/announcement/user.json` y `/direct/announcement/site/{siteId}.json`), control de leídos/no leídos, adjuntos, resolución automática del nombre de asignatura y notificaciones en tiempo real.
-* **Tareas y entregas:** listado global y por asignatura (`/direct/assignment/my.json` y `/direct/assignment/site/{siteId}.json`) con filtros por estado (**Todas, Abiertas, Entregadas, Cerradas**), acceso directo a la entrega mediante `entityURL` en WebView autenticado (`JSESSIONID`) y **recordatorios automáticos cuando faltan menos de 24 horas** para cerrar una tarea sin entregar.
-* **Citas (Sign-up) por asignatura:** detección automática mediante `/direct/site/{siteId}/pages.json` (`sakai.signup`) para abrir directamente la página de citas autenticada dentro de las asignaturas que dispongan de ella.
-
-### Cliente de Correo Universitario (IMAP / SMTP)
-* **Implementación nativa en Rust:**
-  * **Recepción (IMAP):** `imap.unavarra.es:993` sobre SSL/TLS (`async-imap` + `tokio-rustls`).
-  * **Envío (SMTP):** `smtp.unavarra.es:587` sobre STARTTLS (`lettre`), con copia automática en la carpeta *Enviados*.
-  * Reutiliza automáticamente el usuario y contraseña de tu sesión de MiAulario.
-* **Detección automática de dominio:** asigna `@e.unavarra.es` para cuentas de estudiante (`apellido.123456`) y `@unavarra.es` para profesorado/personal.
-* **Gestión completa:** carpetas (Bandeja de entrada, Enviados, Borradores, Spam, Papelera y carpetas personalizadas con creación/renombrado/borrado), búsqueda, filtro de no leídos, selección múltiple, redactar con adjuntos, **firma automática**, responder, responder a todos, reenviar, destacar y eliminar.
-* **Lectura segura:** parseo MIME completo (`mail-parser`), renderizado HTML aislado sin ejecución de scripts, imágenes embebidas (`cid:`) y descarga de adjuntos.
-* **Caché local y avisos:** carpetas y mensajes cacheados en SQLite para carga instantánea, comprobación periódica en segundo plano (`Workmanager` en Android) y **notificaciones nativas del sistema**.
-
-### Seguridad, escritorio y actualizaciones
-* **Cifrado local:** credenciales cifradas con **AES-256-GCM** (con llavero nativo `keyring` en escritorio y clave privada en Android).
-* **TLS puro en Rust:** todas las conexiones HTTPS, IMAP y SMTP usan `rustls` (sin dependencias de OpenSSL del sistema).
-* **Auto-actualizador (escritorio y Android):** en escritorio descarga nuevas versiones de GitHub en segundo plano y las aplica al cerrar o reiniciar; en Android comprueba actualizaciones al abrir o reanudar la app y lanza la instalación del APK.
-* **Segundo plano y notificaciones nativas:** avisos clicables en Windows (WinRT), macOS, Linux y Android (`Workmanager`), con acceso directo en Android para desactivar restricciones de batería en segundo plano.
-* **Integración nativa:** tema automático claro/oscuro sincronizado con el sistema operativo, minimizado a la bandeja del sistema, arranque con el equipo (con opción de iniciar en segundo plano) e instancia única.
-
----
-
 ## Descarga e instalación
 
-Los instaladores y el APK se publican en la sección de [**Releases**](https://github.com/parroquio/recursos-upna/releases):
+Descarga la última versión para tu dispositivo desde la página de [**Releases**](https://github.com/parroquio/recursos-upna/releases):
 
-* **Android:** archivo `.apk` (`Recursos-UPNA_<version>_android.apk`). Activa «Instalar aplicaciones de orígenes desconocidos» la primera vez que lo instales.
-* **Windows:** instalador NSIS (`.exe`). *Al no estar firmado con certificado comercial, Windows SmartScreen puede mostrar un aviso la primera vez: pulsa «Más información» → «Ejecutar de todas formas».*
-* **macOS:** imagen de disco universal (`.dmg`, compatible con Apple Silicon e Intel). *Al no estar firmada ni notarizada con certificado de Apple Developer, la primera vez deberás ir a **Ajustes del Sistema → Privacidad y seguridad** y pulsar **Abrir igualmente**. Si macOS indica que la app «está dañada» (habitual en Apple Silicon), tras moverla a Aplicaciones ejecuta en Terminal:* `xattr -cr "/Applications/Recursos UPNA.app"`
-* **Linux:**
-  * Debian / Ubuntu / Mint: paquete `.deb`
-  * Fedora / RHEL / openSUSE: paquete `.rpm`
-  * Arch Linux / cualquier distribución: `.AppImage` (`chmod +x Recursos*.AppImage && ./Recursos*.AppImage`)
+### Android
+1. Descarga el archivo `.apk` (`Recursos-UPNA_<version>_android.apk`).
+2. Ábrelo en tu móvil para instalarlo. La primera vez tendrás que permitir **«Instalar aplicaciones de orígenes desconocidos»**.
+3. La propia app te avisará cuando haya actualizaciones disponibles.
+
+### Windows
+1. Descarga y ejecuta el instalador `.exe`.
+2. *Aviso de Windows SmartScreen:* al ser una app de código abierto sin certificado comercial, la primera vez Windows puede mostrar una pantalla azul de advertencia. Pulsa **«Más información» → «Ejecutar de todas formas»**.
+
+### macOS (Apple Silicon e Intel)
+1. Descarga la imagen universal `.dmg`, ábrela y arrastra **Recursos UPNA** a la carpeta **Aplicaciones**.
+2. *Primer inicio:* al no estar notarizada con certificado de Apple Developer, la primera vez deberás ir a **Ajustes del Sistema → Privacidad y seguridad** y pulsar **«Abrir igualmente»**.
+3. Si macOS muestra el mensaje de que la app *«está dañada»* (habitual en Mac con chip M1/M2/M3/M4), abre **Terminal** y ejecuta:
+   ```bash
+   xattr -cr "/Applications/Recursos UPNA.app"
+   ```
+
+### Linux
+* **Debian / Ubuntu / Linux Mint:** descarga e instala el paquete `.deb`.
+* **Fedora / RHEL / openSUSE:** descarga e instala el paquete `.rpm`.
+* **Arch Linux / cualquier otra distribución:** descarga el `.AppImage`, dale permisos de ejecución y ábrelo:
+  ```bash
+  chmod +x Recursos*.AppImage && ./Recursos*.AppImage
+  ```
+
+### Primer inicio
+Al abrir la aplicación por primera vez, elige tu idioma (**Castellano, Euskera o Inglés**) e inicia sesión con tu **usuario y contraseña de MiAulario**. Tus asignaturas y tu correo universitario se configurarán automáticamente. Si más adelante cambias tu contraseña de la UPNA, la app lo detectará al abrirse y te pedirá la nueva.
 
 ---
 
-## Desarrollo y compilación local
+<br>
 
-### Requisitos
-* [Rust](https://www.rust-lang.org/) (toolchain estable)
-* **Escritorio:** dependencias de sistema de [Tauri v2](https://v2.tauri.app/start/prerequisites/) (en Linux: `libwebkit2gtk-4.1-dev`, `libappindicator3-dev`, `librsvg2-dev`, `patchelf`).
-* **Android:** [Flutter](https://flutter.dev/), Android SDK + NDK, `cargo-ndk` y los targets `aarch64-linux-android` / `armv7-linux-androideabi`.
+---
 
-### Comandos útiles
+# Documentación técnica
 
-```bash
-# Tests del motor compartido y escritorio
-cd core && cargo test
-cd ../src-tauri && cargo test
+Esta sección describe en detalle la arquitectura, protocolos, esquema de base de datos, seguridad, stack y proceso de compilación del proyecto.
 
-# Compilar app de escritorio
-cd src-tauri && cargo build --release
+* [Arquitectura general](#arquitectura-general)
+* [Estructura del proyecto](#estructura-del-proyecto)
+* [Protocolos, APIs e integraciones](#protocolos-apis-e-integraciones)
+* [Persistencia local y caché (SQLite)](#persistencia-local-y-caché-sqlite)
+* [Seguridad y cifrado](#seguridad-y-cifrado)
+* [Integración de sistema, segundo plano y actualizaciones](#integración-de-sistema-segundo-plano-y-actualizaciones)
+* [Stack tecnológico](#stack-tecnológico)
+* [Desarrollo, tests y compilación local](#desarrollo-tests-y-compilación-local)
+* [CI/CD y Releases automáticas](#cicd-y-releases-automáticas)
+* [Aviso legal y licencia](#aviso-legal-y-licencia)
 
-# Compilar librerías Rust y APK de Android
-cd mobile/rust
-cargo ndk -t arm64-v8a -t armeabi-v7a -o ../android/app/src/main/jniLibs build --release
-cd ..
-flutter pub get
-flutter build apk --release
+---
+
+## Arquitectura general
+
+**Recursos UPNA** sigue una arquitectura de **núcleo compartido en Rust** (`core/`) consumido por dos clientes nativos distintos, eliminando la duplicación de lógica de red, cifrado y persistencia:
+
+```text
+┌───────────────────────────────────┐   ┌───────────────────────────────────┐
+│   Escritorio (Win / macOS / Linux)│   │           Móvil (Android)         │
+│   Frontend: HTML5/CSS3/JS vanilla │   │       Interfaz: Flutter (Dart)    │
+│   Runtime: Tauri v2 (sin Node.js) │   │   Puente: dart:ffi -> C-ABI (.so) │
+└─────────────────┬─────────────────┘   └─────────────────┬─────────────────┘
+                  │  dependencia Cargo directa            │  mobile/rust (cdylib)
+                  ▼                                       ▼
+┌───────────────────────────────────────────────────────────────────────────┐
+│                   Motor compartido en Rust (core/)                        │
+│  WebDAV · API REST Sakai · IMAP/SMTP + MIME · SQLite · AES-256-GCM · TLS  │
+└───────────────────────────────────────────────────────────────────────────┘
 ```
 
-### Releases automáticas (GitHub Actions)
-El workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) compila automáticamente los instaladores de **Windows (NSIS)**, **macOS (Universal)**, **Linux** y **Android (APK)** al publicar un tag `v*` y crea un borrador de Release en GitHub.
-
-Para firmar el APK de Android con tu keystore permanente en GitHub Actions, configura estos *Repository Secrets*: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` y `ANDROID_KEY_PASSWORD`.
+* **Sin Node.js ni bundlers en escritorio:** el frontend (`ui/`) es HTML5, CSS3 y JavaScript vanilla puro servido por Tauri v2 sobre el WebView nativo del sistema operativo.
+* **Puente FFI en Android:** el crate `mobile/rust` compila `core/` como librería dinámica C-ABI (`librecursos_upna_mobile.so`) para `arm64-v8a` y `armeabi-v7a`, invocada desde Dart mediante `dart:ffi`.
 
 ---
 
@@ -104,51 +104,195 @@ Para firmar el APK de Android con tu keystore permanente en GitHub Actions, conf
 ```text
 ├── .github/
 │   └── workflows/
-│       └── release.yml        # CI/CD multiplataforma (Windows, macOS, Linux y Android)
-├── core/                      # Motor Rust compartido entre escritorio y Android
-│   ├── src/
-│   │   ├── lib.rs             # Re-exportación de módulos
-│   │   ├── webdav.rs          # Cliente WebDAV (listado, auth check, vista previa, subida y descargas)
-│   │   ├── sites.rs           # Sincronización de asignaturas (course_asig) y Citas (pages.json)
-│   │   ├── announcements.rs   # Cliente REST de Anuncios y sesión JSESSIONID de Sakai
-│   │   ├── assignments.rs     # Cliente REST de Tareas, estado de entregas y enlaces entityURL
-│   │   ├── mail.rs            # Cliente IMAP (SSL) y SMTP (STARTTLS) + parser MIME
-│   │   ├── db.rs              # Persistencia SQLite (ajustes, asignaturas y caché offline)
-│   │   └── crypto.rs          # Cifrado AES-256-GCM (keyring en escritorio / clave privada en Android)
-│   └── schema.sql             # Esquema SQLite
-├── ui/                        # Frontend de escritorio (HTML, CSS, JS vanilla + i18n ES/EU/EN)
-│   ├── assets/                # Logotipos claro/oscuro
+│       └── release.yml          # CI/CD multiplataforma (Windows, macOS, Linux y Android)
+├── assets/                      # Recursos gráficos de documentación (comparativa de RAM)
+├── core/                        # Motor Rust compartido (recursos-upna-core)
+│   ├── Cargo.toml
+│   ├── schema.sql               # Esquema SQLite completo (tablas e índices)
+│   └── src/
+│       ├── lib.rs               # Re-exportación de módulos públicos
+│       ├── webdav.rs            # Cliente WebDAV (PROPFIND, GET, PUT, MKCOL, MOVE, DELETE)
+│       ├── sites.rs             # Sincronización de asignaturas (course_asig) y Citas (pages.json)
+│       ├── announcements.rs     # Cliente REST de Anuncios y gestión de sesión JSESSIONID
+│       ├── assignments.rs       # Cliente REST de Tareas, estado de entregas y entityURL
+│       ├── mail.rs              # Cliente IMAP (SSL) + SMTP (STARTTLS) y parseo MIME
+│       ├── db.rs                # Capa de persistencia SQLite y caché offline
+│       └── crypto.rs            # Cifrado AES-256-GCM (keyring en escritorio / clave en Android)
+├── ui/                          # Frontend de escritorio (sin Node.js)
+│   ├── assets/                  # Logotipos claro/oscuro
 │   ├── index.html
 │   ├── styles.css
-│   ├── i18n.js
-│   └── app.js
-├── src-tauri/                 # App de escritorio (Tauri v2, bandeja, notificaciones y auto-updater)
-└── mobile/                    # App Android (Flutter + puente FFI a Rust)
-    ├── rust/                  # Crate cdylib C-ABI (librecursos_upna_mobile.so)
-    ├── lib/                   # Interfaz Flutter (Asignaturas, MiSitio, Anuncios, Tareas, Correo, Ajustes)
-    └── android/               # Proyecto Gradle Android
+│   ├── i18n.js                  # Traducciones ES / EU / EN
+│   └── app.js                   # Lógica de interfaz e invocación de comandos Tauri
+├── src-tauri/                   # Aplicación de escritorio (Tauri v2)
+│   ├── Cargo.toml
+│   └── src/
+│       ├── main.rs              # Punto de entrada binario
+│       ├── lib.rs               # Comandos Tauri, bandeja del sistema, notificaciones y estado
+│       └── updater.rs           # Auto-actualizador contra GitHub Releases
+└── mobile/                      # Aplicación Android (Flutter + Rust FFI)
+    ├── pubspec.yaml
+    ├── rust/
+    │   └── src/lib.rs           # Bindings C-ABI (librecursos_upna_mobile.so)
+    ├── lib/
+    │   ├── main.dart
+    │   ├── i18n/                # Traducciones ES / EU / EN
+    │   ├── models/              # Modelos de datos Dart
+    │   ├── screens/             # Pantallas (Asignaturas, MiSitio, Anuncios, Tareas, Correo, Ajustes)
+    │   ├── services/            # Puente FFI, notificaciones, Workmanager y actualizador APK
+    │   └── state/               # Gestión de estado
+    └── android/                 # Proyecto Gradle Android
 ```
+
+---
+
+## Protocolos, APIs e integraciones
+
+### 1. API REST de Sakai (MiAulario)
+* **Sesión y verificación de credenciales:** al iniciar la app se comprueba la autenticación contra MiAulario para detectar cambios de contraseña y solicitar re-autenticación automáticamente. Las vistas que requieren navegación directa (entregas de tareas o citas) reutilizan una sesión autenticada mediante cookie `JSESSIONID` en un WebView integrado.
+* **Asignaturas (`sites.rs`):**
+  * Endpoint: `/direct/site.json?_limit=200`.
+  * Filtra las asignaturas matriculadas del curso actual (`course_asig`) extrayendo su nombre oficial (`shortDescription`) y `site_id` exacto (por ejemplo `2026_0_240106_1`), independientemente del idioma de impartición (castellano, euskera o inglés).
+  * Conserva el orden personalizado del usuario (`sort_order`, Drag & Drop) y el estado de visibilidad (`is_hidden`) entre sincronizaciones.
+* **Anuncios (`announcements.rs`):**
+  * Endpoints: `/direct/announcement/user.json` (global) y `/direct/announcement/site/{siteId}.json` (por asignatura).
+  * Control local de leídos/no leídos, descarga de adjuntos y resolución automática del nombre de la asignatura a partir del `site_id`.
+* **Tareas y entregas (`assignments.rs`):**
+  * Endpoints: `/direct/assignment/my.json` (global) y `/direct/assignment/site/{siteId}.json` (por asignatura).
+  * Filtrado por estado (**Todas, Abiertas, Entregadas, Cerradas**), acceso directo al formulario de entrega vía `entityURL` en WebView autenticado (`JSESSIONID`) y disparo de recordatorios automáticos cuando restan **< 24 horas** para el cierre de una tarea sin entregar (`due_soon_notified`).
+* **Citas / Sign-up (`sites.rs`):**
+  * Endpoint: `/direct/site/{siteId}/pages.json`.
+  * Detecta la herramienta `sakai.signup` para habilitar el acceso autenticado a la página de citas en las asignaturas que dispongan de ella.
+
+### 2. WebDAV (Recursos de asignaturas y MiSitio)
+* **Conexión directa (`webdav.rs`):** autenticación HTTP Basic sobre HTTPS (`reqwest` + `rustls`), sin depender de cookies ni caducidades de sesión de navegador, con parseo XML de respuestas `PROPFIND` mediante `quick-xml`.
+* **Operaciones soportadas:**
+  * Listado recursivo y no recursivo, búsqueda local y ordenación por nombre, tipo, tamaño o fecha.
+  * Descarga individual de archivos y descarga recursiva de carpetas completas.
+  * Gestión completa en **MiSitio**: subida de archivos y carpetas, creación de directorios (`MKCOL`), renombrado (`MOVE`) y eliminación (`DELETE`).
+* **Visor integrado y caché de apertura nativa:**
+  * Previsualización integrada para **PDF, imágenes (con zoom y pan), vídeo, audio y archivos de texto/código**.
+  * Apertura de documentos de **Microsoft Office** (`.docx`, `.xlsx`, `.pptx`, etc.) con la aplicación predeterminada del sistema operativo a través de una caché temporal con límite automático de **500 MB** (política de desalojo por antigüedad).
+
+### 3. Correo Universitario (IMAP / SMTP)
+* **Recepción (IMAP):** `imap.unavarra.es:993` sobre SSL/TLS implícito (`async-imap` + `tokio-rustls`).
+* **Envío (SMTP):** `smtp.unavarra.es:587` sobre STARTTLS (`lettre`), anexando automáticamente copia del mensaje enviado en la carpeta *Enviados*.
+* **Detección automática de dominio:** reutiliza las credenciales de MiAulario y resuelve automáticamente `@e.unavarra.es` para cuentas de estudiante (`apellido.123456`) y `@unavarra.es` para profesorado/personal.
+* **Parseo y seguridad de lectura:** decodificación MIME completa con `mail-parser`, renderizado HTML aislado sin ejecución de scripts, resolución de imágenes embebidas (`cid:`) y descarga de adjuntos.
+* **Funcionalidades de cliente:** gestión de carpetas del sistema (Bandeja de entrada, Enviados, Borradores, Spam, Papelera) y carpetas personalizadas (crear, renombrar, borrar), búsqueda, filtro de no leídos, selección múltiple, redacción con adjuntos, firma automática configurable, responder, responder a todos, reenviar, destacar (`\Flagged`) y eliminar.
+
+---
+
+## Persistencia local y caché (SQLite)
+
+Toda la configuración, metadatos y caché offline se almacenan en una base de datos **SQLite** embebida (`rusqlite` con feature `bundled`, `PRAGMA foreign_keys = ON`) definida en [`core/schema.sql`](core/schema.sql):
+
+| Tabla | Propósito |
+| :--- | :--- |
+| `user_config` | Fila única (`id = 1`) con credenciales cifradas, año académico, idioma (`ui_language`), tema, preferencias de arranque/bandeja, banderas granulares de notificaciones (`notif_downloads`, `notif_mail`, `notif_announcements`, `notif_assignments`, `notif_due_soon`), carpeta de descargas y firma de correo. |
+| `languages` | Catálogo de códigos de idioma de asignaturas. |
+| `subjects` | Asignaturas sincronizadas desde Sakai (`site_id`, `code`, `name`, `degree`, `year_level`, `sort_order`, `is_hidden`, `is_enrolled`). |
+| `mail_accounts` | Parámetros de conexión IMAP/SMTP y credenciales cifradas. |
+| `mail_folders` | Caché de carpetas IMAP con delimitador, atributos y contadores total/no leídos. |
+| `mail_messages` | Caché local de cabeceras, cuerpo (`body_text` / `body_html`), estado (`is_seen`, `is_flagged`) y metadatos de adjuntos (`attachments_json`), indexado por `(folder, date_ts DESC, uid DESC)`. |
+| `announcements` | Caché de anuncios de MiAulario con estado de lectura (`is_read`) y adjuntos, indexado por fecha y por `site_id`. |
+| `assignments` | Caché de tareas con fechas (`open_time_ms`, `due_time_ms`, `close_time_ms`), estado de entrega, calificación, `web_url` y banderas de notificación (`is_seen`, `due_soon_notified`). |
+
+Todos los cambios de preferencias se persisten de forma inmediata (guardado automático).
+
+---
+
+## Seguridad y cifrado
+
+* **Cifrado en reposo (AES-256-GCM):** las contraseñas nunca se almacenan en texto claro en SQLite; se cifran en `core/src/crypto.rs` con `aes-gcm` y nonces aleatorios (`rand`).
+  * **Escritorio:** la clave maestra se guarda en el llavero nativo del sistema operativo mediante `keyring` (*Windows Credential Manager*, *macOS Keychain* y *Secret Service* en Linux).
+  * **Android:** clave privada almacenada en el almacenamiento privado de la aplicación.
+* **TLS puro en Rust (`rustls`):** todas las conexiones HTTPS, IMAP y SMTP utilizan `rustls` + `webpki-roots` (anillo criptográfico `ring`), eliminando por completo la dependencia de OpenSSL del sistema y garantizando un comportamiento uniforme en Windows, macOS, Linux y Android.
+* **Aislamiento de correo HTML:** los correos HTML se renderizan de forma aislada sin ejecución de JavaScript.
+
+---
+
+## Integración de sistema, segundo plano y actualizaciones
+
+### Escritorio (Tauri v2)
+* **Ciclo de vida e instancia única:** `tauri-plugin-single-instance` evita múltiples instancias simultáneas; soporte para minimizado a la bandeja del sistema (`tray-icon`) y arranque automático con el SO (`tauri-plugin-autostart`) con opción de iniciar minimizado en segundo plano.
+* **Notificaciones nativas clicables:** implementadas con APIs nativas WinRT (`windows` crate: `UI_Notifications` / `Data_Xml_Dom`) en Windows y `notify-rust` en macOS y Linux.
+* **Tema automático:** sincronización con el modo claro/oscuro del sistema operativo o selección manual.
+* **Auto-actualizador (`src-tauri/src/updater.rs`):** consulta GitHub Releases, descarga nuevas versiones en segundo plano y aplica la actualización al cerrar o reiniciar la aplicación.
+
+### Móvil (Android / Flutter)
+* **Sincronización en segundo plano:** ejecución periódica mediante `workmanager` con acceso directo a los ajustes del sistema para desactivar optimizaciones de batería restrictivas.
+* **Notificaciones nativas:** avisos locales mediante `flutter_local_notifications` con control granular por categoría.
+* **Auto-actualizador APK:** comprueba nuevas releases en GitHub al abrir o reanudar la app y lanza la instalación del APK descargado (`open_filex`).
+
+### Internacionalización (i18n)
+* Traducción completa en **Castellano (`es`), Euskera (`eu`) e Inglés (`en`)** para interfaz, menús contextuales, correo, anuncios, tareas, citas, ajustes, bandeja del sistema y notificaciones, con selector en la pantalla de login y cambio en caliente desde Ajustes.
 
 ---
 
 ## Stack tecnológico
 
-* **Motor compartido:** Rust (`reqwest`, `async-imap`, `tokio-rustls`, `rustls`, `lettre`, `mail-parser`, `rusqlite`, `aes-gcm`)
-* **Escritorio:** Tauri v2, HTML5, CSS3, JavaScript vanilla, `keyring`
-* **Móvil (Android):** Flutter (Dart), `dart:ffi`, `webview_flutter`, `workmanager`, `flutter_local_notifications`
+| Capa | Tecnologías y librerías principales |
+| :--- | :--- |
+| **Motor compartido (`core/`)** | Rust (edition 2021), `tokio`, `reqwest` (`rustls-tls`), `quick-xml`, `async-imap`, `tokio-rustls`, `rustls`, `webpki-roots`, `lettre`, `mail-parser`, `rusqlite` (`bundled`), `aes-gcm`, `serde`, `chrono`, `mime_guess`, `percent-encoding` |
+| **Escritorio (`src-tauri/` + `ui/`)** | Tauri v2 (`tray-icon`, `autostart`, `notification`, `opener`, `dialog`, `single-instance`), `keyring`, `windows` (WinRT en Windows), `notify-rust` (macOS/Linux), HTML5, CSS3, JavaScript vanilla |
+| **Móvil (`mobile/`)** | Flutter (Dart >= 3.4), `dart:ffi`, `ffi`, `webview_flutter`, `workmanager`, `flutter_local_notifications`, `path_provider`, `shared_preferences`, `open_filex`, `file_picker`, `url_launcher`, `http`, `intl` |
 
 ---
 
-## Aviso legal y descargo de responsabilidad
+## Desarrollo, tests y compilación local
 
+### Requisitos previos
+* [Rust](https://www.rust-lang.org/) (toolchain estable).
+* **Escritorio:** requisitos de sistema de [Tauri v2](https://v2.tauri.app/start/prerequisites/). En Linux (Debian/Ubuntu):
+  ```bash
+  sudo apt install libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+  ```
+* **Android:** [Flutter](https://flutter.dev/), Android SDK + NDK, [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk) y los targets de Rust:
+  ```bash
+  rustup target add aarch64-linux-android armv7-linux-androideabi
+  ```
+
+### Tests y compilación
+
+```bash
+# 1. Ejecutar tests del motor compartido y del cliente de escritorio
+cd core && cargo test
+cd ../src-tauri && cargo test
+
+# 2. Compilar aplicación de escritorio en modo release
+cd src-tauri && cargo build --release
+
+# 3. Compilar librerías nativas Rust (.so) y APK de Android
+cd mobile/rust
+cargo ndk -t arm64-v8a -t armeabi-v7a -o ../android/app/src/main/jniLibs build --release
+cd ..
+flutter pub get
+flutter build apk --release
+```
+
+---
+
+## CI/CD y Releases automáticas
+
+El workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) se dispara automáticamente al publicar un tag con formato `v*` (por ejemplo `v4.2.2`), compila en paralelo los artefactos para **Windows (NSIS `.exe`)**, **macOS (Universal `.dmg`)**, **Linux (`.deb`, `.rpm`, `.AppImage`)** y **Android (`.apk`)**, y genera un borrador de Release en GitHub.
+
+Para firmar el APK de Android con un keystore permanente en GitHub Actions, define los siguientes *Repository Secrets*:
+* `ANDROID_KEYSTORE_BASE64`
+* `ANDROID_KEYSTORE_PASSWORD`
+* `ANDROID_KEY_ALIAS`
+* `ANDROID_KEY_PASSWORD`
+
+---
+
+## Aviso legal y licencia
+
+### Descargo de responsabilidad
 **Recursos UPNA** es una aplicación **no oficial**, desarrollada de forma independiente **por y para estudiantes**.
 
-* **Sin vinculación institucional:** Este proyecto no está afiliado, patrocinado, respaldado ni mantenido por la **Universidad Pública de Navarra (UPNA)**.
-* **Soporte y mantenimiento:** El desarrollo, mantenimiento, actualizaciones y soporte técnico de la aplicación dependen exclusivamente de su comunidad y autores en este repositorio, **en ningún caso de la UPNA** ni de sus servicios informáticos.
-* **Uso de marcas:** Cualquier mención a *UPNA*, *MiAulario*, *MiSitio* o nombres de titulaciones y asignaturas tiene carácter meramente descriptivo e informativo para facilitar el acceso a los recursos académicos por parte del alumnado.
+* **Sin vinculación institucional:** este proyecto no está afiliado, patrocinado, respaldado ni mantenido por la **Universidad Pública de Navarra (UPNA)**.
+* **Soporte y mantenimiento:** el desarrollo, mantenimiento, actualizaciones y soporte técnico dependen exclusivamente de su comunidad y autores en este repositorio, **en ningún caso de la UPNA** ni de sus servicios informáticos.
+* **Uso de marcas:** cualquier mención a *UPNA*, *MiAulario*, *MiSitio* o nombres de titulaciones y asignaturas tiene carácter meramente descriptivo e informativo para facilitar el acceso a los recursos académicos por parte del alumnado.
 
----
-
-## Licencia
-
+### Licencia
 Este proyecto se distribuye bajo la licencia **GNU General Public License v3.0 (GPLv3)**. Consulta el archivo [`LICENSE`](LICENSE) para más detalles.
