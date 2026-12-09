@@ -203,6 +203,7 @@ jobs:
       - name: Generate release notes with download table
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.create-release.outputs.tag }}
         run: |
           ASSETS_JSON=$(gh release view "$TAG" --json assets)
