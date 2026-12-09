@@ -2810,12 +2810,57 @@ fn assignments_mark_seen(state: State<'_, AppState>, id: String) -> Result<(), S
     state.db.mark_assignment_seen(&id)
 }
 
+const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
+(function() {
+  if (!location.hostname.includes('miaulario.unavarra.es')) return;
+  if (!location.pathname.includes('/portal/')) return;
+  function applyCleanSakai() {
+    if (!document.getElementById('recursos-upna-clean-sakai')) {
+      var st = document.createElement('style');
+      st.id = 'recursos-upna-clean-sakai';
+      st.textContent = [
+        '#mastHead, .Mrphs-topHeader, .Mrphs-mainHeader, .Mrphs-headerLogo,',
+        '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy,',
+        '#toolMenuWrap, #toolMenu, .Mrphs-toolsNav__menuitem, .Mrphs-skipNav, #skipNav,',
+        '.Mrphs-portalFooter, #footer, .Mrphs-footer, #portalChat, .Mrphs-portalChat,',
+        '.Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
+        '  display: none !important;',
+        '}',
+        '#pageBody, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent {',
+        '  margin: 0 !important;',
+        '  padding: 6px 10px !important;',
+        '  max-width: 100% !important;',
+        '  width: 100% !important;',
+        '}',
+        '.portletBody { padding: 8px 10px !important; }'
+      ].join('\n');
+      (document.head || document.documentElement).appendChild(st);
+    }
+    var target = document.getElementById('clonableUpload')
+      || document.getElementById('attachmentspanel')
+      || document.getElementById('addSubmissionForm');
+    if (target && window.scrollY < 40) {
+      var panel = target.closest('.highlightPanel') || target;
+      setTimeout(function() {
+        try { panel.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+      }, 150);
+    }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', applyCleanSakai);
+  } else {
+    applyCleanSakai();
+  }
+})();
+"#;
+
 fn open_sakai_portal_window(
     app: &AppHandle,
     label: &str,
     win_title: &str,
     target_url: &str,
     cookie_header: &str,
+    init_script: Option<&str>,
 ) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -2829,16 +2874,20 @@ fn open_sakai_portal_window(
             let blank_url: tauri::Url = "about:blank"
                 .parse()
                 .map_err(|e| format!("URL inválida: {e}"))?;
-            tauri::WebviewWindowBuilder::new(
+            let mut builder = tauri::WebviewWindowBuilder::new(
                 app,
                 label,
                 tauri::WebviewUrl::External(blank_url),
             )
             .title(win_title)
             .inner_size(1120.0, 780.0)
-            .center()
-            .build()
-            .map_err(|e| format!("Error abriendo ventana de MiAulario: {e}"))?
+            .center();
+            if let Some(js) = init_script {
+                builder = builder.initialization_script(js);
+            }
+            builder
+                .build()
+                .map_err(|e| format!("Error abriendo ventana de MiAulario: {e}"))?
         };
 
         let target_clone = target_url.to_string();
@@ -2890,16 +2939,20 @@ fn open_sakai_portal_window(
             let _ = existing.unminimize();
             existing
         } else {
-            tauri::WebviewWindowBuilder::new(
+            let mut builder = tauri::WebviewWindowBuilder::new(
                 app,
                 label,
                 tauri::WebviewUrl::External(parsed),
             )
             .title(win_title)
             .inner_size(1120.0, 780.0)
-            .center()
-            .build()
-            .map_err(|e| format!("Error abriendo ventana de MiAulario: {e}"))?
+            .center();
+            if let Some(js) = init_script {
+                builder = builder.initialization_script(js);
+            }
+            builder
+                .build()
+                .map_err(|e| format!("Error abriendo ventana de MiAulario: {e}"))?
         };
         let _ = win.set_focus();
         Ok(())
@@ -2931,7 +2984,14 @@ async fn open_assignment_portal(
         format!("MiAulario — {}", title.trim())
     };
 
-    open_sakai_portal_window(&app, "assignment-submit", &win_title, &target_url, &cookie_header)
+    open_sakai_portal_window(
+        &app,
+        "assignment-submit",
+        &win_title,
+        &target_url,
+        &cookie_header,
+        Some(SAKAI_CLEAN_ASSIGNMENT_JS),
+    )
 }
 
 #[tauri::command]
@@ -2962,7 +3022,7 @@ async fn open_citas_portal(
     } else {
         format!("MiAulario — Citas ({})", title.trim())
     };
-    open_sakai_portal_window(&app, "citas-portal", &win_title, &target_url, &cookie_header)
+    open_sakai_portal_window(&app, "citas-portal", &win_title, &target_url, &cookie_header, None)
 }
 
 #[tauri::command]

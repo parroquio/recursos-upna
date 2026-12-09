@@ -533,6 +533,43 @@ class AssignmentPortalWebViewScreen extends StatefulWidget {
 }
 
 class _AssignmentPortalWebViewScreenState extends State<AssignmentPortalWebViewScreen> {
+  static const String _kCleanSakaiAssignmentJs = r'''
+(function() {
+  if (!location.hostname.includes('miaulario.unavarra.es')) return;
+  if (!location.pathname.includes('/portal/')) return;
+  if (!document.getElementById('recursos-upna-clean-sakai')) {
+    var st = document.createElement('style');
+    st.id = 'recursos-upna-clean-sakai';
+    st.textContent = [
+      '#mastHead, .Mrphs-topHeader, .Mrphs-mainHeader, .Mrphs-headerLogo,',
+      '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy,',
+      '#toolMenuWrap, #toolMenu, .Mrphs-toolsNav__menuitem, .Mrphs-skipNav, #skipNav,',
+      '.Mrphs-portalFooter, #footer, .Mrphs-footer, #portalChat, .Mrphs-portalChat,',
+      '.Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
+      '  display: none !important;',
+      '}',
+      '#pageBody, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent {',
+      '  margin: 0 !important;',
+      '  padding: 6px 10px !important;',
+      '  max-width: 100% !important;',
+      '  width: 100% !important;',
+      '}',
+      '.portletBody { padding: 8px 10px !important; }'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(st);
+  }
+  var target = document.getElementById('clonableUpload')
+    || document.getElementById('attachmentspanel')
+    || document.getElementById('addSubmissionForm');
+  if (target && window.scrollY < 40) {
+    var panel = target.closest('.highlightPanel') || target;
+    setTimeout(function() {
+      try { panel.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+    }, 150);
+  }
+})();
+''';
+
   WebViewController? _ctrl;
   bool _loading = true;
 
@@ -560,11 +597,15 @@ class _AssignmentPortalWebViewScreenState extends State<AssignmentPortalWebViewS
       );
     }
 
-    final ctrl = WebViewController()
+    late final WebViewController ctrl;
+    ctrl = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
-          onPageFinished: (_) {
+          onPageFinished: (_) async {
+            try {
+              await ctrl.runJavaScript(_kCleanSakaiAssignmentJs);
+            } catch (_) {}
             if (mounted) setState(() => _loading = false);
           },
         ),
