@@ -59,7 +59,7 @@ Los instaladores y el APK se publican en la sección de [**Releases**](https://g
 
 * **Android:** archivo `.apk` (`Recursos-UPNA_<version>_android.apk`). Activa «Instalar aplicaciones de orígenes desconocidos» la primera vez que lo instales.
 * **Windows:** instalador NSIS (`.exe`). *Al no estar firmado con certificado comercial, Windows SmartScreen puede mostrar un aviso la primera vez: pulsa «Más información» → «Ejecutar de todas formas».*
-* **macOS:** imagen de disco universal (`.dmg`, compatible con Apple Silicon e Intel).
+* **macOS:** imagen de disco universal (`.dmg`, compatible con Apple Silicon e Intel). *Al no estar firmada ni notarizada con certificado de Apple Developer, la primera vez deberás ir a **Ajustes del Sistema → Privacidad y seguridad** y pulsar **Abrir igualmente**. Si macOS indica que la app «está dañada» (habitual en Apple Silicon), tras moverla a Aplicaciones ejecuta en Terminal:* `xattr -cr "/Applications/Recursos UPNA.app"`
 * **Linux:**
   * Debian / Ubuntu / Mint: paquete `.deb`
   * Fedora / RHEL / openSUSE: paquete `.rpm`
