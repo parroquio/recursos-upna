@@ -526,7 +526,16 @@
               </div>
               <div id="assignment-attachments-bar" class="mail-attachments-bar hidden"></div>
             </header>
+            <div class="assignment-detail-tabs" id="assignment-detail-tabs">
+              <button type="button" class="assignment-tab-btn active" data-tab="instructions" data-i18n="assignments.tabInstructions">Enunciado y comentarios</button>
+              <button type="button" class="assignment-tab-btn" data-tab="submit" data-i18n="assignments.tabSubmit">Entrega y adjuntos</button>
+            </div>
             <div id="assignment-body-container" class="mail-body-container"></div>
+            <div id="assignment-submit-host" class="assignment-submit-host hidden">
+              <div id="assignment-submit-loading" class="assignment-submit-loading">
+                <span class="muted" data-i18n="assignments.loadingSubmit">Cargando panel de entrega de MiAulario...</span>
+              </div>
+            </div>
           </div>
         </section>
       </div>

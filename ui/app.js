@@ -95,6 +95,9 @@ function openModalAnimated(modal) {
     modalCloseTimers.delete(modal);
   }
   modal.classList.remove("closing", "hidden");
+  if (typeof hideEmbeddedAssignmentPortal === "function") {
+    hideEmbeddedAssignmentPortal();
+  }
 }
 
 function closeModalAnimated(modal, onClosed) {
@@ -118,6 +121,7 @@ function closeModalAnimated(modal, onClosed) {
     modal.classList.remove("closing");
     modal.classList.add("hidden");
     if (onClosed) onClosed();
+    if (typeof syncEmbeddedAssignmentBounds === "function") syncEmbeddedAssignmentBounds();
     return;
   }
   modal.classList.add("closing");
@@ -126,6 +130,7 @@ function closeModalAnimated(modal, onClosed) {
     modal.classList.add("hidden");
     modal.classList.remove("closing");
     if (onClosed) onClosed();
+    if (typeof syncEmbeddedAssignmentBounds === "function") syncEmbeddedAssignmentBounds();
   }, 170);
   modalCloseTimers.set(modal, { timer, onClosed });
 }
@@ -1493,6 +1498,11 @@ function switchView(viewName, { recordHistory = true } = {}) {
   }
   if (viewName === "assignments") {
     initAssignmentsView();
+    if (typeof syncEmbeddedAssignmentBounds === "function") {
+      requestAnimationFrame(() => syncEmbeddedAssignmentBounds());
+    }
+  } else if (typeof hideEmbeddedAssignmentPortal === "function") {
+    hideEmbeddedAssignmentPortal();
   }
 }
 
@@ -2877,24 +2887,20 @@ async function saveSubjectsEditModal() {
       .forEach((p) => p.classList.toggle("active", p === btn));
     renderAssignmentsList();
   });
-  $("btn-assignment-open-portal")?.addEventListener("click", async () => {
-    const item = state.assignments.activeItem;
-    if (!item) return;
-    const btn = $("btn-assignment-open-portal");
-    btn.disabled = true;
-    try {
-      await invoke("open_assignment_portal", {
-        siteId: item.site_id || "",
-        assignmentId: item.id || "",
-        fallbackUrl: item.web_url || "",
-        title: item.title || "",
-      });
-    } catch (err) {
-      showToast(String(err), "error");
-    } finally {
-      btn.disabled = false;
-    }
+  $("assignment-detail-tabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".assignment-tab-btn[data-tab]");
+    if (!btn) return;
+    setAssignmentDetailTab(btn.dataset.tab || "instructions");
   });
+  $("btn-assignment-open-portal")?.addEventListener("click", () => {
+    if (!state.assignments.activeItem) return;
+    setAssignmentDetailTab("submit");
+  });
+  if ($("assignment-submit-host") && typeof ResizeObserver !== "undefined") {
+    const ro = new ResizeObserver(() => syncEmbeddedAssignmentBounds());
+    ro.observe($("assignment-submit-host"));
+  }
+  window.addEventListener("resize", () => syncEmbeddedAssignmentBounds());
   $("btn-announcements-refresh")?.addEventListener("click", () => loadAnnouncements(true));
   $("btn-announcements-mark-all")?.addEventListener("click", async () => {
     try {
@@ -4402,6 +4408,7 @@ async function openAssignmentsForSubject(subject) {
     } else {
       $("assignment-reader-content").classList.add("hidden");
       $("assignment-reader-empty").classList.remove("hidden");
+      hideEmbeddedAssignmentPortal();
     }
   } catch (err) {
     showToast(t("assignments.loadError", { err: String(err) }), "error");
@@ -4483,8 +4490,12 @@ function renderAssignmentsList() {
 
 function openAssignmentDetail(item) {
   if (!item) return;
+  if (state.assignments.activeId !== item.id) {
+    state.assignments.loadedPortalId = null;
+  }
   state.assignments.activeId = item.id;
   state.assignments.activeItem = item;
+  setAssignmentDetailTab("instructions");
   if (!item.is_seen) {
     item.is_seen = true;
     invoke("assignments_mark_seen", { id: item.id }).catch(() => {});
@@ -4556,6 +4567,109 @@ function openAssignmentDetail(item) {
     img { max-width: 100%; height: auto; }
   </style></head><body>${item.instructions_html || ""}</body></html>`;
   bodyContainer.appendChild(iframe);
+}
+
+function hideEmbeddedAssignmentPortal() {
+  invoke("hide_embedded_assignment_portal").catch(() => {});
+}
+
+function hasAnyOpenModal() {
+  return Boolean(document.querySelector(".modal-backdrop:not(.hidden), .modal-overlay:not(.hidden)"));
+}
+
+function syncEmbeddedAssignmentBounds() {
+  const host = $("assignment-submit-host");
+  const shouldShow =
+    state.activeView === "assignments" &&
+    state.assignments.activeTab === "submit" &&
+    Boolean(state.assignments.activeItem) &&
+    !hasAnyOpenModal() &&
+    host &&
+    !host.classList.contains("hidden");
+
+  if (!shouldShow) {
+    hideEmbeddedAssignmentPortal();
+    return;
+  }
+  const rect = host.getBoundingClientRect();
+  if (rect.width < 20 || rect.height < 20) {
+    hideEmbeddedAssignmentPortal();
+    return;
+  }
+  invoke("update_embedded_assignment_bounds", {
+    x: rect.left,
+    y: rect.top,
+    width: rect.width,
+    height: rect.height,
+    visible: true,
+  }).catch(() => {});
+}
+
+async function setAssignmentDetailTab(tabName) {
+  const normalized = tabName === "submit" ? "submit" : "instructions";
+  state.assignments.activeTab = normalized;
+
+  const tabsEl = $("assignment-detail-tabs");
+  if (tabsEl) {
+    tabsEl.querySelectorAll(".assignment-tab-btn[data-tab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === normalized);
+    });
+  }
+
+  const bodyEl = $("assignment-body-container");
+  const hostEl = $("assignment-submit-host");
+  const loadingEl = $("assignment-submit-loading");
+
+  if (normalized === "instructions") {
+    bodyEl?.classList.remove("hidden");
+    hostEl?.classList.add("hidden");
+    hideEmbeddedAssignmentPortal();
+    return;
+  }
+
+  const item = state.assignments.activeItem;
+  if (!item) return;
+
+  bodyEl?.classList.add("hidden");
+  hostEl?.classList.remove("hidden");
+
+  if (state.assignments.loadedPortalId === item.id) {
+    loadingEl?.classList.add("hidden");
+    requestAnimationFrame(() => syncEmbeddedAssignmentBounds());
+    return;
+  }
+
+  loadingEl?.classList.remove("hidden");
+  hideEmbeddedAssignmentPortal();
+
+  const targetId = item.id;
+  requestAnimationFrame(async () => {
+    if (state.assignments.activeTab !== "submit" || state.assignments.activeId !== targetId) {
+      return;
+    }
+    const rect = hostEl.getBoundingClientRect();
+    try {
+      await invoke("open_embedded_assignment_portal", {
+        siteId: item.site_id || "",
+        assignmentId: item.id || "",
+        fallbackUrl: item.web_url || "",
+        x: Math.max(0, rect.left),
+        y: Math.max(0, rect.top),
+        width: Math.max(100, rect.width),
+        height: Math.max(100, rect.height),
+      });
+      if (state.assignments.activeId === targetId) {
+        state.assignments.loadedPortalId = targetId;
+        loadingEl?.classList.add("hidden");
+        syncEmbeddedAssignmentBounds();
+      } else {
+        hideEmbeddedAssignmentPortal();
+      }
+    } catch (err) {
+      showToast(String(err), "error");
+      setAssignmentDetailTab("instructions");
+    }
+  });
 }
 
 function initMailSyncListener() {

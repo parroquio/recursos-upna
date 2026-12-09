@@ -356,9 +356,73 @@ class AssignmentDetailScreen extends StatefulWidget {
   State<AssignmentDetailScreen> createState() => _AssignmentDetailScreenState();
 }
 
-class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
+class _AssignmentDetailScreenState extends State<AssignmentDetailScreen>
+    with SingleTickerProviderStateMixin {
+  static const String _kCleanSakaiAssignmentJs = r'''
+(function() {
+  if (!location.hostname.includes('miaulario.unavarra.es')) return;
+  if (!location.pathname.includes('/portal/')) return;
+  if (!document.getElementById('recursos-upna-clean-sakai')) {
+    var st = document.createElement('style');
+    st.id = 'recursos-upna-clean-sakai';
+    st.textContent = [
+      '#mastHead, .Mrphs-topHeader, .Mrphs-mainHeader, .Mrphs-headerLogo,',
+      '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy,',
+      '#toolMenuWrap, #toolMenu, .Mrphs-toolsNav__menuitem, .Mrphs-skipNav, #skipNav,',
+      '.Mrphs-portalFooter, #footer, .Mrphs-footer, #portalChat, .Mrphs-portalChat,',
+      '.Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
+      '  display: none !important;',
+      '}',
+      '#pageBody, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent {',
+      '  margin: 0 !important;',
+      '  padding: 6px 10px !important;',
+      '  max-width: 100% !important;',
+      '  width: 100% !important;',
+      '}',
+      '.portletBody { padding: 8px 10px !important; }'
+    ].join('\n');
+    (document.head || document.documentElement).appendChild(st);
+  }
+  var target = document.getElementById('clonableUpload')
+    || document.getElementById('attachmentspanel')
+    || document.getElementById('addSubmissionForm');
+  if (target && window.scrollY < 40) {
+    var panel = target.closest('.highlightPanel') || target;
+    setTimeout(function() {
+      try { panel.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+    }, 150);
+  }
+})();
+''';
+
+  late final TabController _tabCtrl;
+  int _tabIndex = 0;
   WebViewController? _webCtrl;
-  bool _openingPortal = false;
+  WebViewController? _portalCtrl;
+  bool _loadingPortal = false;
+  bool _portalPageLoading = false;
+  String? _portalError;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 2, vsync: this);
+    _tabCtrl.addListener(() {
+      if (_tabCtrl.indexIsChanging) return;
+      if (_tabIndex != _tabCtrl.index) {
+        setState(() => _tabIndex = _tabCtrl.index);
+        if (_tabIndex == 1 && _portalCtrl == null && !_loadingPortal) {
+          _loadEmbeddedPortal();
+        }
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _tabCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   void didChangeDependencies() {
@@ -401,9 +465,13 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
       ..loadHtmlString(html);
   }
 
-  Future<void> _openAuthenticatedPortal() async {
-    Haptics.medium();
-    setState(() => _openingPortal = true);
+  Future<void> _loadEmbeddedPortal() async {
+    Haptics.light();
+    setState(() {
+      _loadingPortal = true;
+      _portalPageLoading = true;
+      _portalError = null;
+    });
     try {
       final res = await RustBridge.invoke('assignment_portal_session', {
         'site_id': widget.item.siteId,
@@ -411,25 +479,54 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
         'fallback_url': widget.item.webUrl,
       }) as Map<String, dynamic>;
       final url = (res['url'] ?? widget.item.webUrl) as String;
-      final cookie = (res['cookie'] ?? '') as String;
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => AssignmentPortalWebViewScreen(
-            title: widget.item.title,
-            url: url,
-            cookieHeader: cookie,
+      final cookieHeader = (res['cookie'] ?? '') as String;
+
+      final cookieMgr = WebViewCookieManager();
+      for (final raw in cookieHeader.split(';')) {
+        final idx = raw.indexOf('=');
+        if (idx <= 0) continue;
+        final name = raw.substring(0, idx).trim();
+        final value = raw.substring(idx + 1).trim();
+        if (name.isEmpty || value.isEmpty) continue;
+        await cookieMgr.setCookie(
+          WebViewCookie(
+            name: name,
+            value: value,
+            domain: 'miaulario.unavarra.es',
+            path: '/',
           ),
-        ),
-      );
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
         );
       }
-    } finally {
-      if (mounted) setState(() => _openingPortal = false);
+
+      late final WebViewController ctrl;
+      ctrl = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.unrestricted)
+        ..setNavigationDelegate(
+          NavigationDelegate(
+            onPageFinished: (_) async {
+              try {
+                await ctrl.runJavaScript(_kCleanSakaiAssignmentJs);
+              } catch (_) {}
+              if (mounted) setState(() => _portalPageLoading = false);
+            },
+          ),
+        )
+        ..loadRequest(Uri.parse(url));
+
+      if (mounted) {
+        setState(() {
+          _portalCtrl = ctrl;
+          _loadingPortal = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _portalError = e.toString().replaceFirst('Exception: ', '');
+          _loadingPortal = false;
+          _portalPageLoading = false;
+        });
+      }
     }
   }
 
@@ -471,18 +568,6 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
                   '${i18n.t("assignments.dueLabel")}: $dueStr',
                   style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                 ),
-                const SizedBox(height: 10),
-                FilledButton.icon(
-                  onPressed: _openingPortal ? null : _openAuthenticatedPortal,
-                  icon: _openingPortal
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.upload_file, size: 18),
-                  label: Text(i18n.t('assignments.submitBtn')),
-                ),
                 if (widget.item.attachments.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Wrap(
@@ -505,13 +590,68 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
               ],
             ),
           ),
+          Material(
+            color: cs.surface,
+            child: TabBar(
+              controller: _tabCtrl,
+              tabs: [
+                Tab(text: i18n.t('assignments.tabInstructions')),
+                Tab(text: i18n.t('assignments.tabSubmit')),
+              ],
+            ),
+          ),
           Expanded(
-            child: _webCtrl == null
-                ? const Center(child: CircularProgressIndicator())
-                : WebViewWidget(controller: _webCtrl!),
+            child: IndexedStack(
+              index: _tabIndex,
+              children: [
+                _webCtrl == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : WebViewWidget(controller: _webCtrl!),
+                _buildEmbeddedPortalPane(i18n),
+              ],
+            ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildEmbeddedPortalPane(dynamic i18n) {
+    if (_portalError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_portalError!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: _loadEmbeddedPortal,
+                child: Text(i18n.t('assignments.refresh')),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_portalCtrl == null || _loadingPortal) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: 12),
+            Text(i18n.t('assignments.loadingSubmit')),
+          ],
+        ),
+      );
+    }
+    return Stack(
+      children: [
+        WebViewWidget(controller: _portalCtrl!),
+        if (_portalPageLoading) const LinearProgressIndicator(),
+      ],
     );
   }
 }

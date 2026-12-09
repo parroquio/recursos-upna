@@ -2994,6 +2994,149 @@ async fn open_assignment_portal(
     )
 }
 
+const EMBEDDED_ASSIGNMENT_LABEL: &str = "assignment-embedded";
+
+#[tauri::command]
+async fn open_embedded_assignment_portal(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    site_id: String,
+    assignment_id: String,
+    fallback_url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (target_url, cookie_header) = assignments::get_authenticated_assignment_web_session(
+        &user,
+        &pass,
+        &site_id,
+        &assignment_id,
+        &fallback_url,
+    )
+    .await?;
+
+    let pos = tauri::LogicalPosition::new(x.max(0.0), y.max(0.0));
+    let size = tauri::LogicalSize::new(width.max(100.0), height.max(100.0));
+
+    #[cfg(target_os = "windows")]
+    {
+        let webview = if let Some(existing) = app.get_webview(EMBEDDED_ASSIGNMENT_LABEL) {
+            let _ = existing.set_position(pos);
+            let _ = existing.set_size(size);
+            let _ = existing.show();
+            existing
+        } else {
+            let main_win = app
+                .get_window("main")
+                .ok_or_else(|| "Ventana principal no encontrada".to_string())?;
+            let blank_url: tauri::Url = "about:blank"
+                .parse()
+                .map_err(|e| format!("URL inválida: {e}"))?;
+            let builder = tauri::webview::WebviewBuilder::new(
+                EMBEDDED_ASSIGNMENT_LABEL,
+                tauri::WebviewUrl::External(blank_url),
+            )
+            .initialization_script(SAKAI_CLEAN_ASSIGNMENT_JS);
+            main_win
+                .add_child(builder, pos, size)
+                .map_err(|e| format!("Error creando WebView embebido: {e}"))?
+        };
+
+        let target_clone = target_url.clone();
+        let cookie_clone = cookie_header.clone();
+        let _ = webview.with_webview(move |wv| {
+            use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
+            use windows_core::{Interface, HSTRING};
+            unsafe {
+                if let Ok(core) = wv.controller().CoreWebView2() {
+                    if let Ok(core2) = core.cast::<ICoreWebView2_2>() {
+                        if let Ok(mgr) = core2.CookieManager() {
+                            for pair in cookie_clone.split(';') {
+                                if let Some((k, v)) = pair.trim().split_once('=') {
+                                    let name = k.trim();
+                                    let val = v.trim();
+                                    if !name.is_empty() && !val.is_empty() {
+                                        if let Ok(cookie) = mgr.CreateCookie(
+                                            &HSTRING::from(name),
+                                            &HSTRING::from(val),
+                                            &HSTRING::from("miaulario.unavarra.es"),
+                                            &HSTRING::from("/"),
+                                        ) {
+                                            let _ = cookie.SetIsSecure(true);
+                                            let _ = mgr.AddOrUpdateCookie(&cookie);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let _ = core.Navigate(&HSTRING::from(&target_clone));
+                }
+            }
+        });
+        Ok(())
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = cookie_header;
+        let parsed: tauri::Url = target_url
+            .parse()
+            .map_err(|e| format!("URL inválida: {e}"))?;
+        if let Some(existing) = app.get_webview(EMBEDDED_ASSIGNMENT_LABEL) {
+            let _ = existing.set_position(pos);
+            let _ = existing.set_size(size);
+            let _ = existing.navigate(parsed);
+            let _ = existing.show();
+        } else {
+            let main_win = app
+                .get_window("main")
+                .ok_or_else(|| "Ventana principal no encontrada".to_string())?;
+            let builder = tauri::webview::WebviewBuilder::new(
+                EMBEDDED_ASSIGNMENT_LABEL,
+                tauri::WebviewUrl::External(parsed),
+            )
+            .initialization_script(SAKAI_CLEAN_ASSIGNMENT_JS);
+            main_win
+                .add_child(builder, pos, size)
+                .map_err(|e| format!("Error creando WebView embebido: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+#[tauri::command]
+fn update_embedded_assignment_bounds(
+    app: AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(EMBEDDED_ASSIGNMENT_LABEL) {
+        if visible && width > 10.0 && height > 10.0 {
+            let _ = wv.set_position(tauri::LogicalPosition::new(x.max(0.0), y.max(0.0)));
+            let _ = wv.set_size(tauri::LogicalSize::new(width, height));
+            let _ = wv.show();
+        } else {
+            let _ = wv.hide();
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn hide_embedded_assignment_portal(app: AppHandle) -> Result<(), String> {
+    if let Some(wv) = app.get_webview(EMBEDDED_ASSIGNMENT_LABEL) {
+        let _ = wv.hide();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn get_subject_citas_url(
     state: State<'_, AppState>,
@@ -3464,6 +3607,9 @@ pub fn run() {
             assignments_check_new,
             assignments_mark_seen,
             open_assignment_portal,
+            open_embedded_assignment_portal,
+            update_embedded_assignment_bounds,
+            hide_embedded_assignment_portal,
             get_subject_citas_url,
             open_citas_portal,
             get_update_status,
