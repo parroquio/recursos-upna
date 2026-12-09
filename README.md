@@ -37,7 +37,7 @@ Descarga la última versión para tu dispositivo desde la página de [**Releases
 ### macOS (Apple Silicon e Intel)
 1. Descarga la imagen universal `.dmg`, ábrela y arrastra **Recursos UPNA** a la carpeta **Aplicaciones**.
 2. *Primer inicio:* al no estar notarizada con certificado de Apple Developer, la primera vez deberás ir a **Ajustes del Sistema → Privacidad y seguridad** y pulsar **«Abrir igualmente»**.
-3. Si macOS muestra el mensaje de que la app *«está dañada»* (habitual en Mac con chip M1/M2/M3/M4), abre **Terminal** y ejecuta:
+3. Si macOS muestra el mensaje de que la app *«está dañada»* (habitual en Mac con chip M1/M2/M3/M4/M5/M6), abre **Terminal** y ejecuta:
    ```bash
    xattr -cr "/Applications/Recursos UPNA.app"
    ```
