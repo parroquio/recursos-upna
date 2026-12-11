@@ -276,8 +276,91 @@ pub async fn fetch_site_assignments(
     parse_assignments_json(&raw, Some(site_id), fallback_site_title)
 }
 
-/// Resolves the assignment's `entityURL` (`https://miaulario.unavarra.es/direct/assignment/{id}`),
-/// along with a fresh `JSESSIONID` cookie pair so an embedded WebView can open it already logged in.
+fn strip_state_reset_param(url: &str) -> String {
+    let Some((base, query)) = url.split_once('?') else {
+        return url.to_string();
+    };
+    let filtered: Vec<&str> = query
+        .split('&')
+        .filter(|p| {
+            let lower = p.trim().to_ascii_lowercase();
+            !lower.is_empty() && !lower.starts_with("sakai.state.reset=")
+        })
+        .collect();
+    if filtered.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}?{}", filtered.join("&"))
+    }
+}
+
+/// Resolves `/direct/assignment/{id}` redirect into a full `/portal/site/{site_id}/tool/{placement}`
+/// URL so Sakai's ToolSession and multipart file attachment uploads work properly (Sakai's
+/// `/portal/directtool/` wrapper drops attachment upload state on POST).
+async fn resolve_portal_assignment_url(
+    direct_url: &str,
+    site_id: &str,
+    cookie: &str,
+) -> Option<String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("Recursos-UPNA/2.5")
+        .build()
+        .ok()?;
+
+    let resp = client
+        .get(direct_url)
+        .header(reqwest::header::COOKIE, cookie)
+        .send()
+        .await
+        .ok()?;
+
+    if !resp.status().is_redirection() {
+        return None;
+    }
+
+    let loc = resp
+        .headers()
+        .get(reqwest::header::LOCATION)?
+        .to_str()
+        .ok()?
+        .trim();
+
+    if loc.is_empty() {
+        return None;
+    }
+
+    let full_loc = if loc.starts_with("http://") || loc.starts_with("https://") {
+        loc.to_string()
+    } else if loc.starts_with('/') {
+        format!("https://miaulario.unavarra.es{loc}")
+    } else {
+        return None;
+    };
+
+    let lower = full_loc.to_ascii_lowercase();
+    if lower.contains("/portal/login") || lower.contains("/portal/xlogin") || lower.contains("sso") {
+        return None;
+    }
+
+    let clean_site = site_id.trim();
+    let rewritten = if !clean_site.is_empty() && full_loc.contains("/portal/directtool/") {
+        full_loc.replacen(
+            "/portal/directtool/",
+            &format!("/portal/site/{clean_site}/tool/"),
+            1,
+        )
+    } else {
+        full_loc
+    };
+
+    Some(strip_state_reset_param(&rewritten))
+}
+
+/// Resolves the assignment's full Sakai portal URL (`/portal/site/{site_id}/tool/{placement}?...`),
+/// along with a fresh `JSESSIONID` cookie pair so an embedded WebView can open it already logged in
+/// with working file attachment uploads.
 pub async fn get_authenticated_assignment_web_session(
     username: &str,
     password: &str,
@@ -288,7 +371,7 @@ pub async fn get_authenticated_assignment_web_session(
     let cookie = get_sakai_session_cookie(username, password, false).await?;
 
     let trimmed_fallback = fallback_url.trim();
-    let target_url = if trimmed_fallback.contains("/direct/assignment/")
+    let direct_url = if trimmed_fallback.contains("/direct/assignment/")
         && (trimmed_fallback.starts_with("http://") || trimmed_fallback.starts_with("https://"))
     {
         trimmed_fallback.to_string()
@@ -303,6 +386,14 @@ pub async fn get_authenticated_assignment_web_session(
         format!("https://miaulario.unavarra.es/portal/site/{site_id}")
     } else {
         "https://miaulario.unavarra.es/portal".to_string()
+    };
+
+    let target_url = if direct_url.contains("/direct/assignment/") {
+        resolve_portal_assignment_url(&direct_url, site_id, &cookie)
+            .await
+            .unwrap_or(direct_url)
+    } else {
+        direct_url
     };
 
     Ok((target_url, cookie))

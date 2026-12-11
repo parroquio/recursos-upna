@@ -1,7 +1,10 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import '../models/models.dart';
 import '../services/haptics.dart';
@@ -342,6 +345,125 @@ class _AssignmentsScreenState extends State<AssignmentsScreen> {
   }
 }
 
+bool _isSakaiAttachmentUrl(Uri uri) {
+  final host = uri.host.toLowerCase();
+  if (!host.contains('miaulario.unavarra.es')) return false;
+  final path = uri.path.toLowerCase();
+  if (path.startsWith('/access/') || path.contains('/attachment/')) return true;
+  final lastSeg = uri.pathSegments.isNotEmpty ? uri.pathSegments.last.toLowerCase() : '';
+  final dotIdx = lastSeg.lastIndexOf('.');
+  if (dotIdx > 0 && dotIdx < lastSeg.length - 1) {
+    final ext = lastSeg.substring(dotIdx + 1);
+    const fileExts = {
+      'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx',
+      'odt', 'ods', 'odp', 'rtf', 'txt', 'csv', 'md',
+      'zip', 'rar', '7z', 'tar', 'gz',
+      'png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp',
+      'mp3', 'wav', 'ogg', 'mp4', 'webm', 'mov',
+      'py', 'java', 'c', 'cpp', 'h', 'rs', 'js', 'ts', 'json', 'xml', 'sql',
+    };
+    if (fileExts.contains(ext)) return true;
+  }
+  return false;
+}
+
+bool _isUpnaOrSsoHost(Uri uri) {
+  final host = uri.host.toLowerCase();
+  return host.isEmpty ||
+      host.endsWith('unavarra.es') ||
+      host.endsWith('rediris.es') ||
+      host == 'localhost';
+}
+
+Future<void> _attachAndroidFileSelector(WebViewController ctrl) async {
+  final platform = ctrl.platform;
+  if (platform is AndroidWebViewController) {
+    await platform.setAllowFileAccess(true);
+    await platform.setAllowContentAccess(true);
+    await platform.setOnShowFileSelector((FileSelectorParams params) async {
+      try {
+        final allowMultiple = params.mode == FileSelectorMode.openMultiple;
+        final result = await FilePicker.platform.pickFiles(
+          allowMultiple: allowMultiple,
+          withData: false,
+        );
+        if (result == null || result.files.isEmpty) {
+          return const <String>[];
+        }
+        return result.paths
+            .whereType<String>()
+            .where((p) => p.isNotEmpty)
+            .map((p) => Uri.file(p).toString())
+            .toList();
+      } catch (_) {
+        return const <String>[];
+      }
+    });
+  }
+}
+
+Future<void> _openSakaiAttachmentInApp(
+  BuildContext context, {
+  required String url,
+  String fallbackName = '',
+  String? cookieHeader,
+}) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final displayName = fallbackName.isNotEmpty
+      ? fallbackName
+      : (Uri.tryParse(url)?.pathSegments.lastOrNull ?? 'adjunto');
+
+  messenger?.hideCurrentSnackBar();
+  messenger?.showSnackBar(
+    SnackBar(
+      content: Text('Descargando $displayName...'),
+      duration: const Duration(seconds: 2),
+    ),
+  );
+
+  try {
+    final res = await RustBridge.invoke('download_sakai_attachment', {
+      'url': url,
+      'file_name': fallbackName,
+    }) as Map<String, dynamic>;
+    final localPath = (res['local_path'] ?? '') as String;
+    if (localPath.isNotEmpty) {
+      final openRes = await OpenFilex.open(localPath);
+      if (openRes.type == ResultType.done) return;
+    }
+    throw Exception('No se pudo abrir el archivo');
+  } catch (_) {
+    if (!context.mounted) return;
+    // Fallback: open in an authenticated MiAulario WebView
+    var cookie = cookieHeader ?? '';
+    if (cookie.isEmpty) {
+      try {
+        final sess = await RustBridge.invoke('citas_portal_session', {'url': url})
+            as Map<String, dynamic>;
+        cookie = (sess['cookie'] ?? '') as String;
+      } catch (_) {}
+    }
+    if (!context.mounted) return;
+    if (cookie.isNotEmpty) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => AssignmentPortalWebViewScreen(
+            title: displayName,
+            url: url,
+            cookieHeader: cookie,
+            interceptAttachments: false,
+          ),
+        ),
+      );
+    } else {
+      final uri = Uri.tryParse(url);
+      if (uri != null) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    }
+  }
+}
+
 class AssignmentDetailScreen extends StatefulWidget {
   final AssignmentItem item;
   final AppState appState;
@@ -382,10 +504,24 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
     ].join('\n');
     (document.head || document.documentElement).appendChild(st);
   }
+  if (!window.__recursosUpnaLinkFix) {
+    window.__recursosUpnaLinkFix = true;
+    document.addEventListener('click', function(ev) {
+      var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+      if (!a) return;
+      var href = a.getAttribute('href') || '';
+      if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
+      if (a.target === '_blank' || a.hasAttribute('download')) {
+        ev.preventDefault();
+        location.href = a.href;
+      }
+    }, true);
+  }
 })();
 ''';
 
   WebViewController? _portalCtrl;
+  String _cookieHeader = '';
   bool _loadingPortal = false;
   bool _portalPageLoading = false;
   String? _portalError;
@@ -411,6 +547,7 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
       }) as Map<String, dynamic>;
       final url = (res['url'] ?? widget.item.webUrl) as String;
       final cookieHeader = (res['cookie'] ?? '') as String;
+      _cookieHeader = cookieHeader;
 
       final cookieMgr = WebViewCookieManager();
       for (final raw in cookieHeader.split(';')) {
@@ -434,6 +571,26 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
         ..setJavaScriptMode(JavaScriptMode.unrestricted)
         ..setNavigationDelegate(
           NavigationDelegate(
+            onNavigationRequest: (NavigationRequest req) {
+              final uri = Uri.tryParse(req.url);
+              if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+                if (_isSakaiAttachmentUrl(uri)) {
+                  if (mounted) {
+                    _openSakaiAttachmentInApp(
+                      context,
+                      url: req.url,
+                      cookieHeader: _cookieHeader,
+                    );
+                  }
+                  return NavigationDecision.prevent;
+                }
+                if (!_isUpnaOrSsoHost(uri)) {
+                  launchUrl(uri, mode: LaunchMode.externalApplication);
+                  return NavigationDecision.prevent;
+                }
+              }
+              return NavigationDecision.navigate;
+            },
             onPageFinished: (_) async {
               try {
                 await ctrl.runJavaScript(_kCleanSakaiAssignmentJs);
@@ -441,8 +598,9 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
               if (mounted) setState(() => _portalPageLoading = false);
             },
           ),
-        )
-        ..loadRequest(Uri.parse(url));
+        );
+      await _attachAndroidFileSelector(ctrl);
+      await ctrl.loadRequest(Uri.parse(url));
 
       if (mounted) {
         setState(() {
@@ -509,10 +667,12 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
                         avatar: const Icon(Icons.attach_file, size: 16),
                         label: Text(att.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                         onPressed: () {
-                          final uri = Uri.tryParse(att.url);
-                          if (uri != null) {
-                            launchUrl(uri, mode: LaunchMode.externalApplication);
-                          }
+                          _openSakaiAttachmentInApp(
+                            context,
+                            url: att.url,
+                            fallbackName: att.name,
+                            cookieHeader: _cookieHeader,
+                          );
                         },
                       );
                     }).toList(),
@@ -573,12 +733,14 @@ class AssignmentPortalWebViewScreen extends StatefulWidget {
   final String title;
   final String url;
   final String cookieHeader;
+  final bool interceptAttachments;
 
   const AssignmentPortalWebViewScreen({
     super.key,
     required this.title,
     required this.url,
     required this.cookieHeader,
+    this.interceptAttachments = true,
   });
 
   @override
@@ -655,6 +817,26 @@ class _AssignmentPortalWebViewScreenState extends State<AssignmentPortalWebViewS
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setNavigationDelegate(
         NavigationDelegate(
+          onNavigationRequest: (NavigationRequest req) {
+            final uri = Uri.tryParse(req.url);
+            if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+              if (widget.interceptAttachments && _isSakaiAttachmentUrl(uri)) {
+                if (mounted) {
+                  _openSakaiAttachmentInApp(
+                    context,
+                    url: req.url,
+                    cookieHeader: widget.cookieHeader,
+                  );
+                }
+                return NavigationDecision.prevent;
+              }
+              if (!_isUpnaOrSsoHost(uri)) {
+                launchUrl(uri, mode: LaunchMode.externalApplication);
+                return NavigationDecision.prevent;
+              }
+            }
+            return NavigationDecision.navigate;
+          },
           onPageFinished: (_) async {
             try {
               await ctrl.runJavaScript(_kCleanSakaiAssignmentJs);
@@ -662,8 +844,9 @@ class _AssignmentPortalWebViewScreenState extends State<AssignmentPortalWebViewS
             if (mounted) setState(() => _loading = false);
           },
         ),
-      )
-      ..loadRequest(Uri.parse(widget.url));
+      );
+    await _attachAndroidFileSelector(ctrl);
+    await ctrl.loadRequest(Uri.parse(widget.url));
 
     if (mounted) {
       setState(() => _ctrl = ctrl);

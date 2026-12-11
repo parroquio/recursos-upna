@@ -846,6 +846,12 @@ async function initUpdaterUi() {
       await window.__TAURI__.event.listen("notification-action", (event) => {
         handleNotificationAction(event.payload).catch(() => {});
       });
+      await window.__TAURI__.event.listen("assignment-open-attachment", (event) => {
+        const p = event.payload || {};
+        if (p.url) {
+          openSakaiAttachmentPreview(p.url, p.name || "").catch(() => {});
+        }
+      });
     }
   } catch (_) {}
 
@@ -2334,7 +2340,9 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
           icon: "download",
           action: () => {
             if (state.activePreview) {
-              if (state.activePreview.isMisitio) {
+              if (state.activePreview.isSakaiAttachment) {
+                downloadSakaiAttachment(state.activePreview.url, state.activePreview.file_name, true);
+              } else if (state.activePreview.isMisitio) {
                 downloadMisitioFile(state.activePreview.relPath, state.activePreview.file_name, true);
               } else {
                 downloadFile(state.activePreview.relPath, state.activePreview.file_name, true);
@@ -3103,7 +3111,9 @@ async function saveSubjectsEditModal() {
 
   $("btn-preview-download").addEventListener("click", () => {
     if (!state.activePreview) return;
-    if (state.activePreview.isMisitio) {
+    if (state.activePreview.isSakaiAttachment) {
+      downloadSakaiAttachment(state.activePreview.url, state.activePreview.file_name, true);
+    } else if (state.activePreview.isMisitio) {
       downloadMisitioFile(state.activePreview.relPath, state.activePreview.file_name, true);
     } else {
       downloadFile(state.activePreview.relPath, state.activePreview.file_name, true);
@@ -4237,9 +4247,7 @@ function openAnnouncementDetail(item) {
       btn.textContent = att.name || "Adjunto";
       btn.title = att.url;
       btn.addEventListener("click", () => {
-        invoke("open_external_url", { url: att.url }).catch((err) =>
-          showToast(String(err), "error")
-        );
+        openSakaiAttachmentPreview(att.url, att.name || "");
       });
       attBar.appendChild(btn);
     });
@@ -4515,9 +4523,7 @@ function openAssignmentDetail(item) {
       btn.textContent = att.name || "Adjunto";
       btn.title = att.url;
       btn.addEventListener("click", () => {
-        invoke("open_external_url", { url: att.url }).catch((err) =>
-          showToast(String(err), "error")
-        );
+        openSakaiAttachmentPreview(att.url, att.name || "");
       });
       attBar.appendChild(btn);
     });
@@ -4532,6 +4538,51 @@ function openAssignmentDetail(item) {
 
 function hideEmbeddedAssignmentPortal() {
   invoke("hide_embedded_assignment_portal").catch(() => {});
+}
+
+async function openSakaiAttachmentPreview(url, name = "") {
+  if (!url) return;
+  revokePreviewBlobs();
+  const displayName = name || url.split("/").pop()?.split("?")[0] || "Adjunto";
+  $("preview-filename").textContent = displayName;
+  $("preview-meta").textContent = t("preview.loading");
+  $("preview-body").innerHTML = `<div class="empty-state"><p>${escapeHtml(t("preview.loading"))}</p></div>`;
+  openModalAnimated($("preview-modal"));
+
+  try {
+    const payload = await invoke("preview_sakai_attachment", {
+      url,
+      fileName: name || "",
+    });
+    state.activePreview = { ...payload, url, isSakaiAttachment: true };
+    $("preview-filename").textContent = payload.file_name || displayName;
+    $("preview-meta").textContent = `${(payload.extension || t("files.typeFile")).toUpperCase()} · ${formatSize(payload.size)}`;
+    await renderPreviewContent(payload);
+  } catch (err) {
+    // Fallback: open in an authenticated MiAulario window so the user can view/download it directly
+    closePreview();
+    try {
+      await invoke("open_authenticated_sakai_url", { url, title: displayName });
+    } catch (fallbackErr) {
+      showToast(String(fallbackErr || err), "error");
+    }
+  }
+}
+
+async function downloadSakaiAttachment(url, fileName, askLocation = true) {
+  try {
+    showToast(t("files.toastDownloadingFile", { name: fileName }));
+    const dest = await invoke("download_sakai_attachment", {
+      url,
+      fileName: fileName || "adjunto",
+      askLocation,
+    });
+    showToast(t("files.toastSavedTo", { dest }), "success");
+  } catch (err) {
+    if (!String(err).includes("cancelada")) {
+      showToast(t("files.toastDownloadError", { err }), "error");
+    }
+  }
 }
 
 function hasAnyOpenModal() {

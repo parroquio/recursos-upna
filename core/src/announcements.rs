@@ -396,3 +396,146 @@ pub async fn fetch_site_announcements(
     let raw = fetch_json_authenticated(&client, username, password, &url).await?;
     parse_announcements_json(&raw, Some(site_id), fallback_site_title)
 }
+
+fn parse_content_disposition_filename(header_val: &str) -> Option<String> {
+    // Handle RFC 5987 filename*=UTF-8''... first
+    for part in header_val.split(';') {
+        let trimmed = part.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("filename*=") {
+            let val = trimmed[10..].trim().trim_matches('"');
+            let encoded = val.split("''").nth(1).unwrap_or(val);
+            let decoded = percent_encoding::percent_decode_str(encoded)
+                .decode_utf8_lossy()
+                .trim()
+                .to_string();
+            if !decoded.is_empty() {
+                return Some(decoded);
+            }
+        }
+    }
+    for part in header_val.split(';') {
+        let trimmed = part.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("filename=") {
+            let val = trimmed[9..].trim().trim_matches('"').trim_matches('\'');
+            let decoded = percent_encoding::percent_decode_str(val)
+                .decode_utf8_lossy()
+                .trim()
+                .to_string();
+            if !decoded.is_empty() {
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+
+fn filename_from_url(url: &str) -> Option<String> {
+    let without_query = url.split('?').next().unwrap_or(url);
+    let without_frag = without_query.split('#').next().unwrap_or(without_query);
+    let seg = without_frag.rsplit('/').next()?.trim();
+    if seg.is_empty() {
+        return None;
+    }
+    let decoded = percent_encoding::percent_decode_str(seg)
+        .decode_utf8_lossy()
+        .trim()
+        .to_string();
+    if decoded.is_empty() {
+        None
+    } else {
+        Some(decoded)
+    }
+}
+
+/// Downloads an authenticated Sakai resource/attachment URL using the active Sakai session cookie.
+/// Retries once with a fresh login if the session expired or redirected to a login page.
+/// Returns `(bytes, resolved_filename, content_type)`.
+pub async fn download_sakai_url_bytes(
+    username: &str,
+    password: &str,
+    url: &str,
+    fallback_name: &str,
+) -> Result<(Vec<u8>, String, Option<String>), String> {
+    let trimmed_url = url.trim();
+    if !(trimmed_url.starts_with("http://") || trimmed_url.starts_with("https://")) {
+        return Err("URL de adjunto inválida".to_string());
+    }
+
+    let client = Client::builder()
+        .timeout(Duration::from_secs(60))
+        .user_agent("Recursos-UPNA/2.5")
+        .build()
+        .map_err(|e| format!("Error creando cliente HTTP: {e}"))?;
+
+    let mut cookie = get_or_login_cookie(&client, username, password, false).await?;
+
+    for attempt in 0..2 {
+        let resp = client
+            .get(trimmed_url)
+            .header(reqwest::header::COOKIE, &cookie)
+            .send()
+            .await
+            .map_err(|e| format!("Error descargando adjunto de MiAulario: {e}"))?;
+
+        let status = resp.status();
+        let final_url = resp.url().as_str().to_ascii_lowercase();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.split(';').next().unwrap_or(s).trim().to_string());
+
+        let redirected_to_login = final_url.contains("/portal/login")
+            || final_url.contains("/portal/xlogin")
+            || final_url.contains("cas/login")
+            || final_url.contains("sso");
+
+        if (status == reqwest::StatusCode::UNAUTHORIZED
+            || status == reqwest::StatusCode::FORBIDDEN
+            || redirected_to_login)
+            && attempt == 0
+        {
+            cookie = get_or_login_cookie(&client, username, password, true).await?;
+            continue;
+        }
+
+        if redirected_to_login {
+            return Err("MiAulario solicitó iniciar sesión para descargar el adjunto.".to_string());
+        }
+        if !status.is_success() {
+            return Err(format!(
+                "MiAulario devolvió HTTP {status} al descargar el adjunto"
+            ));
+        }
+
+        let cd_name = resp
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(parse_content_disposition_filename);
+
+        let resolved_name = cd_name
+            .or_else(|| {
+                let f = fallback_name.trim();
+                if f.is_empty() {
+                    None
+                } else {
+                    Some(f.to_string())
+                }
+            })
+            .or_else(|| filename_from_url(trimmed_url))
+            .unwrap_or_else(|| "adjunto".to_string());
+
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("Error leyendo contenido del adjunto: {e}"))?
+            .to_vec();
+
+        return Ok((bytes, resolved_name, content_type));
+    }
+
+    Err("No se pudo autenticar con MiAulario para descargar el adjunto.".to_string())
+}

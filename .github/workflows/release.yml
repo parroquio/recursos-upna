@@ -208,7 +208,11 @@ jobs:
         run: |
           ASSETS_JSON=$(gh release view "$TAG" --json assets)
           find_url() {
-            echo "$ASSETS_JSON" | jq -r --arg ext "$1" '.assets[] | select(.name | endswith($ext)) | .url' | head -n1
+            local name
+            name=$(echo "$ASSETS_JSON" | jq -r --arg ext "$1" '.assets[] | select(.name | endswith($ext)) | .name | @uri' | head -n1)
+            if [ -n "$name" ]; then
+              echo "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${name}"
+            fi
           }
           link_or_dash() {
             if [ -n "$2" ]; then
