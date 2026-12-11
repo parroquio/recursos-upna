@@ -294,9 +294,10 @@ fn strip_state_reset_param(url: &str) -> String {
     }
 }
 
-/// Resolves `/direct/assignment/{id}` redirect into a full `/portal/site/{site_id}/tool/{placement}`
-/// URL so Sakai's ToolSession and multipart file attachment uploads work properly (Sakai's
-/// `/portal/directtool/` wrapper drops attachment upload state on POST).
+/// Resolves `/direct/assignment/{id}` redirects (up to 3 hops) into a full
+/// `/portal/site/{site_id}/tool/{placement}` URL so Sakai's ToolSession and multipart
+/// file attachment uploads work properly (Sakai's `/portal/directtool/` wrapper or
+/// `sakai.state.reset=true` drops attachment upload state on POST).
 async fn resolve_portal_assignment_url(
     direct_url: &str,
     site_id: &str,
@@ -309,50 +310,71 @@ async fn resolve_portal_assignment_url(
         .build()
         .ok()?;
 
-    let resp = client
-        .get(direct_url)
-        .header(reqwest::header::COOKIE, cookie)
-        .send()
-        .await
-        .ok()?;
+    let mut current = direct_url.to_string();
+    let mut resolved_any = false;
 
-    if !resp.status().is_redirection() {
-        return None;
+    for _ in 0..3 {
+        let resp = client
+            .get(&current)
+            .header(reqwest::header::COOKIE, cookie)
+            .send()
+            .await
+            .ok()?;
+
+        if !resp.status().is_redirection() {
+            break;
+        }
+
+        let loc = resp
+            .headers()
+            .get(reqwest::header::LOCATION)?
+            .to_str()
+            .ok()?
+            .trim();
+
+        if loc.is_empty() {
+            break;
+        }
+
+        let full_loc = if loc.starts_with("http://") || loc.starts_with("https://") {
+            loc.to_string()
+        } else if loc.starts_with('/') {
+            format!("https://miaulario.unavarra.es{loc}")
+        } else {
+            break;
+        };
+
+        let lower = full_loc.to_ascii_lowercase();
+        if lower.contains("/portal/login") || lower.contains("/portal/xlogin") || lower.contains("sso") {
+            return None;
+        }
+
+        current = full_loc;
+        resolved_any = true;
+        if current.contains("/portal/site/") && current.contains("/tool/") {
+            break;
+        }
     }
 
-    let loc = resp
-        .headers()
-        .get(reqwest::header::LOCATION)?
-        .to_str()
-        .ok()?
-        .trim();
-
-    if loc.is_empty() {
-        return None;
-    }
-
-    let full_loc = if loc.starts_with("http://") || loc.starts_with("https://") {
-        loc.to_string()
-    } else if loc.starts_with('/') {
-        format!("https://miaulario.unavarra.es{loc}")
-    } else {
-        return None;
-    };
-
-    let lower = full_loc.to_ascii_lowercase();
-    if lower.contains("/portal/login") || lower.contains("/portal/xlogin") || lower.contains("sso") {
+    if !resolved_any {
         return None;
     }
 
     let clean_site = site_id.trim();
-    let rewritten = if !clean_site.is_empty() && full_loc.contains("/portal/directtool/") {
-        full_loc.replacen(
+    let rewritten = if !clean_site.is_empty() && current.contains("/portal/directtool/") {
+        current.replacen(
             "/portal/directtool/",
             &format!("/portal/site/{clean_site}/tool/"),
             1,
         )
+    } else if !clean_site.is_empty() && current.contains("/portal/tool/") && !current.contains("/portal/site/") {
+        current.replacen(
+            "/portal/tool/",
+            &format!("/portal/site/{clean_site}/tool/"),
+            1,
+        )
     } else {
-        full_loc
+        current
     };
 
     Some(strip_state_reset_param(&rewritten))

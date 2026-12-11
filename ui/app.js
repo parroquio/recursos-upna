@@ -4512,27 +4512,6 @@ function openAssignmentDetail(item) {
   statusEl.className = `badge ${st.cls}`;
   $("assignment-detail-due").textContent = formatAnnouncementDate(item.due_time_ms);
 
-  const attBar = $("assignment-attachments-bar");
-  const atts = Array.isArray(item.attachments) ? item.attachments : [];
-  if (atts.length > 0) {
-    attBar.innerHTML = "";
-    atts.forEach((att) => {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "mail-att-chip";
-      btn.textContent = att.name || "Adjunto";
-      btn.title = att.url;
-      btn.addEventListener("click", () => {
-        openSakaiAttachmentPreview(att.url, att.name || "");
-      });
-      attBar.appendChild(btn);
-    });
-    attBar.classList.remove("hidden");
-  } else {
-    attBar.innerHTML = "";
-    attBar.classList.add("hidden");
-  }
-
   loadEmbeddedAssignmentPortal(item);
 }
 

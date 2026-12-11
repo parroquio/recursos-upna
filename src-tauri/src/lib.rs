@@ -2813,6 +2813,55 @@ fn assignments_mark_seen(state: State<'_, AppState>, id: String) -> Result<(), S
 const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
 (function() {
   if (!location.hostname.includes('miaulario.unavarra.es')) return;
+
+  function isAttachmentOrExternalHref(href) {
+    try {
+      var u = new URL(href, location.href);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      var host = u.hostname.toLowerCase();
+      if (!host.endsWith('unavarra.es') && !host.endsWith('rediris.es')) return true;
+      var path = u.pathname.toLowerCase();
+      if (path.startsWith('/access/') || path.indexOf('/attachment/') !== -1) return true;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  if (!window.__recursosUpnaLinkFix) {
+    window.__recursosUpnaLinkFix = true;
+    document.addEventListener('click', function(ev) {
+      var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+      if (!a) return;
+      var rawHref = (a.getAttribute('href') || '').trim();
+      if (!rawHref || rawHref.startsWith('#') || rawHref.toLowerCase().startsWith('javascript:')) return;
+      var target = (a.getAttribute('target') || '').trim().toLowerCase();
+      var opensNewWin = Boolean(target && target !== '_self' && target !== '_parent' && target !== '_top');
+      if (opensNewWin || a.hasAttribute('download') || isAttachmentOrExternalHref(a.href)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        try {
+          window.top.location.href = a.href;
+        } catch (_) {
+          location.href = a.href;
+        }
+      }
+    }, true);
+
+    var origOpen = window.open;
+    window.open = function(url) {
+      if (typeof url === 'string' && url && isAttachmentOrExternalHref(url)) {
+        try {
+          window.top.location.href = new URL(url, location.href).href;
+        } catch (_) {
+          location.href = url;
+        }
+        return null;
+      }
+      return origOpen ? origOpen.apply(window, arguments) : null;
+    };
+  }
+
   if (!location.pathname.includes('/portal/')) return;
   function applyCleanSakai() {
     if (!document.getElementById('recursos-upna-clean-sakai')) {
@@ -2820,17 +2869,30 @@ const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
       st.id = 'recursos-upna-clean-sakai';
       st.textContent = [
         '#mastHead, .Mrphs-topHeader, .Mrphs-mainHeader, .Mrphs-headerLogo,',
-        '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy,',
+        'header.portal-header, .portal-header, #logoWrapper, #topnav_container, .portal-pasystem,',
+        'aside#portal-nav-sidebar, #portal-nav-sidebar, .portal-nav-sidebar, .sakai-sitesAndToolsNav,',
+        '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy, #linkNav,',
         '#toolMenuWrap, #toolMenu, .Mrphs-toolsNav__menuitem, .Mrphs-skipNav, #skipNav,',
-        '.Mrphs-portalFooter, #footer, .Mrphs-footer, #portalChat, .Mrphs-portalChat,',
-        '.Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
+        'footer.portal-footer, .portal-footer, .Mrphs-portalFooter, #footer, .Mrphs-footer,',
+        'nav.portal-mobilebar, .portal-mobilebar, #portalChat, .Mrphs-portalChat,',
+        '#roleSwitch, .Mrphs-roleSwitch, .portal-role-switch,',
+        '.Mrphs-toolTitleNav, .Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
         '  display: none !important;',
         '}',
-        '#pageBody, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent {',
+        '#pageBody, .portal-container, .Mrphs-portalWrapper {',
+        '  display: block !important;',
+        '  grid-template-columns: 1fr !important;',
         '  margin: 0 !important;',
-        '  padding: 6px 10px !important;',
+        '  padding: 0 !important;',
+        '  height: auto !important;',
+        '  min-height: 100vh !important;',
+        '}',
+        '.portal-main-container, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent, main {',
+        '  margin: 0 !important;',
+        '  padding: 6px 12px !important;',
         '  max-width: 100% !important;',
         '  width: 100% !important;',
+        '  left: 0 !important;',
         '}',
         '.portletBody { padding: 8px 10px !important; }'
       ].join('\n');
@@ -2840,10 +2902,13 @@ const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
       var forms = document.querySelectorAll('form[action]');
       for (var i = 0; i < forms.length; i++) {
         var act = forms[i].getAttribute('action') || '';
-        if (act.indexOf('sakai.state.reset=') !== -1) {
+        if (act.indexOf('sakai.state.reset=') !== -1 || act.indexOf('sakai_action=doView_submission') !== -1) {
           forms[i].setAttribute(
             'action',
-            act.replace(/([?&])sakai\.state\.reset=[^&]*&?/gi, '$1').replace(/[?&]$/, '')
+            act
+              .replace(/([?&])sakai\.state\.reset=[^&]*&?/gi, '$1')
+              .replace(/([?&])sakai_action=doView_submission&?/gi, '$1')
+              .replace(/[?&]$/, '')
           );
         }
       }
@@ -2920,7 +2985,7 @@ fn emit_open_sakai_attachment(app: &AppHandle, url: &tauri::Url) {
         url: url.as_str().to_string(),
         name: extract_filename_from_url(url),
     };
-    let _ = app.emit("assignment-open-attachment", payload);
+    let _ = app.emit_to("main", "assignment-open-attachment", payload);
 }
 
 #[tauri::command]
@@ -3155,12 +3220,6 @@ fn open_sakai_portal_window(
                                         let h_name = HSTRING::from(name);
                                         let h_domain = HSTRING::from("miaulario.unavarra.es");
                                         let h_path = HSTRING::from("/");
-                                        let _ = mgr.DeleteCookiesWithDomainAndPath(&h_name, &h_domain, &h_path);
-                                        let _ = mgr.DeleteCookiesWithDomainAndPath(
-                                            &h_name,
-                                            &HSTRING::from(".miaulario.unavarra.es"),
-                                            &h_path,
-                                        );
                                         if let Ok(cookie) = mgr.CreateCookie(
                                             &h_name,
                                             &HSTRING::from(val),
@@ -3168,7 +3227,9 @@ fn open_sakai_portal_window(
                                             &h_path,
                                         ) {
                                             let _ = cookie.SetIsSecure(true);
-                                            if name.eq_ignore_ascii_case("JSESSIONID") {
+                                            if name.eq_ignore_ascii_case("JSESSIONID")
+                                                || name.eq_ignore_ascii_case("SAKAISESSIONID")
+                                            {
                                                 let _ = cookie.SetIsHttpOnly(true);
                                             }
                                             let _ = mgr.AddOrUpdateCookie(&cookie);
@@ -3392,12 +3453,6 @@ async fn open_embedded_assignment_portal(
                                         let h_name = HSTRING::from(name);
                                         let h_domain = HSTRING::from("miaulario.unavarra.es");
                                         let h_path = HSTRING::from("/");
-                                        let _ = mgr.DeleteCookiesWithDomainAndPath(&h_name, &h_domain, &h_path);
-                                        let _ = mgr.DeleteCookiesWithDomainAndPath(
-                                            &h_name,
-                                            &HSTRING::from(".miaulario.unavarra.es"),
-                                            &h_path,
-                                        );
                                         if let Ok(cookie) = mgr.CreateCookie(
                                             &h_name,
                                             &HSTRING::from(val),
@@ -3405,7 +3460,9 @@ async fn open_embedded_assignment_portal(
                                             &h_path,
                                         ) {
                                             let _ = cookie.SetIsSecure(true);
-                                            if name.eq_ignore_ascii_case("JSESSIONID") {
+                                            if name.eq_ignore_ascii_case("JSESSIONID")
+                                                || name.eq_ignore_ascii_case("SAKAISESSIONID")
+                                            {
                                                 let _ = cookie.SetIsHttpOnly(true);
                                             }
                                             let _ = mgr.AddOrUpdateCookie(&cookie);

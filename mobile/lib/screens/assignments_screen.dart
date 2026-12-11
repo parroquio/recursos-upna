@@ -482,41 +482,105 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
   static const String _kCleanSakaiAssignmentJs = r'''
 (function() {
   if (!location.hostname.includes('miaulario.unavarra.es')) return;
+
+  function isAttachmentOrExternalHref(href) {
+    try {
+      var u = new URL(href, location.href);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+      var host = u.hostname.toLowerCase();
+      if (!host.endsWith('unavarra.es') && !host.endsWith('rediris.es')) return true;
+      var path = u.pathname.toLowerCase();
+      if (path.startsWith('/access/') || path.indexOf('/attachment/') !== -1) return true;
+      return false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  if (!window.__recursosUpnaLinkFix) {
+    window.__recursosUpnaLinkFix = true;
+    document.addEventListener('click', function(ev) {
+      var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+      if (!a) return;
+      var rawHref = (a.getAttribute('href') || '').trim();
+      if (!rawHref || rawHref.startsWith('#') || rawHref.toLowerCase().startsWith('javascript:')) return;
+      var target = (a.getAttribute('target') || '').trim().toLowerCase();
+      var opensNewWin = Boolean(target && target !== '_self' && target !== '_parent' && target !== '_top');
+      if (opensNewWin || a.hasAttribute('download') || isAttachmentOrExternalHref(a.href)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        try {
+          window.top.location.href = a.href;
+        } catch (_) {
+          location.href = a.href;
+        }
+      }
+    }, true);
+
+    var origOpen = window.open;
+    window.open = function(url) {
+      if (typeof url === 'string' && url && isAttachmentOrExternalHref(url)) {
+        try {
+          window.top.location.href = new URL(url, location.href).href;
+        } catch (_) {
+          location.href = url;
+        }
+        return null;
+      }
+      return origOpen ? origOpen.apply(window, arguments) : null;
+    };
+  }
+
   if (!location.pathname.includes('/portal/')) return;
   if (!document.getElementById('recursos-upna-clean-sakai')) {
     var st = document.createElement('style');
     st.id = 'recursos-upna-clean-sakai';
     st.textContent = [
       '#mastHead, .Mrphs-topHeader, .Mrphs-mainHeader, .Mrphs-headerLogo,',
-      '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy,',
+      'header.portal-header, .portal-header, #logoWrapper, #topnav_container, .portal-pasystem,',
+      'aside#portal-nav-sidebar, #portal-nav-sidebar, .portal-nav-sidebar, .sakai-sitesAndToolsNav,',
+      '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy, #linkNav,',
       '#toolMenuWrap, #toolMenu, .Mrphs-toolsNav__menuitem, .Mrphs-skipNav, #skipNav,',
-      '.Mrphs-portalFooter, #footer, .Mrphs-footer, #portalChat, .Mrphs-portalChat,',
-      '.Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
+      'footer.portal-footer, .portal-footer, .Mrphs-portalFooter, #footer, .Mrphs-footer,',
+      'nav.portal-mobilebar, .portal-mobilebar, #portalChat, .Mrphs-portalChat,',
+      '#roleSwitch, .Mrphs-roleSwitch, .portal-role-switch,',
+      '.Mrphs-toolTitleNav, .Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
       '  display: none !important;',
       '}',
-      '#pageBody, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent {',
+      '#pageBody, .portal-container, .Mrphs-portalWrapper {',
+      '  display: block !important;',
+      '  grid-template-columns: 1fr !important;',
+      '  margin: 0 !important;',
+      '  padding: 0 !important;',
+      '  height: auto !important;',
+      '  min-height: 100vh !important;',
+      '}',
+      '.portal-main-container, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent, main {',
       '  margin: 0 !important;',
       '  padding: 6px 10px !important;',
       '  max-width: 100% !important;',
       '  width: 100% !important;',
+      '  left: 0 !important;',
       '}',
       '.portletBody { padding: 8px 10px !important; }'
     ].join('\n');
     (document.head || document.documentElement).appendChild(st);
   }
-  if (!window.__recursosUpnaLinkFix) {
-    window.__recursosUpnaLinkFix = true;
-    document.addEventListener('click', function(ev) {
-      var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
-      if (!a) return;
-      var href = a.getAttribute('href') || '';
-      if (!href || href.startsWith('#') || href.startsWith('javascript:')) return;
-      if (a.target === '_blank' || a.hasAttribute('download')) {
-        ev.preventDefault();
-        location.href = a.href;
+  try {
+    var forms = document.querySelectorAll('form[action]');
+    for (var i = 0; i < forms.length; i++) {
+      var act = forms[i].getAttribute('action') || '';
+      if (act.indexOf('sakai.state.reset=') !== -1 || act.indexOf('sakai_action=doView_submission') !== -1) {
+        forms[i].setAttribute(
+          'action',
+          act
+            .replace(/([?&])sakai\.state\.reset=[^&]*&?/gi, '$1')
+            .replace(/([?&])sakai_action=doView_submission&?/gi, '$1')
+            .replace(/[?&]$/, '')
+        );
       }
-    }, true);
-  }
+    }
+  } catch (_) {}
 })();
 ''';
 
@@ -657,27 +721,6 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
                   '${i18n.t("assignments.dueLabel")}: $dueStr',
                   style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                 ),
-                if (widget.item.attachments.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: widget.item.attachments.map((att) {
-                      return ActionChip(
-                        avatar: const Icon(Icons.attach_file, size: 16),
-                        label: Text(att.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        onPressed: () {
-                          _openSakaiAttachmentInApp(
-                            context,
-                            url: att.url,
-                            fallbackName: att.name,
-                            cookieHeader: _cookieHeader,
-                          );
-                        },
-                      );
-                    }).toList(),
-                  ),
-                ],
               ],
             ),
           ),
@@ -757,17 +800,30 @@ class _AssignmentPortalWebViewScreenState extends State<AssignmentPortalWebViewS
     st.id = 'recursos-upna-clean-sakai';
     st.textContent = [
       '#mastHead, .Mrphs-topHeader, .Mrphs-mainHeader, .Mrphs-headerLogo,',
-      '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy,',
+      'header.portal-header, .portal-header, #logoWrapper, #topnav_container, .portal-pasystem,',
+      'aside#portal-nav-sidebar, #portal-nav-sidebar, .portal-nav-sidebar, .sakai-sitesAndToolsNav,',
+      '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy, #linkNav,',
       '#toolMenuWrap, #toolMenu, .Mrphs-toolsNav__menuitem, .Mrphs-skipNav, #skipNav,',
-      '.Mrphs-portalFooter, #footer, .Mrphs-footer, #portalChat, .Mrphs-portalChat,',
-      '.Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
+      'footer.portal-footer, .portal-footer, .Mrphs-portalFooter, #footer, .Mrphs-footer,',
+      'nav.portal-mobilebar, .portal-mobilebar, #portalChat, .Mrphs-portalChat,',
+      '#roleSwitch, .Mrphs-roleSwitch, .portal-role-switch,',
+      '.Mrphs-toolTitleNav, .Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
       '  display: none !important;',
       '}',
-      '#pageBody, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent {',
+      '#pageBody, .portal-container, .Mrphs-portalWrapper {',
+      '  display: block !important;',
+      '  grid-template-columns: 1fr !important;',
+      '  margin: 0 !important;',
+      '  padding: 0 !important;',
+      '  height: auto !important;',
+      '  min-height: 100vh !important;',
+      '}',
+      '.portal-main-container, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent, main {',
       '  margin: 0 !important;',
       '  padding: 6px 10px !important;',
       '  max-width: 100% !important;',
       '  width: 100% !important;',
+      '  left: 0 !important;',
       '}',
       '.portletBody { padding: 8px 10px !important; }'
     ].join('\n');
