@@ -22,6 +22,8 @@ pub struct UserSettings {
     pub notif_mail: bool,
     #[serde(default = "default_true")]
     pub notif_announcements: bool,
+    #[serde(default)]
+    pub notif_announcements_general: bool,
     #[serde(default = "default_true")]
     pub notif_assignments: bool,
     #[serde(default = "default_true")]
@@ -245,6 +247,10 @@ impl Database {
             [],
         );
         let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN notif_announcements_general INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
             "ALTER TABLE user_config ADD COLUMN notif_assignments INTEGER NOT NULL DEFAULT 1",
             [],
         );
@@ -304,7 +310,8 @@ impl Database {
                     minimize_to_tray, notifications, theme, ui_language, default_view, download_dir,
                     mail_first_name, mail_last_name, mail_domain,
                     mail_signature_enabled, mail_signature,
-                    notif_downloads, notif_mail, notif_announcements, notif_assignments, notif_due_soon
+                    notif_downloads, notif_mail, notif_announcements, notif_announcements_general,
+                    notif_assignments, notif_due_soon
              FROM user_config WHERE id = 1",
             [],
             |row| {
@@ -321,8 +328,9 @@ impl Database {
                     notif_downloads: row.get::<_, i32>(16)? != 0,
                     notif_mail: row.get::<_, i32>(17)? != 0,
                     notif_announcements: row.get::<_, i32>(18)? != 0,
-                    notif_assignments: row.get::<_, i32>(19)? != 0,
-                    notif_due_soon: row.get::<_, i32>(20)? != 0,
+                    notif_announcements_general: row.get::<_, i32>(19)? != 0,
+                    notif_assignments: row.get::<_, i32>(20)? != 0,
+                    notif_due_soon: row.get::<_, i32>(21)? != 0,
                     theme: row.get(7)?,
                     ui_language: normalize_ui_language(&row.get::<_, String>(8)?).to_string(),
                     default_view: normalize_default_view(&row.get::<_, String>(9)?).to_string(),
@@ -445,8 +453,9 @@ impl Database {
                 notif_downloads = ?17,
                 notif_mail = ?18,
                 notif_announcements = ?19,
-                notif_assignments = ?20,
-                notif_due_soon = ?21,
+                notif_announcements_general = ?20,
+                notif_assignments = ?21,
+                notif_due_soon = ?22,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -469,6 +478,7 @@ impl Database {
                 settings.notif_downloads as i32,
                 settings.notif_mail as i32,
                 settings.notif_announcements as i32,
+                settings.notif_announcements_general as i32,
                 settings.notif_assignments as i32,
                 settings.notif_due_soon as i32,
             ],

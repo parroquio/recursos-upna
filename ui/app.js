@@ -59,6 +59,7 @@ const state = {
     items: [],
     activeId: null,
     siteFilter: "",
+    hideGeneral: false,
     search: "",
     pollTimer: null,
     subjectSiteLabels: {},
@@ -2551,18 +2552,20 @@ function syncAutostartDependentControls() {
 
 function syncNotificationSubControls() {
   const masterOn = $("set-notifications")?.checked ?? true;
+  const annOn = masterOn && ($("set-notif-announcements")?.checked ?? true);
   const pairs = [
-    ["row-notif-announcements", "set-notif-announcements"],
-    ["row-notif-assignments", "set-notif-assignments"],
-    ["row-notif-due-soon", "set-notif-due-soon"],
-    ["row-notif-mail", "set-notif-mail"],
-    ["row-notif-downloads", "set-notif-downloads"],
+    ["row-notif-announcements", "set-notif-announcements", masterOn],
+    ["row-notif-announcements-general", "set-notif-announcements-general", annOn],
+    ["row-notif-assignments", "set-notif-assignments", masterOn],
+    ["row-notif-due-soon", "set-notif-due-soon", masterOn],
+    ["row-notif-mail", "set-notif-mail", masterOn],
+    ["row-notif-downloads", "set-notif-downloads", masterOn],
   ];
-  for (const [rowId, checkId] of pairs) {
+  for (const [rowId, checkId, enabled] of pairs) {
     const row = $(rowId);
     const chk = $(checkId);
-    if (chk) chk.disabled = !masterOn;
-    if (row) row.classList.toggle("is-disabled", !masterOn);
+    if (chk) chk.disabled = !enabled;
+    if (row) row.classList.toggle("is-disabled", !enabled);
   }
 }
 
@@ -2594,6 +2597,7 @@ function buildSettingsPayloadFromForm() {
     notif_downloads: $("set-notif-downloads")?.checked ?? true,
     notif_mail: $("set-notif-mail")?.checked ?? true,
     notif_announcements: $("set-notif-announcements")?.checked ?? true,
+    notif_announcements_general: $("set-notif-announcements-general")?.checked ?? false,
     notif_assignments: $("set-notif-assignments")?.checked ?? true,
     notif_due_soon: $("set-notif-due-soon")?.checked ?? true,
     theme: $("set-theme").value,
@@ -2660,6 +2664,7 @@ function populateSettingsForm() {
   if ($("set-notif-downloads")) $("set-notif-downloads").checked = s.notif_downloads ?? true;
   if ($("set-notif-mail")) $("set-notif-mail").checked = s.notif_mail ?? true;
   if ($("set-notif-announcements")) $("set-notif-announcements").checked = s.notif_announcements ?? true;
+  if ($("set-notif-announcements-general")) $("set-notif-announcements-general").checked = s.notif_announcements_general ?? false;
   if ($("set-notif-assignments")) $("set-notif-assignments").checked = s.notif_assignments ?? true;
   if ($("set-notif-due-soon")) $("set-notif-due-soon").checked = s.notif_due_soon ?? true;
   syncNotificationSubControls();
@@ -2959,6 +2964,21 @@ async function saveSubjectsEditModal() {
     state.announcements.siteFilter = e.target.value || "";
     renderAnnouncementsList();
   });
+  const hideGeneralSwitch = $("chk-announcements-hide-general");
+  if (hideGeneralSwitch) {
+    const savedHide = localStorage.getItem("recursos_upna_hide_general_ann") === "1";
+    state.announcements.hideGeneral = savedHide;
+    hideGeneralSwitch.checked = savedHide;
+    hideGeneralSwitch.addEventListener("change", () => {
+      state.announcements.hideGeneral = Boolean(hideGeneralSwitch.checked);
+      localStorage.setItem(
+        "recursos_upna_hide_general_ann",
+        state.announcements.hideGeneral ? "1" : "0"
+      );
+      renderAnnouncementsSiteFilter();
+      renderAnnouncementsList();
+    });
+  }
   $("announcements-search-input")?.addEventListener("input", (e) => {
     state.announcements.search = (e.target.value || "").trim().toLowerCase();
     renderAnnouncementsList();
@@ -3230,12 +3250,16 @@ async function saveSubjectsEditModal() {
   });
   for (const id of [
     "set-notif-announcements",
+    "set-notif-announcements-general",
     "set-notif-assignments",
     "set-notif-due-soon",
     "set-notif-mail",
     "set-notif-downloads",
   ]) {
-    $(id)?.addEventListener("change", () => persistSettings());
+    $(id)?.addEventListener("change", () => {
+      if (id === "set-notif-announcements") syncNotificationSubControls();
+      persistSettings();
+    });
   }
 
   $("set-mail-signature-enabled").addEventListener("change", () => {
@@ -4181,6 +4205,11 @@ async function openAnnouncementsForSubject(subject) {
   }
 }
 
+function isGeneralAnnouncement(item) {
+  const title = (item?.site_title || "").trim().toLowerCase();
+  return !title || title === "general";
+}
+
 function renderAnnouncementsSiteFilter() {
   const sel = $("announcements-site-filter");
   if (!sel) return;
@@ -4189,11 +4218,16 @@ function renderAnnouncementsSiteFilter() {
     if (sid) siteMap.set(sid, label || sid);
   }
   for (const item of state.announcements.items) {
+    if (state.announcements.hideGeneral && isGeneralAnnouncement(item)) continue;
     if (item.site_id && !siteMap.has(item.site_id)) {
       siteMap.set(item.site_id, item.site_title || item.site_id);
     }
   }
-  const current = state.announcements.siteFilter || "";
+  let current = state.announcements.siteFilter || "";
+  if (current && !siteMap.has(current)) {
+    current = "";
+    state.announcements.siteFilter = "";
+  }
   sel.innerHTML = `<option value="">${escapeHtml(t("announcements.allSubjects"))}</option>`;
   Array.from(siteMap.entries())
     .sort((a, b) => a[1].localeCompare(b[1]))
@@ -4226,6 +4260,7 @@ function renderAnnouncementsList() {
   const q = state.announcements.search || "";
 
   const filtered = state.announcements.items.filter((a) => {
+    if (state.announcements.hideGeneral && isGeneralAnnouncement(a)) return false;
     if (siteFilter && a.site_id !== siteFilter) return false;
     if (q) {
       const hay = `${a.title} ${a.site_title} ${a.author}`.toLowerCase();

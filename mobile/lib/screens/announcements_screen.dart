@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -25,17 +26,45 @@ class AnnouncementsScreen extends StatefulWidget {
 }
 
 class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
+  static const String _kHideGeneralPrefKey = 'recursos_upna_hide_general_ann';
+
   List<AnnouncementItem> _items = [];
   bool _loading = true;
   String? _error;
   String _search = '';
   String? _siteFilter;
   String? _resolvedSiteId;
+  bool _hideGeneral = false;
+
+  bool _isGeneralAnnouncement(AnnouncementItem item) {
+    final t = item.siteTitle.trim().toLowerCase();
+    return t.isEmpty || t == 'general';
+  }
 
   @override
   void initState() {
     super.initState();
+    _loadHideGeneralPref();
     _load(refresh: false).then((_) => _load(refresh: true));
+  }
+
+  Future<void> _loadHideGeneralPref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getBool(_kHideGeneralPrefKey) ?? false;
+      if (mounted && saved != _hideGeneral) {
+        setState(() => _hideGeneral = saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleHideGeneral(bool next) async {
+    Haptics.selection();
+    setState(() => _hideGeneral = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kHideGeneralPrefKey, next);
+    } catch (_) {}
   }
 
   Future<void> _load({required bool refresh}) async {
@@ -146,6 +175,9 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
 
     final siteMap = <String, String>{};
     for (final item in _items) {
+      if (widget.subjectId == null && _hideGeneral && _isGeneralAnnouncement(item)) {
+        continue;
+      }
       if (item.siteId.isNotEmpty && !siteMap.containsKey(item.siteId)) {
         siteMap[item.siteId] = item.siteTitle.isNotEmpty ? item.siteTitle : item.siteId;
       }
@@ -153,9 +185,15 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
     final siteEntries = siteMap.entries.toList()
       ..sort((a, b) => a.value.compareTo(b.value));
 
+    final effectiveSiteFilter =
+        (_siteFilter != null && siteMap.containsKey(_siteFilter)) ? _siteFilter : null;
+
     final filtered = _items.where((a) {
-      if (widget.subjectId == null && _siteFilter != null && _siteFilter!.isNotEmpty) {
-        if (a.siteId != _siteFilter) return false;
+      if (widget.subjectId == null && _hideGeneral && _isGeneralAnnouncement(a)) {
+        return false;
+      }
+      if (widget.subjectId == null && effectiveSiteFilter != null && effectiveSiteFilter.isNotEmpty) {
+        if (a.siteId != effectiveSiteFilter) return false;
       }
       if (_search.isNotEmpty) {
         final hay = '${a.title} ${a.siteTitle} ${a.author}'.toLowerCase();
@@ -201,10 +239,24 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                 ),
+                if (widget.subjectId == null) ...[
+                  const SizedBox(height: 4),
+                  SwitchListTile(
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                    title: Text(
+                      i18n.t('announcements.hideGeneral'),
+                      style: const TextStyle(fontSize: 13.5),
+                    ),
+                    value: _hideGeneral,
+                    onChanged: _toggleHideGeneral,
+                  ),
+                ],
                 if (widget.subjectId == null && siteEntries.length > 1) ...[
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 6),
                   DropdownButtonFormField<String>(
-                    initialValue: siteMap.containsKey(_siteFilter) ? _siteFilter : '',
+                    initialValue: effectiveSiteFilter ?? '',
                     isExpanded: true,
                     decoration: InputDecoration(
                       isDense: true,

@@ -310,6 +310,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         SwitchListTile(
                           dense: true,
+                          contentPadding: const EdgeInsets.only(left: 16),
+                          title: Text(i18n.t('settings.notifAnnouncementsGeneral')),
+                          subtitle: Text(i18n.t('settings.notifAnnouncementsGeneralDesc')),
+                          value: s.notifAnnouncementsGeneral,
+                          onChanged: (s.notifications && s.notifAnnouncements)
+                              ? (v) {
+                                  Haptics.selection();
+                                  _persist(override: s.copyWith(notifAnnouncementsGeneral: v));
+                                }
+                              : null,
+                        ),
+                        SwitchListTile(
+                          dense: true,
                           contentPadding: EdgeInsets.zero,
                           title: Text(i18n.t('settings.notifAssignments')),
                           subtitle: Text(i18n.t('settings.notifAssignmentsDesc')),

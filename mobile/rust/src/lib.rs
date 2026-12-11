@@ -1251,10 +1251,21 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             let fetched = runtime()
                 .block_on(announcements::fetch_user_announcements(&user, &pass, 60, 90))?;
             let newly_added = st.db.upsert_announcements(&fetched, !had_baseline)?;
+            let allow_general = st
+                .db
+                .get_user_settings()
+                .ok()
+                .flatten()
+                .map(|s| s.notif_announcements_general)
+                .unwrap_or(false);
+            let notifiable: Vec<&announcements::AnnouncementItem> = newly_added
+                .iter()
+                .filter(|a| allow_general || !announcements::is_general_announcement(a))
+                .collect();
             let unread_count = st.db.count_unread_announcements().unwrap_or(0);
-            let latest = newly_added.first();
+            let latest = notifiable.first().copied();
             Ok(json!({
-                "new_count": if had_baseline { newly_added.len() } else { 0 },
+                "new_count": if had_baseline { notifiable.len() } else { 0 },
                 "unread_count": unread_count,
                 "latest_id": latest.map(|a| a.id.clone()),
                 "latest_site_id": latest.map(|a| a.site_id.clone()),

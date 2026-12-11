@@ -2541,10 +2541,23 @@ async fn announcements_check_new(
     let fetched = announcements::fetch_user_announcements(&user, &pass, 60, 90).await?;
     let newly_added = state.db.upsert_announcements(&fetched, !had_baseline)?;
 
-    if had_baseline && !newly_added.is_empty() {
+    let allow_general = state
+        .db
+        .get_user_settings()
+        .ok()
+        .flatten()
+        .map(|s| s.notif_announcements_general)
+        .unwrap_or(false);
+
+    let notifiable: Vec<&AnnouncementItem> = newly_added
+        .iter()
+        .filter(|a| allow_general || !announcements::is_general_announcement(a))
+        .collect();
+
+    if had_baseline && !notifiable.is_empty() {
         let lang = get_ui_lang(&state);
-        if newly_added.len() == 1 {
-            let a = &newly_added[0];
+        if notifiable.len() == 1 {
+            let a = notifiable[0];
             let (title, body) = match lang {
                 "eu" => (
                     format!("Iragarki berria: {}", a.site_title),
@@ -2574,15 +2587,15 @@ async fn announcements_check_new(
             let (title, body) = match lang {
                 "eu" => (
                     "Iragarki berriak MiAularion",
-                    format!("{} iragarki berri dituzu.", newly_added.len()),
+                    format!("{} iragarki berri dituzu.", notifiable.len()),
                 ),
                 "en" => (
                     "New announcements in MiAulario",
-                    format!("You have {} new announcements.", newly_added.len()),
+                    format!("You have {} new announcements.", notifiable.len()),
                 ),
                 _ => (
                     "Nuevos anuncios en MiAulario",
-                    format!("Tienes {} anuncios nuevos.", newly_added.len()),
+                    format!("Tienes {} anuncios nuevos.", notifiable.len()),
                 ),
             };
             notify_category_if_enabled(
@@ -2598,7 +2611,7 @@ async fn announcements_check_new(
 
     let unread_count = state.db.count_unread_announcements().unwrap_or(0);
     Ok(AnnouncementsCheckResult {
-        new_count: if had_baseline { newly_added.len() } else { 0 },
+        new_count: if had_baseline { notifiable.len() } else { 0 },
         unread_count,
     })
 }

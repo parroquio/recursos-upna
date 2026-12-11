@@ -30,6 +30,12 @@ pub struct AnnouncementItem {
     pub is_read: bool,
 }
 
+/// Returns true if an announcement belongs to "General" (UPNA-wide / non-subject announcements).
+pub fn is_general_announcement(item: &AnnouncementItem) -> bool {
+    let title = item.site_title.trim();
+    title.is_empty() || title.eq_ignore_ascii_case("general")
+}
+
 #[derive(Debug, Clone)]
 struct CachedSakaiSession {
     username: String,

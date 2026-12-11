@@ -419,6 +419,13 @@
                 <option value="" data-i18n="announcements.allSubjects">Todas las asignaturas</option>
               </select>
             </div>
+            <label class="announcements-switch-row" for="chk-announcements-hide-general">
+              <span data-i18n="announcements.hideGeneral">Ocultar propaganda de la UPNA</span>
+              <span class="ui-switch">
+                <input id="chk-announcements-hide-general" type="checkbox" />
+                <span class="ui-switch-slider"></span>
+              </span>
+            </label>
             <input id="announcements-search-input" type="text" data-i18n-placeholder="announcements.searchPlaceholder" placeholder="Buscar por título, asignatura o autor..." />
           </div>
 
@@ -769,6 +776,13 @@
                 <small data-i18n="settings.notifAnnouncementsDesc">Avisar cuando se publique un anuncio en MiAulario</small>
               </div>
               <input id="set-notif-announcements" type="checkbox" />
+            </label>
+            <label id="row-notif-announcements-general" class="toggle-row toggle-subrow">
+              <div>
+                <strong data-i18n="settings.notifAnnouncementsGeneralTitle">Notificaciones de propaganda (General)</strong>
+                <small data-i18n="settings.notifAnnouncementsGeneralDesc">Avisar también cuando se publique un anuncio general de la UPNA</small>
+              </div>
+              <input id="set-notif-announcements-general" type="checkbox" />
             </label>
             <label id="row-notif-assignments" class="toggle-row toggle-subrow">
               <div>

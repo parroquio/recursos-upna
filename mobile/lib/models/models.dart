@@ -14,6 +14,7 @@ class UserSettings {
   final bool notifDownloads;
   final bool notifMail;
   final bool notifAnnouncements;
+  final bool notifAnnouncementsGeneral;
   final bool notifAssignments;
   final bool notifDueSoon;
   final String theme;
@@ -37,6 +38,7 @@ class UserSettings {
     this.notifDownloads = true,
     this.notifMail = true,
     this.notifAnnouncements = true,
+    this.notifAnnouncementsGeneral = false,
     this.notifAssignments = true,
     this.notifDueSoon = true,
     required this.theme,
@@ -63,6 +65,7 @@ class UserSettings {
       notifDownloads: (j['notif_downloads'] ?? true) as bool,
       notifMail: (j['notif_mail'] ?? true) as bool,
       notifAnnouncements: (j['notif_announcements'] ?? true) as bool,
+      notifAnnouncementsGeneral: (j['notif_announcements_general'] ?? false) as bool,
       notifAssignments: (j['notif_assignments'] ?? true) as bool,
       notifDueSoon: (j['notif_due_soon'] ?? true) as bool,
       theme: (j['theme'] ?? 'system') as String,
@@ -88,6 +91,7 @@ class UserSettings {
         'notif_downloads': notifDownloads,
         'notif_mail': notifMail,
         'notif_announcements': notifAnnouncements,
+        'notif_announcements_general': notifAnnouncementsGeneral,
         'notif_assignments': notifAssignments,
         'notif_due_soon': notifDueSoon,
         'theme': theme,
@@ -109,6 +113,7 @@ class UserSettings {
     bool? notifDownloads,
     bool? notifMail,
     bool? notifAnnouncements,
+    bool? notifAnnouncementsGeneral,
     bool? notifAssignments,
     bool? notifDueSoon,
     String? theme,
@@ -132,6 +137,7 @@ class UserSettings {
       notifDownloads: notifDownloads ?? this.notifDownloads,
       notifMail: notifMail ?? this.notifMail,
       notifAnnouncements: notifAnnouncements ?? this.notifAnnouncements,
+      notifAnnouncementsGeneral: notifAnnouncementsGeneral ?? this.notifAnnouncementsGeneral,
       notifAssignments: notifAssignments ?? this.notifAssignments,
       notifDueSoon: notifDueSoon ?? this.notifDueSoon,
       theme: theme ?? this.theme,
