@@ -870,6 +870,26 @@
     </div>
   </div>
 
+  <!-- OPENING IN DESKTOP APP MODAL -->
+  <div id="external-open-modal" class="modal-overlay hidden">
+    <div class="dialog-card external-open-dialog">
+      <div id="external-open-icon" class="external-open-icon is-loading" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+          <polyline points="15 3 21 3 21 9"/>
+          <line x1="10" y1="14" x2="21" y2="3"/>
+        </svg>
+      </div>
+      <h3 id="external-open-title" class="external-open-title" data-i18n="externalOpen.title">Abriendo en la aplicación de escritorio</h3>
+      <div id="external-open-filename" class="external-open-filename"></div>
+      <p id="external-open-status" class="muted external-open-status" data-i18n="externalOpen.opening">Descargando y abriendo el documento en su aplicación predeterminada...</p>
+      <div class="external-open-actions">
+        <button id="btn-external-open-retry" type="button" class="btn btn-primary" data-i18n="externalOpen.retry">Reintentar</button>
+        <button id="btn-external-open-close" type="button" class="btn btn-secondary" data-i18n="externalOpen.close">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <!-- COMPOSE MAIL MODAL -->
   <div id="mail-compose-modal" class="modal-overlay hidden">
     <div class="compose-dialog">

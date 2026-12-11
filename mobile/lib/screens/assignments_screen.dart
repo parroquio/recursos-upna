@@ -547,15 +547,26 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
       '.Mrphs-toolTitleNav, .Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
       '  display: none !important;',
       '}',
+      'html, body {',
+      '  overflow: auto !important;',
+      '  overflow-x: hidden !important;',
+      '  height: auto !important;',
+      '  min-height: 100% !important;',
+      '}',
       '#pageBody, .portal-container, .Mrphs-portalWrapper {',
       '  display: block !important;',
       '  grid-template-columns: 1fr !important;',
+      '  overflow: visible !important;',
       '  margin: 0 !important;',
       '  padding: 0 !important;',
       '  height: auto !important;',
-      '  min-height: 100vh !important;',
+      '  max-height: none !important;',
+      '  min-height: 100% !important;',
       '}',
       '.portal-main-container, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent, main {',
+      '  overflow: visible !important;',
+      '  height: auto !important;',
+      '  max-height: none !important;',
       '  margin: 0 !important;',
       '  padding: 6px 10px !important;',
       '  max-width: 100% !important;',
@@ -655,10 +666,14 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
               }
               return NavigationDecision.navigate;
             },
+            onPageStarted: (_) {
+              if (mounted) setState(() => _portalPageLoading = true);
+            },
             onPageFinished: (_) async {
               try {
                 await ctrl.runJavaScript(_kCleanSakaiAssignmentJs);
               } catch (_) {}
+              await Future<void>.delayed(const Duration(milliseconds: 120));
               if (mounted) setState(() => _portalPageLoading = false);
             },
           ),
@@ -766,7 +781,13 @@ class _AssignmentDetailScreenState extends State<AssignmentDetailScreen> {
     return Stack(
       children: [
         WebViewWidget(controller: _portalCtrl!),
-        if (_portalPageLoading) const LinearProgressIndicator(),
+        if (_portalPageLoading)
+          Positioned.fill(
+            child: ColoredBox(
+              color: Theme.of(context).colorScheme.surface,
+              child: const Center(child: CircularProgressIndicator()),
+            ),
+          ),
       ],
     );
   }
@@ -810,15 +831,26 @@ class _AssignmentPortalWebViewScreenState extends State<AssignmentPortalWebViewS
       '.Mrphs-toolTitleNav, .Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
       '  display: none !important;',
       '}',
+      'html, body {',
+      '  overflow: auto !important;',
+      '  overflow-x: hidden !important;',
+      '  height: auto !important;',
+      '  min-height: 100% !important;',
+      '}',
       '#pageBody, .portal-container, .Mrphs-portalWrapper {',
       '  display: block !important;',
       '  grid-template-columns: 1fr !important;',
+      '  overflow: visible !important;',
       '  margin: 0 !important;',
       '  padding: 0 !important;',
       '  height: auto !important;',
-      '  min-height: 100vh !important;',
+      '  max-height: none !important;',
+      '  min-height: 100% !important;',
       '}',
       '.portal-main-container, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent, main {',
+      '  overflow: visible !important;',
+      '  height: auto !important;',
+      '  max-height: none !important;',
       '  margin: 0 !important;',
       '  padding: 6px 10px !important;',
       '  max-width: 100% !important;',

@@ -2033,18 +2033,59 @@ function isMicrosoftFile(item) {
   return MICROSOFT_EXTS.has((item.extension || "").toLowerCase());
 }
 
+let lastExternalOpenAction = null;
+
+function closeExternalOpenModal() {
+  closeModalAnimated($("external-open-modal"));
+}
+
+async function openWithDesktopAppModal(fileName, openFn) {
+  const modal = $("external-open-modal");
+  const iconEl = $("external-open-icon");
+  const titleEl = $("external-open-title");
+  const nameEl = $("external-open-filename");
+  const statusEl = $("external-open-status");
+  const retryBtn = $("btn-external-open-retry");
+
+  lastExternalOpenAction = { fileName, openFn };
+  if (nameEl) nameEl.textContent = fileName || "Documento";
+  if (titleEl) titleEl.textContent = t("externalOpen.title");
+  if (statusEl) statusEl.textContent = t("externalOpen.opening");
+  if (iconEl) {
+    iconEl.classList.remove("is-error");
+    iconEl.classList.add("is-loading");
+  }
+  if (retryBtn) retryBtn.disabled = true;
+
+  if (modal) openModalAnimated(modal);
+
+  try {
+    await openFn();
+    if (iconEl) iconEl.classList.remove("is-loading", "is-error");
+    if (titleEl) titleEl.textContent = t("externalOpen.title");
+    if (statusEl) statusEl.textContent = t("externalOpen.opened");
+  } catch (err) {
+    if (iconEl) {
+      iconEl.classList.remove("is-loading");
+      iconEl.classList.add("is-error");
+    }
+    if (titleEl) titleEl.textContent = t("externalOpen.errorTitle");
+    if (statusEl) statusEl.textContent = String(err);
+  } finally {
+    if (retryBtn) retryBtn.disabled = false;
+  }
+}
+
 async function openExternalFile(item) {
   if (!state.activeSubject) return;
-  try {
-    showToast(t("files.toastOpeningExternal", { name: item.name }));
-    await invoke("open_webdav_file_external", {
-      subjectId: state.activeSubject.id,
+  const subjectId = state.activeSubject.id;
+  await openWithDesktopAppModal(item.name, () =>
+    invoke("open_webdav_file_external", {
+      subjectId,
       relPath: item.rel_path,
       fileName: item.name,
-    });
-  } catch (err) {
-    showToast(t("files.toastOpenExternalError", { name: item.name, err }), "error");
-  }
+    })
+  );
 }
 
 // --- Downloads ---
@@ -2329,9 +2370,9 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
           icon: "externalLink",
           action: () => {
             if (state.activePreview?.local_path) {
-              invoke("open_local_file", { path: state.activePreview.local_path }).catch((err) =>
-                showToast(String(err), "error")
-              );
+              const localPath = state.activePreview.local_path;
+              const fname = state.activePreview.file_name || "Documento";
+              openWithDesktopAppModal(fname, () => invoke("open_local_file", { path: localPath }));
             }
           },
         },
@@ -2959,6 +3000,15 @@ async function saveSubjectsEditModal() {
   $("preview-modal").addEventListener("click", (e) => {
     if (e.target === $("preview-modal")) closePreview();
   });
+  $("btn-external-open-close")?.addEventListener("click", closeExternalOpenModal);
+  $("external-open-modal")?.addEventListener("click", (e) => {
+    if (e.target === $("external-open-modal")) closeExternalOpenModal();
+  });
+  $("btn-external-open-retry")?.addEventListener("click", () => {
+    if (lastExternalOpenAction) {
+      openWithDesktopAppModal(lastExternalOpenAction.fileName, lastExternalOpenAction.openFn);
+    }
+  });
   attachMouseNavListeners(window);
 
   document.addEventListener("keydown", (e) => {
@@ -2984,6 +3034,8 @@ async function saveSubjectsEditModal() {
     if (e.key === "Escape") {
       if (!$("custom-context-menu").classList.contains("hidden")) {
         hideContextMenu();
+      } else if (isModalVisible($("external-open-modal"))) {
+        closeExternalOpenModal();
       } else if (isModalVisible($("preview-modal"))) {
         closePreview();
       } else if (isModalVisible($("mail-compose-modal"))) {
@@ -3102,11 +3154,9 @@ async function saveSubjectsEditModal() {
 
   $("btn-preview-open-system").addEventListener("click", async () => {
     if (!state.activePreview) return;
-    try {
-      await invoke("open_local_file", { path: state.activePreview.local_path });
-    } catch (err) {
-      showToast(String(err), "error");
-    }
+    const localPath = state.activePreview.local_path;
+    const fname = state.activePreview.file_name || "Documento";
+    await openWithDesktopAppModal(fname, () => invoke("open_local_file", { path: localPath }));
   });
 
   $("btn-preview-download").addEventListener("click", () => {
@@ -3712,12 +3762,9 @@ function renderMisitioTable() {
 }
 
 async function openMisitioExternalFile(item) {
-  try {
-    showToast(t("files.toastOpeningExternal", { name: item.name }));
-    await invoke("misitio_open_file_external", { relPath: item.rel_path, fileName: item.name });
-  } catch (err) {
-    showToast(t("files.toastOpenExternalError", { name: item.name, err }), "error");
-  }
+  await openWithDesktopAppModal(item.name, () =>
+    invoke("misitio_open_file_external", { relPath: item.rel_path, fileName: item.name })
+  );
 }
 
 async function openMisitioPreview(item) {
@@ -4519,10 +4566,31 @@ function hideEmbeddedAssignmentPortal() {
   invoke("hide_embedded_assignment_portal").catch(() => {});
 }
 
+function getFileExtensionFromNameOrUrl(name, url) {
+  const candidate = (name || url?.split("?")[0]?.split("#")[0]?.split("/").pop() || "").trim();
+  const dot = candidate.lastIndexOf(".");
+  return dot > 0 && dot < candidate.length - 1 ? candidate.slice(dot + 1).toLowerCase() : "";
+}
+
 async function openSakaiAttachmentPreview(url, name = "") {
   if (!url) return;
+  let displayName = name || url.split("/").pop()?.split("?")[0] || "Adjunto";
+  try {
+    displayName = decodeURIComponent(displayName);
+  } catch (_) {}
+
+  const ext = getFileExtensionFromNameOrUrl(displayName, url);
+  if (MICROSOFT_EXTS.has(ext)) {
+    await openWithDesktopAppModal(displayName, () =>
+      invoke("open_sakai_attachment_external", {
+        url,
+        fileName: displayName,
+      })
+    );
+    return;
+  }
+
   revokePreviewBlobs();
-  const displayName = name || url.split("/").pop()?.split("?")[0] || "Adjunto";
   $("preview-filename").textContent = displayName;
   $("preview-meta").textContent = t("preview.loading");
   $("preview-body").innerHTML = `<div class="empty-state"><p>${escapeHtml(t("preview.loading"))}</p></div>`;
@@ -4531,8 +4599,17 @@ async function openSakaiAttachmentPreview(url, name = "") {
   try {
     const payload = await invoke("preview_sakai_attachment", {
       url,
-      fileName: name || "",
+      fileName: displayName,
     });
+    const resolvedExt = (payload.extension || "").toLowerCase();
+    if (MICROSOFT_EXTS.has(resolvedExt)) {
+      closePreview();
+      const resolvedName = payload.file_name || displayName;
+      await openWithDesktopAppModal(resolvedName, () =>
+        invoke("open_local_file", { path: payload.local_path })
+      );
+      return;
+    }
     state.activePreview = { ...payload, url, isSakaiAttachment: true };
     $("preview-filename").textContent = payload.file_name || displayName;
     $("preview-meta").textContent = `${(payload.extension || t("files.typeFile")).toUpperCase()} · ${formatSize(payload.size)}`;

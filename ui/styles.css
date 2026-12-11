@@ -1191,6 +1191,75 @@ input:focus, select:focus, textarea:focus {
   padding: 20px;
 }
 
+.external-open-dialog {
+  max-width: 420px;
+  padding: 28px 24px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.external-open-icon {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(227, 37, 38, 0.12);
+  color: var(--accent-bright);
+  margin-bottom: 4px;
+}
+
+.external-open-icon.is-loading {
+  animation: externalPulse 1.4s ease-in-out infinite;
+}
+
+.external-open-icon.is-error {
+  background: rgba(239, 68, 68, 0.16);
+  color: #ef4444;
+  animation: none;
+}
+
+@keyframes externalPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.06); opacity: 0.78; }
+}
+
+.external-open-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.external-open-filename {
+  max-width: 100%;
+  padding: 5px 12px;
+  border-radius: 8px;
+  background: var(--bg-soft, rgba(128, 128, 128, 0.12));
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.external-open-status {
+  margin: 2px 0 8px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.external-open-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  margin-top: 4px;
+}
+
 .dialog-card {
   width: 100%;
   max-width: 520px;

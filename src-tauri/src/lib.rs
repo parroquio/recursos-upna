@@ -2864,40 +2864,56 @@ const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
 
   if (!location.pathname.includes('/portal/')) return;
   function applyCleanSakai() {
-    if (!document.getElementById('recursos-upna-clean-sakai')) {
-      var st = document.createElement('style');
-      st.id = 'recursos-upna-clean-sakai';
-      st.textContent = [
-        '#mastHead, .Mrphs-topHeader, .Mrphs-mainHeader, .Mrphs-headerLogo,',
-        'header.portal-header, .portal-header, #logoWrapper, #topnav_container, .portal-pasystem,',
-        'aside#portal-nav-sidebar, #portal-nav-sidebar, .portal-nav-sidebar, .sakai-sitesAndToolsNav,',
-        '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy, #linkNav,',
-        '#toolMenuWrap, #toolMenu, .Mrphs-toolsNav__menuitem, .Mrphs-skipNav, #skipNav,',
-        'footer.portal-footer, .portal-footer, .Mrphs-portalFooter, #footer, .Mrphs-footer,',
-        'nav.portal-mobilebar, .portal-mobilebar, #portalChat, .Mrphs-portalChat,',
-        '#roleSwitch, .Mrphs-roleSwitch, .portal-role-switch,',
-        '.Mrphs-toolTitleNav, .Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
-        '  display: none !important;',
-        '}',
-        '#pageBody, .portal-container, .Mrphs-portalWrapper {',
-        '  display: block !important;',
-        '  grid-template-columns: 1fr !important;',
-        '  margin: 0 !important;',
-        '  padding: 0 !important;',
-        '  height: auto !important;',
-        '  min-height: 100vh !important;',
-        '}',
-        '.portal-main-container, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent, main {',
-        '  margin: 0 !important;',
-        '  padding: 6px 12px !important;',
-        '  max-width: 100% !important;',
-        '  width: 100% !important;',
-        '  left: 0 !important;',
-        '}',
-        '.portletBody { padding: 8px 10px !important; }'
-      ].join('\n');
-      (document.head || document.documentElement).appendChild(st);
-    }
+    if (document.getElementById('recursos-upna-clean-sakai')) return true;
+    var root = document.head || document.documentElement;
+    if (!root) return false;
+    var st = document.createElement('style');
+    st.id = 'recursos-upna-clean-sakai';
+    st.textContent = [
+      '#mastHead, .Mrphs-topHeader, .Mrphs-mainHeader, .Mrphs-headerLogo,',
+      'header.portal-header, .portal-header, #logoWrapper, #topnav_container, .portal-pasystem,',
+      'aside#portal-nav-sidebar, #portal-nav-sidebar, .portal-nav-sidebar, .sakai-sitesAndToolsNav,',
+      '#siteNavWrapper, .Mrphs-sitesNav, .Mrphs-siteHierarchy, #linkNav,',
+      '#toolMenuWrap, #toolMenu, .Mrphs-toolsNav__menuitem, .Mrphs-skipNav, #skipNav,',
+      'footer.portal-footer, .portal-footer, .Mrphs-portalFooter, #footer, .Mrphs-footer,',
+      'nav.portal-mobilebar, .portal-mobilebar, #portalChat, .Mrphs-portalChat,',
+      '#roleSwitch, .Mrphs-roleSwitch, .portal-role-switch,',
+      '.Mrphs-toolTitleNav, .Mrphs-toolTitleNav__button_container, .Mrphs-toolTitleNav__link--help, .Mrphs-toolTitleNav__link--directurl {',
+      '  display: none !important;',
+      '}',
+      'html, body {',
+      '  overflow: auto !important;',
+      '  overflow-x: hidden !important;',
+      '  height: auto !important;',
+      '  min-height: 100% !important;',
+      '}',
+      '#pageBody, .portal-container, .Mrphs-portalWrapper {',
+      '  display: block !important;',
+      '  grid-template-columns: 1fr !important;',
+      '  overflow: visible !important;',
+      '  margin: 0 !important;',
+      '  padding: 0 !important;',
+      '  height: auto !important;',
+      '  max-height: none !important;',
+      '  min-height: 100% !important;',
+      '}',
+      '.portal-main-container, .Mrphs-pagebody, #content, .Mrphs-container, .Mrphs-pageColumns--single, .Mrphs-mainContent, main {',
+      '  overflow: visible !important;',
+      '  height: auto !important;',
+      '  max-height: none !important;',
+      '  margin: 0 !important;',
+      '  padding: 6px 12px !important;',
+      '  max-width: 100% !important;',
+      '  width: 100% !important;',
+      '  left: 0 !important;',
+      '}',
+      '.portletBody { padding: 8px 10px !important; }'
+    ].join('\n');
+    root.appendChild(st);
+    return true;
+  }
+
+  function cleanForms() {
     try {
       var forms = document.querySelectorAll('form[action]');
       for (var i = 0; i < forms.length; i++) {
@@ -2914,10 +2930,25 @@ const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
       }
     } catch (_) {}
   }
+
+  // Inject CSS immediately at document_start before first paint (no flash of UPNA header/sidebar)
+  if (!applyCleanSakai()) {
+    try {
+      var obs = new MutationObserver(function() {
+        if (applyCleanSakai()) obs.disconnect();
+      });
+      obs.observe(document, { childList: true, subtree: true });
+    } catch (_) {}
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', applyCleanSakai);
+    document.addEventListener('DOMContentLoaded', function() {
+      applyCleanSakai();
+      cleanForms();
+    });
   } else {
     applyCleanSakai();
+    cleanForms();
   }
 })();
 "#;
@@ -3118,6 +3149,39 @@ async fn download_sakai_attachment(
         },
     );
     Ok(dest_str)
+}
+
+#[tauri::command]
+async fn open_sakai_attachment_external(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    file_name: String,
+) -> Result<String, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (bytes, resolved_name, _) =
+        announcements::download_sakai_url_bytes(&user, &pass, &url, &file_name).await?;
+
+    let cache_root = get_temp_cache_root(&app, &state);
+    let cache_dir = cache_root.join("sakai_attachments");
+    tokio::fs::create_dir_all(&cache_dir)
+        .await
+        .map_err(|e| format!("Error creando caché temporal: {e}"))?;
+
+    let safe_name = webdav::sanitize_filename(&resolved_name);
+    let local_path = cache_dir.join(&safe_name);
+    tokio::fs::write(&local_path, &bytes)
+        .await
+        .map_err(|e| format!("Error guardando adjunto en caché temporal: {e}"))?;
+
+    enforce_temp_cache_limit(&cache_root, MAX_TEMP_CACHE_BYTES, Some(&local_path));
+
+    let path_str = local_path.to_string_lossy().to_string();
+    app.opener()
+        .open_path(&path_str, None::<&str>)
+        .map_err(|e| format!("No se pudo abrir con la aplicación de escritorio: {e}"))?;
+
+    Ok(resolved_name)
 }
 
 #[tauri::command]
@@ -4050,6 +4114,7 @@ pub fn run() {
             update_embedded_assignment_bounds,
             hide_embedded_assignment_portal,
             preview_sakai_attachment,
+            open_sakai_attachment_external,
             download_sakai_attachment,
             open_authenticated_sakai_url,
             get_subject_citas_url,
