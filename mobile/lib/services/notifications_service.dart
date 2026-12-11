@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -7,12 +9,17 @@ import '../i18n/app_i18n.dart';
 import 'rust_bridge.dart';
 
 const String kBgMailCheckTask = 'recursos_upna_mail_check';
+const String kNotificationChannelId = 'recursos_upna_general';
+const String kNotificationChannelName = 'Recursos UPNA';
+const String kNotificationChannelDesc =
+    'Descargas, anuncios, tareas y correos nuevos de Recursos UPNA';
 
 @pragma('vm:entry-point')
 void callbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
     try {
       WidgetsFlutterBinding.ensureInitialized();
+      DartPluginRegistrant.ensureInitialized();
       await RustBridge.ensureInitialized();
       final session = await RustBridge.invoke('get_session_state') as Map<String, dynamic>;
       if (session['logged_in'] != true) return true;
@@ -22,11 +29,14 @@ void callbackDispatcher() {
       final i18n = AppI18n();
       await i18n.setLang(settings?['ui_language'] as String? ?? 'es', persist: false);
 
+      // Initialize local notifications without requesting runtime permission
+      // (there is no Activity attached in a WorkManager background isolate).
+      await NotificationsService.init(requestPermission: false);
+
       try {
         final res = await RustBridge.invoke('mail_check_new') as Map<String, dynamic>;
         final newCount = (res['new_count'] ?? 0) as int;
         if (newCount > 0 && settings?['notif_mail'] != false) {
-          await NotificationsService.init();
           if (newCount == 1) {
             await NotificationsService.show(
               title: i18n.t('mail.notifSingleTitle', {'subject': res['latest_subject'] ?? ''}),
@@ -47,7 +57,6 @@ void callbackDispatcher() {
         final annRes = await RustBridge.invoke('announcements_check_new') as Map<String, dynamic>;
         final newAnnCount = (annRes['new_count'] ?? 0) as int;
         if (newAnnCount > 0 && settings?['notif_announcements'] != false) {
-          await NotificationsService.init();
           if (newAnnCount == 1) {
             await NotificationsService.show(
               title: i18n.t('announcements.notifSingleTitle', {'site': annRes['latest_site_title'] ?? ''}),
@@ -68,7 +77,6 @@ void callbackDispatcher() {
         final assRes = await RustBridge.invoke('assignments_check_new') as Map<String, dynamic>;
         final newAssCount = (assRes['new_count'] ?? 0) as int;
         if (newAssCount > 0 && settings?['notif_assignments'] != false) {
-          await NotificationsService.init();
           if (newAssCount == 1) {
             await NotificationsService.show(
               title: i18n.t('assignments.notifSingleTitle', {'site': assRes['latest_site_title'] ?? ''}),
@@ -86,7 +94,6 @@ void callbackDispatcher() {
 
         final dueSoonCount = (assRes['due_soon_count'] ?? 0) as int;
         if (dueSoonCount > 0 && settings?['notif_due_soon'] != false) {
-          await NotificationsService.init();
           if (dueSoonCount == 1) {
             await NotificationsService.show(
               title: i18n.t('assignments.dueSoonSingleTitle', {'site': assRes['due_soon_latest_site_title'] ?? ''}),
@@ -142,26 +149,41 @@ class NotificationsService {
     }
   }
 
-  static Future<void> init() async {
-    if (_initialized) return;
-    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const settings = InitializationSettings(android: androidInit);
-    await _plugin.initialize(
-      settings,
-      onDidReceiveNotificationResponse: (resp) {
-        final payload = resp.payload;
-        if (payload == null || payload.isEmpty) return;
-        if (_onTap != null) {
-          _onTap!(payload);
-        } else {
-          _pendingPayload = payload;
-        }
-      },
-    );
-    await _plugin
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.requestNotificationsPermission();
-    _initialized = true;
+  static Future<void> init({bool requestPermission = true}) async {
+    if (!_initialized) {
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const settings = InitializationSettings(android: androidInit);
+      await _plugin.initialize(
+        settings,
+        onDidReceiveNotificationResponse: (resp) {
+          final payload = resp.payload;
+          if (payload == null || payload.isEmpty) return;
+          if (_onTap != null) {
+            _onTap!(payload);
+          } else {
+            _pendingPayload = payload;
+          }
+        },
+      );
+      final androidImpl = _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      await androidImpl?.createNotificationChannel(
+        const AndroidNotificationChannel(
+          kNotificationChannelId,
+          kNotificationChannelName,
+          description: kNotificationChannelDesc,
+          importance: Importance.high,
+        ),
+      );
+      _initialized = true;
+    }
+    if (requestPermission) {
+      try {
+        await _plugin
+            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+            ?.requestNotificationsPermission();
+      } catch (_) {}
+    }
   }
 
   static Future<void> show({
@@ -169,11 +191,11 @@ class NotificationsService {
     required String body,
     String? payload,
   }) async {
-    await init();
+    await init(requestPermission: false);
     const androidDetails = AndroidNotificationDetails(
-      'recursos_upna_general',
-      'Recursos UPNA',
-      channelDescription: 'Descargas, anuncios, tareas y correos nuevos de Recursos UPNA',
+      kNotificationChannelId,
+      kNotificationChannelName,
+      channelDescription: kNotificationChannelDesc,
       importance: Importance.high,
       priority: Priority.high,
     );
@@ -196,7 +218,7 @@ class NotificationsService {
       kBgMailCheckTask,
       frequency: const Duration(minutes: 15),
       constraints: Constraints(networkType: NetworkType.connected),
-      existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
     );
   }
 }

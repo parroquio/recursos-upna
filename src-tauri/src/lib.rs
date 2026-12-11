@@ -2836,6 +2836,18 @@ const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
       ].join('\n');
       (document.head || document.documentElement).appendChild(st);
     }
+    try {
+      var forms = document.querySelectorAll('form[action]');
+      for (var i = 0; i < forms.length; i++) {
+        var act = forms[i].getAttribute('action') || '';
+        if (act.indexOf('sakai.state.reset=') !== -1) {
+          forms[i].setAttribute(
+            'action',
+            act.replace(/([?&])sakai\.state\.reset=[^&]*&?/gi, '$1').replace(/[?&]$/, '')
+          );
+        }
+      }
+    } catch (_) {}
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', applyCleanSakai);
@@ -2844,6 +2856,221 @@ const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
   }
 })();
 "#;
+
+#[derive(Debug, Clone, Serialize)]
+struct AssignmentAttachmentOpenPayload {
+    url: String,
+    name: String,
+}
+
+fn is_sakai_attachment_url(url: &tauri::Url) -> bool {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    if !host.contains("miaulario.unavarra.es") {
+        return false;
+    }
+    let path = url.path().to_ascii_lowercase();
+    if path.starts_with("/access/") {
+        return true;
+    }
+    if path.contains("/attachment/") {
+        return true;
+    }
+    if let Some(last) = path.rsplit('/').next() {
+        if let Some((_, ext)) = last.rsplit_once('.') {
+            let ext = ext.to_ascii_lowercase();
+            if matches!(
+                ext.as_str(),
+                "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx"
+                    | "odt" | "ods" | "odp" | "rtf" | "txt" | "csv" | "md"
+                    | "zip" | "rar" | "7z" | "tar" | "gz"
+                    | "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp"
+                    | "mp3" | "wav" | "ogg" | "mp4" | "webm" | "mov"
+                    | "py" | "java" | "c" | "cpp" | "h" | "rs" | "js" | "ts" | "json" | "xml" | "sql"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_upna_or_sso_host(url: &tauri::Url) -> bool {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    host.is_empty()
+        || host.ends_with("unavarra.es")
+        || host.ends_with("rediris.es")
+        || host == "localhost"
+}
+
+fn extract_filename_from_url(url: &tauri::Url) -> String {
+    url.path_segments()
+        .and_then(|mut s| s.next_back())
+        .map(|seg| {
+            percent_encoding::percent_decode_str(seg)
+                .decode_utf8_lossy()
+                .trim()
+                .to_string()
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "adjunto".to_string())
+}
+
+fn emit_open_sakai_attachment(app: &AppHandle, url: &tauri::Url) {
+    let payload = AssignmentAttachmentOpenPayload {
+        url: url.as_str().to_string(),
+        name: extract_filename_from_url(url),
+    };
+    let _ = app.emit("assignment-open-attachment", payload);
+}
+
+#[tauri::command]
+async fn preview_sakai_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    file_name: String,
+) -> Result<PreviewPayload, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (bytes, resolved_name, content_type) =
+        announcements::download_sakai_url_bytes(&user, &pass, &url, &file_name).await?;
+
+    let cache_root = get_temp_cache_root(&app, &state);
+    let cache_dir = cache_root.join("sakai_attachments");
+    tokio::fs::create_dir_all(&cache_dir)
+        .await
+        .map_err(|e| format!("Error creando caché temporal: {e}"))?;
+
+    let safe_name = webdav::sanitize_filename(&resolved_name);
+    let local_path = cache_dir.join(&safe_name);
+    tokio::fs::write(&local_path, &bytes)
+        .await
+        .map_err(|e| format!("Error guardando adjunto en caché temporal: {e}"))?;
+
+    enforce_temp_cache_limit(&cache_root, MAX_TEMP_CACHE_BYTES, Some(&local_path));
+
+    let extension = local_path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    let mime_type = content_type
+        .filter(|m| !m.is_empty() && m != "application/octet-stream")
+        .unwrap_or_else(|| {
+            mime_guess::from_path(&local_path)
+                .first_or_octet_stream()
+                .essence_str()
+                .to_string()
+        });
+
+    let size = bytes.len() as u64;
+    let too_large_for_inline = bytes.len() > MAX_INLINE_PREVIEW_BYTES;
+    let base64_data = if too_large_for_inline {
+        None
+    } else {
+        Some(B64.encode(&bytes))
+    };
+
+    Ok(PreviewPayload {
+        local_path: local_path.to_string_lossy().to_string(),
+        file_name: resolved_name,
+        extension,
+        mime_type,
+        size,
+        base64_data,
+        too_large_for_inline,
+    })
+}
+
+#[tauri::command]
+async fn download_sakai_attachment(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    file_name: String,
+    ask_location: bool,
+) -> Result<String, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (bytes, resolved_name, _) =
+        announcements::download_sakai_url_bytes(&user, &pass, &url, &file_name).await?;
+
+    let safe_name = webdav::sanitize_filename(&resolved_name);
+    let dest_path: PathBuf = if ask_location {
+        let chosen = app
+            .dialog()
+            .file()
+            .set_file_name(&safe_name)
+            .blocking_save_file();
+        match chosen {
+            Some(fp) => fp
+                .into_path()
+                .map_err(|e| format!("Ruta no válida: {e}"))?,
+            None => return Err("Descarga cancelada".to_string()),
+        }
+    } else {
+        let base_dir = state
+            .db
+            .get_user_settings()?
+            .and_then(|s| s.download_dir)
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .unwrap_or_else(|| state.db.app_data_dir().join("downloads"));
+        base_dir.join(&safe_name)
+    };
+
+    if let Some(parent) = dest_path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Error creando carpeta de destino: {e}"))?;
+    }
+    tokio::fs::write(&dest_path, &bytes)
+        .await
+        .map_err(|e| format!("Error guardando archivo: {e}"))?;
+
+    let dest_str = dest_path.to_string_lossy().to_string();
+    let (title, body) = match get_ui_lang(&state) {
+        "eu" => (
+            "Deskarga osatuta",
+            format!("{resolved_name} behar bezala gordeta."),
+        ),
+        "en" => (
+            "Download completed",
+            format!("{resolved_name} saved successfully."),
+        ),
+        _ => (
+            "Descarga completada",
+            format!("{resolved_name} guardado correctamente."),
+        ),
+    };
+    notify_if_enabled(
+        &app,
+        &state,
+        title,
+        &body,
+        NotificationAction::RevealFile {
+            path: dest_str.clone(),
+        },
+    );
+    Ok(dest_str)
+}
+
+#[tauri::command]
+async fn open_authenticated_sakai_url(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    title: String,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let cookie_header = announcements::get_sakai_session_cookie(&user, &pass, false).await?;
+    let win_title = if title.trim().is_empty() {
+        "MiAulario".to_string()
+    } else {
+        format!("MiAulario — {}", title.trim())
+    };
+    open_sakai_portal_window(&app, "sakai-resource", &win_title, &url, &cookie_header, None)
+}
 
 fn open_sakai_portal_window(
     app: &AppHandle,
@@ -2865,6 +3092,9 @@ fn open_sakai_portal_window(
             let blank_url: tauri::Url = "about:blank"
                 .parse()
                 .map_err(|e| format!("URL inválida: {e}"))?;
+            let nav_app = app.clone();
+            let nw_app = app.clone();
+            let intercept_attachments = label != "sakai-resource";
             let mut builder = tauri::WebviewWindowBuilder::new(
                 app,
                 label,
@@ -2872,7 +3102,34 @@ fn open_sakai_portal_window(
             )
             .title(win_title)
             .inner_size(1120.0, 780.0)
-            .center();
+            .center()
+            .disable_drag_drop_handler()
+            .on_navigation(move |url| {
+                let scheme = url.scheme();
+                if scheme != "http" && scheme != "https" {
+                    return true;
+                }
+                if intercept_attachments && is_sakai_attachment_url(url) {
+                    emit_open_sakai_attachment(&nav_app, url);
+                    return false;
+                }
+                if !is_upna_or_sso_host(url) {
+                    let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
+                    return false;
+                }
+                true
+            })
+            .on_new_window(move |url, _features| {
+                if intercept_attachments && is_sakai_attachment_url(&url) {
+                    emit_open_sakai_attachment(&nw_app, &url);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                if !is_upna_or_sso_host(&url) {
+                    let _ = nw_app.opener().open_url(url.as_str(), None::<&str>);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                tauri::webview::NewWindowResponse::Allow
+            });
             if let Some(js) = init_script {
                 builder = builder.initialization_script(js);
             }
@@ -2895,13 +3152,25 @@ fn open_sakai_portal_window(
                                     let name = k.trim();
                                     let val = v.trim();
                                     if !name.is_empty() && !val.is_empty() {
+                                        let h_name = HSTRING::from(name);
+                                        let h_domain = HSTRING::from("miaulario.unavarra.es");
+                                        let h_path = HSTRING::from("/");
+                                        let _ = mgr.DeleteCookiesWithDomainAndPath(&h_name, &h_domain, &h_path);
+                                        let _ = mgr.DeleteCookiesWithDomainAndPath(
+                                            &h_name,
+                                            &HSTRING::from(".miaulario.unavarra.es"),
+                                            &h_path,
+                                        );
                                         if let Ok(cookie) = mgr.CreateCookie(
-                                            &HSTRING::from(name),
+                                            &h_name,
                                             &HSTRING::from(val),
-                                            &HSTRING::from("miaulario.unavarra.es"),
-                                            &HSTRING::from("/"),
+                                            &h_domain,
+                                            &h_path,
                                         ) {
                                             let _ = cookie.SetIsSecure(true);
+                                            if name.eq_ignore_ascii_case("JSESSIONID") {
+                                                let _ = cookie.SetIsHttpOnly(true);
+                                            }
                                             let _ = mgr.AddOrUpdateCookie(&cookie);
                                         }
                                     }
@@ -2930,6 +3199,9 @@ fn open_sakai_portal_window(
             let _ = existing.unminimize();
             existing
         } else {
+            let nav_app = app.clone();
+            let nw_app = app.clone();
+            let intercept_attachments = label != "sakai-resource";
             let mut builder = tauri::WebviewWindowBuilder::new(
                 app,
                 label,
@@ -2937,7 +3209,34 @@ fn open_sakai_portal_window(
             )
             .title(win_title)
             .inner_size(1120.0, 780.0)
-            .center();
+            .center()
+            .disable_drag_drop_handler()
+            .on_navigation(move |url| {
+                let scheme = url.scheme();
+                if scheme != "http" && scheme != "https" {
+                    return true;
+                }
+                if intercept_attachments && is_sakai_attachment_url(url) {
+                    emit_open_sakai_attachment(&nav_app, url);
+                    return false;
+                }
+                if !is_upna_or_sso_host(url) {
+                    let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
+                    return false;
+                }
+                true
+            })
+            .on_new_window(move |url, _features| {
+                if intercept_attachments && is_sakai_attachment_url(&url) {
+                    emit_open_sakai_attachment(&nw_app, &url);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                if !is_upna_or_sso_host(&url) {
+                    let _ = nw_app.opener().open_url(url.as_str(), None::<&str>);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                tauri::webview::NewWindowResponse::Allow
+            });
             if let Some(js) = init_script {
                 builder = builder.initialization_script(js);
             }
@@ -3026,11 +3325,51 @@ async fn open_embedded_assignment_portal(
             let blank_url: tauri::Url = "about:blank"
                 .parse()
                 .map_err(|e| format!("URL inválida: {e}"))?;
+            let nav_app = app.clone();
+            let nw_app = app.clone();
+            let dl_app = app.clone();
             let builder = tauri::webview::WebviewBuilder::new(
                 EMBEDDED_ASSIGNMENT_LABEL,
                 tauri::WebviewUrl::External(blank_url),
             )
-            .initialization_script(SAKAI_CLEAN_ASSIGNMENT_JS);
+            .initialization_script(SAKAI_CLEAN_ASSIGNMENT_JS)
+            .disable_drag_drop_handler()
+            .on_navigation(move |url| {
+                let scheme = url.scheme();
+                if scheme != "http" && scheme != "https" {
+                    return true;
+                }
+                if is_sakai_attachment_url(url) {
+                    emit_open_sakai_attachment(&nav_app, url);
+                    return false;
+                }
+                if !is_upna_or_sso_host(url) {
+                    let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
+                    return false;
+                }
+                true
+            })
+            .on_new_window(move |url, _features| {
+                if is_sakai_attachment_url(&url) {
+                    emit_open_sakai_attachment(&nw_app, &url);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                if !is_upna_or_sso_host(&url) {
+                    let _ = nw_app.opener().open_url(url.as_str(), None::<&str>);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                tauri::webview::NewWindowResponse::Allow
+            })
+            .on_download(move |_wv, event| {
+                if let tauri::webview::DownloadEvent::Requested { url, .. } = event {
+                    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+                    if host.contains("miaulario.unavarra.es") {
+                        emit_open_sakai_attachment(&dl_app, &url);
+                        return false;
+                    }
+                }
+                true
+            });
             main_win
                 .add_child(builder, pos, size)
                 .map_err(|e| format!("Error creando WebView embebido: {e}"))?
@@ -3050,13 +3389,25 @@ async fn open_embedded_assignment_portal(
                                     let name = k.trim();
                                     let val = v.trim();
                                     if !name.is_empty() && !val.is_empty() {
+                                        let h_name = HSTRING::from(name);
+                                        let h_domain = HSTRING::from("miaulario.unavarra.es");
+                                        let h_path = HSTRING::from("/");
+                                        let _ = mgr.DeleteCookiesWithDomainAndPath(&h_name, &h_domain, &h_path);
+                                        let _ = mgr.DeleteCookiesWithDomainAndPath(
+                                            &h_name,
+                                            &HSTRING::from(".miaulario.unavarra.es"),
+                                            &h_path,
+                                        );
                                         if let Ok(cookie) = mgr.CreateCookie(
-                                            &HSTRING::from(name),
+                                            &h_name,
                                             &HSTRING::from(val),
-                                            &HSTRING::from("miaulario.unavarra.es"),
-                                            &HSTRING::from("/"),
+                                            &h_domain,
+                                            &h_path,
                                         ) {
                                             let _ = cookie.SetIsSecure(true);
+                                            if name.eq_ignore_ascii_case("JSESSIONID") {
+                                                let _ = cookie.SetIsHttpOnly(true);
+                                            }
                                             let _ = mgr.AddOrUpdateCookie(&cookie);
                                         }
                                     }
@@ -3086,11 +3437,51 @@ async fn open_embedded_assignment_portal(
             let main_win = app
                 .get_window("main")
                 .ok_or_else(|| "Ventana principal no encontrada".to_string())?;
+            let nav_app = app.clone();
+            let nw_app = app.clone();
+            let dl_app = app.clone();
             let builder = tauri::webview::WebviewBuilder::new(
                 EMBEDDED_ASSIGNMENT_LABEL,
                 tauri::WebviewUrl::External(parsed),
             )
-            .initialization_script(SAKAI_CLEAN_ASSIGNMENT_JS);
+            .initialization_script(SAKAI_CLEAN_ASSIGNMENT_JS)
+            .disable_drag_drop_handler()
+            .on_navigation(move |url| {
+                let scheme = url.scheme();
+                if scheme != "http" && scheme != "https" {
+                    return true;
+                }
+                if is_sakai_attachment_url(url) {
+                    emit_open_sakai_attachment(&nav_app, url);
+                    return false;
+                }
+                if !is_upna_or_sso_host(url) {
+                    let _ = nav_app.opener().open_url(url.as_str(), None::<&str>);
+                    return false;
+                }
+                true
+            })
+            .on_new_window(move |url, _features| {
+                if is_sakai_attachment_url(&url) {
+                    emit_open_sakai_attachment(&nw_app, &url);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                if !is_upna_or_sso_host(&url) {
+                    let _ = nw_app.opener().open_url(url.as_str(), None::<&str>);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                tauri::webview::NewWindowResponse::Allow
+            })
+            .on_download(move |_wv, event| {
+                if let tauri::webview::DownloadEvent::Requested { url, .. } = event {
+                    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+                    if host.contains("miaulario.unavarra.es") {
+                        emit_open_sakai_attachment(&dl_app, &url);
+                        return false;
+                    }
+                }
+                true
+            });
             main_win
                 .add_child(builder, pos, size)
                 .map_err(|e| format!("Error creando WebView embebido: {e}"))?;
@@ -3601,6 +3992,9 @@ pub fn run() {
             open_embedded_assignment_portal,
             update_embedded_assignment_bounds,
             hide_embedded_assignment_portal,
+            preview_sakai_attachment,
+            download_sakai_attachment,
+            open_authenticated_sakai_url,
             get_subject_citas_url,
             open_citas_portal,
             get_update_status,

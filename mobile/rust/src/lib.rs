@@ -1403,6 +1403,49 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
             }))
         }
 
+        "download_sakai_attachment" => {
+            #[derive(Deserialize)]
+            struct Args {
+                url: String,
+                #[serde(default)]
+                file_name: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let (bytes, resolved_name, content_type) = runtime().block_on(
+                announcements::download_sakai_url_bytes(&user, &pass, &a.url, &a.file_name),
+            )?;
+            let cache_dir = st.cache_dir.join("sakai_attachments");
+            std::fs::create_dir_all(&cache_dir)
+                .map_err(|e| format!("Error creando caché temporal: {e}"))?;
+            let safe_name = webdav::sanitize_filename(&resolved_name);
+            let local_path = cache_dir.join(&safe_name);
+            std::fs::write(&local_path, &bytes)
+                .map_err(|e| format!("Error guardando adjunto: {e}"))?;
+            enforce_temp_cache_limit(&st.cache_dir, MAX_TEMP_CACHE_BYTES, Some(&local_path));
+            let extension = local_path
+                .extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let mime_type = content_type
+                .filter(|m| !m.is_empty() && m != "application/octet-stream")
+                .unwrap_or_else(|| {
+                    mime_guess::from_path(&local_path)
+                        .first_or_octet_stream()
+                        .essence_str()
+                        .to_string()
+                });
+            Ok(json!({
+                "local_path": local_path.to_string_lossy().to_string(),
+                "file_name": resolved_name,
+                "extension": extension,
+                "mime_type": mime_type,
+                "size": bytes.len() as u64,
+            }))
+        }
+
         "get_subject_citas_url" => {
             #[derive(Deserialize)]
             struct Args {
