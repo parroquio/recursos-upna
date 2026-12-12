@@ -22,6 +22,9 @@ class AppState extends ChangeNotifier {
   int mailUnreadCount = 0;
   int announcementsUnreadCount = 0;
   int assignmentsPendingCount = 0;
+  int mailRevision = 0;
+  int announcementsRevision = 0;
+  int assignmentsRevision = 0;
 
   Timer? _mailPollTimer;
 
@@ -206,12 +209,17 @@ class AppState extends ChangeNotifier {
         final unread = (res['unread_count'] ?? 0) as int;
         final newCount = (res['new_count'] ?? 0) as int;
         setMailUnreadCount(unread);
+        if (newCount > 0) {
+          mailRevision++;
+          notifyListeners();
+        }
         if (newCount > 0 && (settings?.notifications ?? true) && (settings?.notifMail ?? true)) {
           if (newCount == 1) {
+            final uid = res['latest_uid'];
             await NotificationsService.show(
               title: i18n.t('mail.notifSingleTitle', {'subject': res['latest_subject'] ?? ''}),
               body: i18n.t('mail.notifSingleBody', {'from': res['latest_from'] ?? ''}),
-              payload: 'mail',
+              payload: uid != null ? 'mail:$uid' : 'mail',
             );
           } else {
             await NotificationsService.show(
@@ -228,12 +236,17 @@ class AppState extends ChangeNotifier {
         final annUnread = (annRes['unread_count'] ?? 0) as int;
         final newAnn = (annRes['new_count'] ?? 0) as int;
         setAnnouncementsUnreadCount(annUnread);
+        if (newAnn > 0) {
+          announcementsRevision++;
+          notifyListeners();
+        }
         if (newAnn > 0 && (settings?.notifications ?? true) && (settings?.notifAnnouncements ?? true)) {
           if (newAnn == 1) {
+            final latestId = annRes['latest_id'] as String?;
             await NotificationsService.show(
               title: i18n.t('announcements.notifSingleTitle', {'site': annRes['latest_site_title'] ?? ''}),
               body: i18n.t('announcements.notifSingleBody', {'title': annRes['latest_title'] ?? ''}),
-              payload: 'announcements',
+              payload: (latestId != null && latestId.isNotEmpty) ? 'announcement:$latestId' : 'announcements',
             );
           } else {
             await NotificationsService.show(
@@ -250,12 +263,17 @@ class AppState extends ChangeNotifier {
         final assPending = (assRes['pending_count'] ?? 0) as int;
         final newAss = (assRes['new_count'] ?? 0) as int;
         setAssignmentsPendingCount(assPending);
+        if (newAss > 0) {
+          assignmentsRevision++;
+          notifyListeners();
+        }
         if (newAss > 0 && (settings?.notifications ?? true) && (settings?.notifAssignments ?? true)) {
           if (newAss == 1) {
+            final latestId = assRes['latest_id'] as String?;
             await NotificationsService.show(
               title: i18n.t('assignments.notifSingleTitle', {'site': assRes['latest_site_title'] ?? ''}),
               body: i18n.t('assignments.notifSingleBody', {'title': assRes['latest_title'] ?? ''}),
-              payload: 'assignments',
+              payload: (latestId != null && latestId.isNotEmpty) ? 'assignment:$latestId' : 'assignments',
             );
           } else {
             await NotificationsService.show(
@@ -268,16 +286,44 @@ class AppState extends ChangeNotifier {
         final dueSoon = (assRes['due_soon_count'] ?? 0) as int;
         if (dueSoon > 0 && (settings?.notifications ?? true) && (settings?.notifDueSoon ?? true)) {
           if (dueSoon == 1) {
+            final dueId = assRes['due_soon_latest_id'] as String?;
             await NotificationsService.show(
               title: i18n.t('assignments.dueSoonSingleTitle', {'site': assRes['due_soon_latest_site_title'] ?? ''}),
               body: i18n.t('assignments.dueSoonSingleBody', {'title': assRes['due_soon_latest_title'] ?? ''}),
-              payload: 'assignments',
+              payload: (dueId != null && dueId.isNotEmpty) ? 'assignment:$dueId' : 'assignments',
             );
           } else {
             await NotificationsService.show(
               title: i18n.t('assignments.dueSoonMultiTitle'),
               body: i18n.t('assignments.dueSoonMultiBody', {'count': dueSoon}),
               payload: 'assignments',
+            );
+          }
+        }
+      } catch (_) {}
+
+      try {
+        final imRes = await RustBridge.invoke('internal_mail_check_new') as Map<String, dynamic>;
+        final newIm = (imRes['new_count'] ?? 0) as int;
+        if (newIm > 0 && (settings?.notifications ?? true) && (settings?.notifInternalMail ?? true)) {
+          final subId = imRes['latest_subject_id'];
+          final folderUuid = (imRes['latest_folder_uuid'] ?? '') as String;
+          final msgId = imRes['latest_message_id'];
+          if (newIm == 1) {
+            final rawTitle = ((imRes['latest_title'] ?? '') as String).trim();
+            await NotificationsService.show(
+              title: i18n.t('internalMail.notifSingleTitle', {'subject': imRes['latest_subject_name'] ?? ''}),
+              body: i18n.t('internalMail.notifSingleBody', {
+                'title': rawTitle.isEmpty ? i18n.t('internalMail.noSubject') : rawTitle,
+                'from': imRes['latest_from'] ?? '',
+              }),
+              payload: subId != null ? 'internal_mail:$subId:$folderUuid:${msgId ?? ''}' : 'files',
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('internalMail.notifMultiTitle'),
+              body: i18n.t('internalMail.notifMultiBody', {'count': newIm}),
+              payload: subId != null ? 'internal_mail:$subId:$folderUuid:' : 'files',
             );
           }
         }

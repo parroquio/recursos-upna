@@ -38,10 +38,11 @@ void callbackDispatcher() {
         final newCount = (res['new_count'] ?? 0) as int;
         if (newCount > 0 && settings?['notif_mail'] != false) {
           if (newCount == 1) {
+            final uid = res['latest_uid'];
             await NotificationsService.show(
               title: i18n.t('mail.notifSingleTitle', {'subject': res['latest_subject'] ?? ''}),
               body: i18n.t('mail.notifSingleBody', {'from': res['latest_from'] ?? ''}),
-              payload: 'mail',
+              payload: uid != null ? 'mail:$uid' : 'mail',
             );
           } else {
             await NotificationsService.show(
@@ -58,10 +59,11 @@ void callbackDispatcher() {
         final newAnnCount = (annRes['new_count'] ?? 0) as int;
         if (newAnnCount > 0 && settings?['notif_announcements'] != false) {
           if (newAnnCount == 1) {
+            final latestId = annRes['latest_id'] as String?;
             await NotificationsService.show(
               title: i18n.t('announcements.notifSingleTitle', {'site': annRes['latest_site_title'] ?? ''}),
               body: i18n.t('announcements.notifSingleBody', {'title': annRes['latest_title'] ?? ''}),
-              payload: 'announcements',
+              payload: (latestId != null && latestId.isNotEmpty) ? 'announcement:$latestId' : 'announcements',
             );
           } else {
             await NotificationsService.show(
@@ -78,10 +80,11 @@ void callbackDispatcher() {
         final newAssCount = (assRes['new_count'] ?? 0) as int;
         if (newAssCount > 0 && settings?['notif_assignments'] != false) {
           if (newAssCount == 1) {
+            final latestId = assRes['latest_id'] as String?;
             await NotificationsService.show(
               title: i18n.t('assignments.notifSingleTitle', {'site': assRes['latest_site_title'] ?? ''}),
               body: i18n.t('assignments.notifSingleBody', {'title': assRes['latest_title'] ?? ''}),
-              payload: 'assignments',
+              payload: (latestId != null && latestId.isNotEmpty) ? 'assignment:$latestId' : 'assignments',
             );
           } else {
             await NotificationsService.show(
@@ -95,16 +98,44 @@ void callbackDispatcher() {
         final dueSoonCount = (assRes['due_soon_count'] ?? 0) as int;
         if (dueSoonCount > 0 && settings?['notif_due_soon'] != false) {
           if (dueSoonCount == 1) {
+            final dueId = assRes['due_soon_latest_id'] as String?;
             await NotificationsService.show(
               title: i18n.t('assignments.dueSoonSingleTitle', {'site': assRes['due_soon_latest_site_title'] ?? ''}),
               body: i18n.t('assignments.dueSoonSingleBody', {'title': assRes['due_soon_latest_title'] ?? ''}),
-              payload: 'assignments',
+              payload: (dueId != null && dueId.isNotEmpty) ? 'assignment:$dueId' : 'assignments',
             );
           } else {
             await NotificationsService.show(
               title: i18n.t('assignments.dueSoonMultiTitle'),
               body: i18n.t('assignments.dueSoonMultiBody', {'count': dueSoonCount}),
               payload: 'assignments',
+            );
+          }
+        }
+      } catch (_) {}
+
+      try {
+        final imRes = await RustBridge.invoke('internal_mail_check_new') as Map<String, dynamic>;
+        final newImCount = (imRes['new_count'] ?? 0) as int;
+        if (newImCount > 0 && settings?['notif_internal_mail'] != false) {
+          final subId = imRes['latest_subject_id'];
+          final folderUuid = (imRes['latest_folder_uuid'] ?? '') as String;
+          final msgId = imRes['latest_message_id'];
+          if (newImCount == 1) {
+            final rawTitle = ((imRes['latest_title'] ?? '') as String).trim();
+            await NotificationsService.show(
+              title: i18n.t('internalMail.notifSingleTitle', {'subject': imRes['latest_subject_name'] ?? ''}),
+              body: i18n.t('internalMail.notifSingleBody', {
+                'title': rawTitle.isEmpty ? i18n.t('internalMail.noSubject') : rawTitle,
+                'from': imRes['latest_from'] ?? '',
+              }),
+              payload: subId != null ? 'internal_mail:$subId:$folderUuid:${msgId ?? ''}' : 'files',
+            );
+          } else {
+            await NotificationsService.show(
+              title: i18n.t('internalMail.notifMultiTitle'),
+              body: i18n.t('internalMail.notifMultiBody', {'count': newImCount}),
+              payload: subId != null ? 'internal_mail:$subId:$folderUuid:' : 'files',
             );
           }
         }
@@ -121,9 +152,19 @@ class NotificationsService {
   static final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   static const MethodChannel _systemChannel = MethodChannel('com.recursosupna.app/system');
   static bool _initialized = false;
+  static bool _launchDetailsChecked = false;
   static int _idCounter = 0;
   static void Function(String payload)? _onTap;
   static String? _pendingPayload;
+
+  static void _dispatchTap(String? payload) {
+    if (payload == null || payload.isEmpty) return;
+    if (_onTap != null) {
+      _onTap!(payload);
+    } else {
+      _pendingPayload = payload;
+    }
+  }
 
   static Future<bool> isIgnoringBatteryOptimizations() async {
     try {
@@ -156,13 +197,7 @@ class NotificationsService {
       await _plugin.initialize(
         settings,
         onDidReceiveNotificationResponse: (resp) {
-          final payload = resp.payload;
-          if (payload == null || payload.isEmpty) return;
-          if (_onTap != null) {
-            _onTap!(payload);
-          } else {
-            _pendingPayload = payload;
-          }
+          _dispatchTap(resp.payload);
         },
       );
       final androidImpl = _plugin
@@ -176,6 +211,15 @@ class NotificationsService {
         ),
       );
       _initialized = true;
+    }
+    if (requestPermission && !_launchDetailsChecked) {
+      _launchDetailsChecked = true;
+      try {
+        final launchDetails = await _plugin.getNotificationAppLaunchDetails();
+        if (launchDetails?.didNotificationLaunchApp == true) {
+          _dispatchTap(launchDetails?.notificationResponse?.payload);
+        }
+      } catch (_) {}
     }
     if (requestPermission) {
       try {

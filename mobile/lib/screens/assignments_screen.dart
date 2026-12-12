@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -24,21 +26,65 @@ class AssignmentsScreen extends StatefulWidget {
   });
 
   @override
-  State<AssignmentsScreen> createState() => _AssignmentsScreenState();
+  State<AssignmentsScreen> createState() => AssignmentsScreenState();
 }
 
-class _AssignmentsScreenState extends State<AssignmentsScreen> {
+class AssignmentsScreenState extends State<AssignmentsScreen> {
   List<AssignmentItem> _items = [];
   bool _loading = true;
   String? _error;
   String _search = '';
   String? _siteFilter;
   String _statusFilter = 'all';
+  int _lastAssignmentsRevision = 0;
 
   @override
   void initState() {
     super.initState();
+    _lastAssignmentsRevision = widget.appState.assignmentsRevision;
+    widget.appState.addListener(_onAppStateChanged);
     _load(refresh: false).then((_) => _load(refresh: true));
+  }
+
+  @override
+  void dispose() {
+    widget.appState.removeListener(_onAppStateChanged);
+    super.dispose();
+  }
+
+  void _onAppStateChanged() {
+    if (!mounted) return;
+    if (widget.appState.assignmentsRevision != _lastAssignmentsRevision) {
+      _lastAssignmentsRevision = widget.appState.assignmentsRevision;
+      unawaited(reloadFromCache());
+    }
+  }
+
+  Future<void> reloadFromCache() async {
+    if (!mounted) return;
+    await _load(refresh: false);
+  }
+
+  Future<void> handleNotificationOpen({String? assignmentId}) async {
+    if (!mounted) return;
+    await _load(refresh: false);
+    if (!mounted) return;
+
+    if (assignmentId != null && assignmentId.isNotEmpty) {
+      AssignmentItem? target = _items.where((a) => a.id == assignmentId).firstOrNull;
+      if (target == null) {
+        await _load(refresh: true);
+        if (!mounted) return;
+        target = _items.where((a) => a.id == assignmentId).firstOrNull;
+      } else {
+        unawaited(_load(refresh: true));
+      }
+      if (target != null && mounted) {
+        await _openDetail(target);
+      }
+    } else {
+      unawaited(_load(refresh: true));
+    }
   }
 
   String _statusKey(AssignmentItem item) {

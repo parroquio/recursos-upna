@@ -17,6 +17,7 @@ class UserSettings {
   final bool notifAnnouncementsGeneral;
   final bool notifAssignments;
   final bool notifDueSoon;
+  final bool notifInternalMail;
   final String theme;
   final String uiLanguage;
   final String defaultView;
@@ -41,6 +42,7 @@ class UserSettings {
     this.notifAnnouncementsGeneral = false,
     this.notifAssignments = true,
     this.notifDueSoon = true,
+    this.notifInternalMail = true,
     required this.theme,
     required this.uiLanguage,
     this.defaultView = 'files',
@@ -68,6 +70,7 @@ class UserSettings {
       notifAnnouncementsGeneral: (j['notif_announcements_general'] ?? false) as bool,
       notifAssignments: (j['notif_assignments'] ?? true) as bool,
       notifDueSoon: (j['notif_due_soon'] ?? true) as bool,
+      notifInternalMail: (j['notif_internal_mail'] ?? true) as bool,
       theme: (j['theme'] ?? 'system') as String,
       uiLanguage: (j['ui_language'] ?? 'es') as String,
       defaultView: (j['default_view'] ?? 'files') as String,
@@ -94,6 +97,7 @@ class UserSettings {
         'notif_announcements_general': notifAnnouncementsGeneral,
         'notif_assignments': notifAssignments,
         'notif_due_soon': notifDueSoon,
+        'notif_internal_mail': notifInternalMail,
         'theme': theme,
         'ui_language': uiLanguage,
         'default_view': defaultView,
@@ -116,6 +120,7 @@ class UserSettings {
     bool? notifAnnouncementsGeneral,
     bool? notifAssignments,
     bool? notifDueSoon,
+    bool? notifInternalMail,
     String? theme,
     String? uiLanguage,
     String? defaultView,
@@ -140,6 +145,7 @@ class UserSettings {
       notifAnnouncementsGeneral: notifAnnouncementsGeneral ?? this.notifAnnouncementsGeneral,
       notifAssignments: notifAssignments ?? this.notifAssignments,
       notifDueSoon: notifDueSoon ?? this.notifDueSoon,
+      notifInternalMail: notifInternalMail ?? this.notifInternalMail,
       theme: theme ?? this.theme,
       uiLanguage: uiLanguage ?? this.uiLanguage,
       defaultView: defaultView ?? this.defaultView,
@@ -488,5 +494,80 @@ class AssignmentItem {
             .map((e) => AnnouncementAttachment.fromJson(e as Map<String, dynamic>))
             .toList(),
         isSeen: (j['is_seen'] ?? false) as bool,
+      );
+}
+
+class InternalMailFolder {
+  final String siteId;
+  final String typeUuid;
+  final int topicId;
+  final String title;
+  int messagesCount;
+  int unreadCount;
+
+  InternalMailFolder({
+    required this.siteId,
+    required this.typeUuid,
+    required this.topicId,
+    required this.title,
+    required this.messagesCount,
+    required this.unreadCount,
+  });
+
+  factory InternalMailFolder.fromJson(Map<String, dynamic> j) => InternalMailFolder(
+        siteId: (j['site_id'] ?? '') as String,
+        typeUuid: (j['type_uuid'] ?? '') as String,
+        topicId: (j['topic_id'] ?? 0) as int,
+        title: (j['title'] ?? '') as String,
+        messagesCount: (j['messages_count'] ?? 0) as int,
+        unreadCount: (j['unread_count'] ?? 0) as int,
+      );
+}
+
+class InternalMailMessage {
+  final String siteId;
+  final String folderUuid;
+  final int messageId;
+  final String title;
+  final String bodyHtml;
+  final String authoredBy;
+  final String recipients;
+  final int createdOnMs;
+  final int lastModifiedMs;
+  final String label;
+  final List<String> attachments;
+  bool isRead;
+
+  InternalMailMessage({
+    required this.siteId,
+    required this.folderUuid,
+    required this.messageId,
+    required this.title,
+    required this.bodyHtml,
+    required this.authoredBy,
+    required this.recipients,
+    required this.createdOnMs,
+    required this.lastModifiedMs,
+    required this.label,
+    required this.attachments,
+    required this.isRead,
+  });
+
+  factory InternalMailMessage.fromJson(Map<String, dynamic> j) => InternalMailMessage(
+        siteId: (j['site_id'] ?? '') as String,
+        folderUuid: (j['folder_uuid'] ?? '') as String,
+        messageId: (j['message_id'] ?? 0) as int,
+        title: (j['title'] ?? '') as String,
+        bodyHtml: (j['body_html'] ?? '') as String,
+        authoredBy: (j['authored_by'] ?? '') as String,
+        recipients: (j['recipients'] ?? '') as String,
+        createdOnMs: (j['created_on_ms'] ?? 0) as int,
+        lastModifiedMs: (j['last_modified_ms'] ?? 0) as int,
+        label: (j['label'] ?? '') as String,
+        attachments: ((j['attachments'] as List?) ?? const [])
+            .map((e) => e.toString())
+            .where((s) => s.trim().isNotEmpty)
+            .toList(),
+        isRead: (j['is_read'] ?? false) as bool,
       );
 }

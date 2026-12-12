@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS user_config (
     notif_announcements INTEGER NOT NULL DEFAULT 1,
     notif_assignments   INTEGER NOT NULL DEFAULT 1,
     notif_due_soon      INTEGER NOT NULL DEFAULT 1,
+    notif_internal_mail INTEGER NOT NULL DEFAULT 1,
     theme               TEXT NOT NULL DEFAULT 'system',
     ui_language         TEXT NOT NULL DEFAULT 'es',
     default_view        TEXT NOT NULL DEFAULT 'files',
@@ -141,3 +142,35 @@ CREATE INDEX IF NOT EXISTS idx_announcements_date ON announcements(created_on_ms
 CREATE INDEX IF NOT EXISTS idx_announcements_site ON announcements(site_id, created_on_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_assignments_due ON assignments(due_time_ms DESC);
 CREATE INDEX IF NOT EXISTS idx_assignments_site ON assignments(site_id, due_time_ms DESC);
+
+-- Carpetas de Correo interno de MiAulario (Sakai msgcntr) cacheadas por asignatura
+CREATE TABLE IF NOT EXISTS internal_mail_folders (
+    site_id             TEXT NOT NULL,
+    type_uuid           TEXT NOT NULL,
+    topic_id            INTEGER NOT NULL DEFAULT 0,
+    title               TEXT NOT NULL DEFAULT '',
+    messages_count      INTEGER NOT NULL DEFAULT 0,
+    unread_count        INTEGER NOT NULL DEFAULT 0,
+    sort_order          INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (site_id, type_uuid)
+);
+
+-- Mensajes de Correo interno de MiAulario cacheados por asignatura y carpeta
+CREATE TABLE IF NOT EXISTS internal_mail_messages (
+    site_id             TEXT NOT NULL,
+    folder_uuid         TEXT NOT NULL,
+    message_id          INTEGER NOT NULL,
+    title               TEXT NOT NULL DEFAULT '',
+    body_html           TEXT NOT NULL DEFAULT '',
+    authored_by         TEXT NOT NULL DEFAULT '',
+    recipients          TEXT NOT NULL DEFAULT '',
+    created_on_ms       INTEGER NOT NULL DEFAULT 0,
+    last_modified_ms    INTEGER NOT NULL DEFAULT 0,
+    label               TEXT NOT NULL DEFAULT '',
+    attachments_json    TEXT NOT NULL DEFAULT '[]',
+    is_read             INTEGER NOT NULL DEFAULT 0,
+    local_read          INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (site_id, folder_uuid, message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_internal_mail_msgs_folder ON internal_mail_messages(site_id, folder_uuid, created_on_ms DESC, message_id DESC);

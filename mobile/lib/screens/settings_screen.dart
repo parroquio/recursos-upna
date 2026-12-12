@@ -363,6 +363,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         SwitchListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
+                          title: Text(i18n.t('settings.notifInternalMail')),
+                          subtitle: Text(i18n.t('settings.notifInternalMailDesc')),
+                          value: s.notifInternalMail,
+                          onChanged: s.notifications
+                              ? (v) {
+                                  Haptics.selection();
+                                  _persist(override: s.copyWith(notifInternalMail: v));
+                                }
+                              : null,
+                        ),
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
                           title: Text(i18n.t('settings.notifDownloads')),
                           subtitle: Text(i18n.t('settings.notifDownloadsDesc')),
                           value: s.notifDownloads,

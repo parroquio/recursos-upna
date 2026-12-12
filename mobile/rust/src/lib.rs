@@ -3,6 +3,7 @@ use recursos_upna_core::{
     announcements,
     assignments,
     db::{self, Database, MailFolder, MailSummary, Subject, SubjectPreference, UserSettings},
+    internal_mail,
     mail,
     sites,
     webdav,
@@ -205,6 +206,7 @@ struct MailAccountInfo {
 struct MailCheckPayload {
     new_count: usize,
     unread_count: u32,
+    latest_uid: Option<u32>,
     latest_subject: Option<String>,
     latest_from: Option<String>,
 }
@@ -314,6 +316,7 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 st.db.clear_session()?;
                 let _ = st.db.clear_announcements_cache();
                 let _ = st.db.clear_assignments_cache();
+                let _ = st.db.clear_internal_mail_cache();
                 let _ = st.db.clear_mail_cache();
             }
             Ok(json!(true))
@@ -1182,6 +1185,7 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 serde_json::to_value(MailCheckPayload {
                     new_count: if should_notify { new_msgs.len() } else { 0 },
                     unread_count,
+                    latest_uid: latest.map(|m| m.uid),
                     latest_subject: latest.map(|m| m.subject.clone()),
                     latest_from: latest.map(|m| m.from_addr.clone()),
                 })
@@ -1372,6 +1376,7 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 "latest_site_title": latest.map(|a| a.site_title.clone()),
                 "latest_title": latest.map(|a| a.title.clone()),
                 "due_soon_count": due_soon.len(),
+                "due_soon_latest_id": due_latest.map(|a| a.id.clone()),
                 "due_soon_latest_site_title": due_latest.map(|a| a.site_title.clone()),
                 "due_soon_latest_title": due_latest.map(|a| a.title.clone()),
             }))
@@ -1454,6 +1459,139 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 "extension": extension,
                 "mime_type": mime_type,
                 "size": bytes.len() as u64,
+            }))
+        }
+
+        "internal_mail_list_folders" => {
+            #[derive(Deserialize)]
+            struct Args {
+                subject_id: i64,
+                #[serde(default)]
+                refresh: bool,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let subject = st
+                .db
+                .get_subject(a.subject_id)?
+                .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+            let site_id = runtime().block_on(resolve_subject_root(st, &subject));
+            if a.refresh {
+                let (user, pass) = get_active_credentials(st)?;
+                let fetched = runtime()
+                    .block_on(internal_mail::fetch_folders(&user, &pass, &site_id))?;
+                st.db.replace_internal_mail_folders(&site_id, &fetched)?;
+            }
+            let folders = st.db.list_internal_mail_folders(&site_id)?;
+            Ok(json!({
+                "site_id": site_id,
+                "folders": folders,
+            }))
+        }
+
+        "internal_mail_list_messages" => {
+            #[derive(Deserialize)]
+            struct Args {
+                subject_id: i64,
+                folder_uuid: String,
+                #[serde(default)]
+                refresh: bool,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let subject = st
+                .db
+                .get_subject(a.subject_id)?
+                .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+            let site_id = runtime().block_on(resolve_subject_root(st, &subject));
+            if a.refresh {
+                let (user, pass) = get_active_credentials(st)?;
+                let fetched = runtime().block_on(internal_mail::fetch_folder_messages(
+                    &user,
+                    &pass,
+                    &site_id,
+                    &a.folder_uuid,
+                ))?;
+                st.db
+                    .replace_internal_mail_messages(&site_id, &a.folder_uuid, &fetched)?;
+            }
+            let msgs = st.db.list_internal_mail_messages(&site_id, &a.folder_uuid)?;
+            serde_json::to_value(msgs).map_err(|e| e.to_string())
+        }
+
+        "internal_mail_get_message" => {
+            #[derive(Deserialize)]
+            struct Args {
+                subject_id: i64,
+                folder_uuid: String,
+                message_id: i64,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let subject = st
+                .db
+                .get_subject(a.subject_id)?
+                .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+            let site_id = runtime().block_on(resolve_subject_root(st, &subject));
+            let mut msg = st
+                .db
+                .get_internal_mail_message(&site_id, &a.folder_uuid, a.message_id)?
+                .ok_or_else(|| "Mensaje no encontrado".to_string())?;
+
+            if let Ok((user, pass)) = get_active_credentials(st) {
+                if !msg.is_read {
+                    let _ = runtime().block_on(internal_mail::mark_message_read_remote(
+                        &user,
+                        &pass,
+                        &site_id,
+                        a.message_id,
+                    ));
+                    let _ = st
+                        .db
+                        .mark_internal_mail_read(&site_id, &a.folder_uuid, a.message_id);
+                    msg.is_read = true;
+                }
+                msg.body_html = runtime().block_on(internal_mail::inline_sakai_images(
+                    &user,
+                    &pass,
+                    &msg.body_html,
+                ));
+            } else if !msg.is_read {
+                let _ = st
+                    .db
+                    .mark_internal_mail_read(&site_id, &a.folder_uuid, a.message_id);
+                msg.is_read = true;
+            }
+
+            serde_json::to_value(msg).map_err(|e| e.to_string())
+        }
+
+        "internal_mail_check_new" => {
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let enrolled = st.db.list_subjects(true)?;
+            let mut targets = Vec::new();
+            for s in enrolled {
+                if s.is_hidden {
+                    continue;
+                }
+                let site_id = runtime().block_on(resolve_subject_root(st, &s));
+                if !site_id.is_empty() {
+                    targets.push((s.id, s.name, site_id));
+                }
+            }
+            let newly_found = runtime().block_on(internal_mail::check_new_across_subjects(
+                &st.db, &user, &pass, &targets,
+            ));
+            let latest = newly_found.first();
+            Ok(json!({
+                "new_count": newly_found.len(),
+                "latest_subject_id": latest.map(|m| m.subject_id),
+                "latest_subject_name": latest.map(|m| m.subject_name.clone()),
+                "latest_folder_uuid": latest.map(|m| m.folder_uuid.clone()),
+                "latest_message_id": latest.map(|m| m.message_id),
+                "latest_title": latest.map(|m| m.title.clone()),
+                "latest_from": latest.map(|m| m.authored_by.clone()),
             }))
         }
 

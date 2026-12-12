@@ -95,12 +95,13 @@ class MailScreen extends StatefulWidget {
   const MailScreen({super.key, required this.appState});
 
   @override
-  State<MailScreen> createState() => _MailScreenState();
+  State<MailScreen> createState() => MailScreenState();
 }
 
-class _MailScreenState extends State<MailScreen> {
+class MailScreenState extends State<MailScreen> {
   bool _initialized = false;
   bool _loading = false;
+  int _lastMailRevision = 0;
   MailAccountInfo? _account;
   List<MailFolder> _folders = [];
   String _activeFolder = 'INBOX';
@@ -112,7 +113,81 @@ class _MailScreenState extends State<MailScreen> {
   @override
   void initState() {
     super.initState();
+    _lastMailRevision = widget.appState.mailRevision;
+    widget.appState.addListener(_onAppStateChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _initMail());
+  }
+
+  @override
+  void dispose() {
+    widget.appState.removeListener(_onAppStateChanged);
+    super.dispose();
+  }
+
+  void _onAppStateChanged() {
+    if (!mounted) return;
+    if (widget.appState.mailRevision != _lastMailRevision) {
+      _lastMailRevision = widget.appState.mailRevision;
+      unawaited(reloadFromCache());
+    }
+  }
+
+  Future<void> reloadFromCache() async {
+    if (!mounted) return;
+    await _loadFolders(false);
+    await _loadMessages(_activeFolder, false);
+  }
+
+  Future<void> _openMessage(MailSummary m) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => MailReaderScreen(
+          appState: widget.appState,
+          summary: m,
+          account: _account,
+          folders: _folders,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (changed == true) {
+      await _loadMessages(_activeFolder, false);
+      await _loadFolders(false);
+    } else {
+      setState(() => m.isSeen = true);
+      unawaited(_loadFolders(false));
+    }
+  }
+
+  Future<void> handleNotificationOpen({int? uid}) async {
+    if (!mounted) return;
+    if (_activeFolder != 'INBOX') {
+      setState(() {
+        _activeFolder = 'INBOX';
+        _selectedUids.clear();
+      });
+    }
+    await _loadFolders(false);
+    await _loadMessages('INBOX', false);
+    if (!mounted) return;
+
+    if (uid != null) {
+      MailSummary? target = _messages.where((m) => m.uid == uid).firstOrNull;
+      if (target == null) {
+        await _loadMessages('INBOX', true);
+        if (!mounted) return;
+        target = _messages.where((m) => m.uid == uid).firstOrNull;
+      } else {
+        unawaited(_loadMessages('INBOX', true));
+      }
+      unawaited(_loadFolders(true));
+      if (target != null && mounted) {
+        await _openMessage(target);
+      }
+    } else {
+      unawaited(_loadFolders(true));
+      unawaited(_loadMessages('INBOX', true));
+    }
   }
 
   Future<void> _initMail() async {
@@ -726,22 +801,7 @@ class _MailScreenState extends State<MailScreen> {
                               });
                               return;
                             }
-                            final changed = await Navigator.of(context).push<bool>(
-                              MaterialPageRoute(
-                                builder: (_) => MailReaderScreen(
-                                  appState: widget.appState,
-                                  summary: m,
-                                  account: _account,
-                                  folders: _folders,
-                                ),
-                              ),
-                            );
-                            if (changed == true) {
-                              await _loadMessages(_activeFolder, false);
-                              await _loadFolders(false);
-                            } else {
-                              setState(() => m.isSeen = true);
-                            }
+                            await _openMessage(m);
                           },
                         );
                       },

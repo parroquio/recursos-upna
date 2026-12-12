@@ -75,6 +75,15 @@ const state = {
     pollTimer: null,
     subjectSiteLabels: {},
   },
+  internalMail: {
+    subject: null,
+    siteId: "",
+    folders: [],
+    activeFolderUuid: "",
+    messages: [],
+    activeMessageId: null,
+    search: "",
+  },
 };
 
 // --- Helpers ---
@@ -813,6 +822,24 @@ async function handleNotificationAction(payload) {
       const found = state.assignments.items.find((a) => a.id === payload.id);
       if (found) {
         openAssignmentDetail(found);
+      }
+    }
+  } else if (payload.kind === "open_internal_mail") {
+    const sub =
+      state.enrolledSubjects.find((s) => s.id === payload.subject_id) ||
+      state.allSubjects.find((s) => s.id === payload.subject_id);
+    if (sub) {
+      await openInternalMailForSubject(sub);
+      if (payload.folder_uuid && payload.folder_uuid !== state.internalMail.activeFolderUuid) {
+        await selectInternalMailFolder(payload.folder_uuid);
+      }
+      if (payload.message_id) {
+        const target = state.internalMail.messages.find(
+          (m) => m.message_id === payload.message_id
+        );
+        if (target) {
+          await openInternalMailDetail(target);
+        }
       }
     }
   }
@@ -1588,6 +1615,7 @@ async function selectSubject(sub, { recordHistory = true, initialRelPath = "" } 
   const langLabel = translateCatalogLang(sub.language_code, sub.language_name);
   $("active-subject-badge").textContent = `${sub.code} · ${langLabel}`;
   refreshActiveSubjectCitas(sub);
+  refreshActiveSubjectInternalMail(sub);
 
   if (recordHistory) {
     recordNavHistory();
@@ -2559,6 +2587,7 @@ function syncNotificationSubControls() {
     ["row-notif-assignments", "set-notif-assignments", masterOn],
     ["row-notif-due-soon", "set-notif-due-soon", masterOn],
     ["row-notif-mail", "set-notif-mail", masterOn],
+    ["row-notif-internal-mail", "set-notif-internal-mail", masterOn],
     ["row-notif-downloads", "set-notif-downloads", masterOn],
   ];
   for (const [rowId, checkId, enabled] of pairs) {
@@ -2600,6 +2629,7 @@ function buildSettingsPayloadFromForm() {
     notif_announcements_general: $("set-notif-announcements-general")?.checked ?? false,
     notif_assignments: $("set-notif-assignments")?.checked ?? true,
     notif_due_soon: $("set-notif-due-soon")?.checked ?? true,
+    notif_internal_mail: $("set-notif-internal-mail")?.checked ?? true,
     theme: $("set-theme").value,
     ui_language: $("set-language").value,
     default_view: $("set-default-view").value || "files",
@@ -2667,6 +2697,7 @@ function populateSettingsForm() {
   if ($("set-notif-announcements-general")) $("set-notif-announcements-general").checked = s.notif_announcements_general ?? false;
   if ($("set-notif-assignments")) $("set-notif-assignments").checked = s.notif_assignments ?? true;
   if ($("set-notif-due-soon")) $("set-notif-due-soon").checked = s.notif_due_soon ?? true;
+  if ($("set-notif-internal-mail")) $("set-notif-internal-mail").checked = s.notif_internal_mail ?? true;
   syncNotificationSubControls();
   $("set-default-view").value = ["files", "misitio", "announcements", "assignments", "mail"].includes(s.default_view)
     ? s.default_view
@@ -2921,6 +2952,42 @@ async function saveSubjectsEditModal() {
       });
     } catch (err) {
       showToast(String(err), "error");
+    }
+  });
+  $("btn-subject-internal-mail")?.addEventListener("click", () => {
+    if (state.activeSubject) {
+      openInternalMailForSubject(state.activeSubject);
+    }
+  });
+  $("btn-internal-mail-back")?.addEventListener("click", () => {
+    switchView("files");
+  });
+  $("btn-internal-mail-refresh")?.addEventListener("click", () => {
+    refreshInternalMailView();
+  });
+  $("internal-mail-search-input")?.addEventListener("input", (e) => {
+    state.internalMail.search = (e.target.value || "").trim().toLowerCase();
+    renderInternalMailList();
+  });
+  $("internal-mail-folder-pills")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".status-pill[data-folder-uuid]");
+    if (!btn) return;
+    const uuid = btn.dataset.folderUuid || "";
+    if (!uuid || uuid === state.internalMail.activeFolderUuid) return;
+    selectInternalMailFolder(uuid);
+  });
+  $("btn-lightbox-close")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeImageLightbox();
+  });
+  $("image-lightbox-modal")?.addEventListener("click", (e) => {
+    if (e.target === $("image-lightbox-modal")) {
+      closeImageLightbox();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && $("image-lightbox-modal") && !$("image-lightbox-modal").classList.contains("hidden")) {
+      closeImageLightbox();
     }
   });
   $("btn-assignments-refresh")?.addEventListener("click", () => loadAssignments(true));
@@ -3254,6 +3321,7 @@ async function saveSubjectsEditModal() {
     "set-notif-assignments",
     "set-notif-due-soon",
     "set-notif-mail",
+    "set-notif-internal-mail",
     "set-notif-downloads",
   ]) {
     $(id)?.addEventListener("change", () => {
@@ -4372,6 +4440,420 @@ function openAnnouncementDetail(item) {
   bodyContainer.appendChild(iframe);
 }
 
+// --- Internal Mail (Sakai Messages per subject) ---
+const subjectInternalMailCache = new Map();
+
+function translateInternalMailFolder(title) {
+  const key = (title || "").trim().toLowerCase();
+  if (key === "pvt_received") return t("internalMail.folderReceived");
+  if (key === "pvt_sent") return t("internalMail.folderSent");
+  if (key === "pvt_drafts") return t("internalMail.folderDrafts");
+  if (key === "pvt_deleted") return t("internalMail.folderDeleted");
+  if (key === "pvt_scheduler") return t("internalMail.folderScheduled");
+  return title || t("internalMail.folderReceived");
+}
+
+function updateSubjectInternalMailButton(sub, folders) {
+  const btn = $("btn-subject-internal-mail");
+  const badge = $("btn-subject-internal-mail-badge");
+  if (!btn || !sub) return;
+  if (state.activeSubject?.id !== sub.id) return;
+
+  if (!Array.isArray(folders) || folders.length === 0) {
+    btn.classList.add("hidden");
+    badge?.classList.add("hidden");
+    return;
+  }
+
+  btn.classList.remove("hidden");
+  const received = folders.find((f) => (f.title || "").toLowerCase() === "pvt_received");
+  const unread = received ? Number(received.unread_count || 0) : 0;
+  if (badge) {
+    if (unread > 0) {
+      badge.textContent = unread > 99 ? "99+" : String(unread);
+      badge.classList.remove("hidden");
+    } else {
+      badge.classList.add("hidden");
+    }
+  }
+}
+
+async function refreshActiveSubjectInternalMail(sub) {
+  const btn = $("btn-subject-internal-mail");
+  const badge = $("btn-subject-internal-mail-badge");
+  if (!btn || !sub) return;
+  btn.classList.add("hidden");
+  badge?.classList.add("hidden");
+
+  const key = sub.site_id || String(sub.id);
+  if (subjectInternalMailCache.has(key)) {
+    updateSubjectInternalMailButton(sub, subjectInternalMailCache.get(key));
+    return;
+  }
+
+  try {
+    const cached = await invoke("internal_mail_list_folders", {
+      subjectId: sub.id,
+      refresh: false,
+    });
+    if (cached?.folders?.length) {
+      updateSubjectInternalMailButton(sub, cached.folders);
+    }
+  } catch (_) {}
+
+  try {
+    const fresh = await invoke("internal_mail_list_folders", {
+      subjectId: sub.id,
+      refresh: true,
+    });
+    const folders = fresh?.folders || [];
+    subjectInternalMailCache.set(key, folders);
+    updateSubjectInternalMailButton(sub, folders);
+  } catch (_) {}
+}
+
+function openImageLightbox(src) {
+  const modal = $("image-lightbox-modal");
+  const img = $("image-lightbox-img");
+  if (!modal || !img || !src) return;
+  img.src = src;
+  modal.classList.remove("hidden");
+}
+
+function closeImageLightbox() {
+  const modal = $("image-lightbox-modal");
+  const img = $("image-lightbox-img");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  if (img) img.removeAttribute("src");
+}
+
+function formatInternalMailDate(ms) {
+  const n = Number(ms || 0);
+  if (!n) return "—";
+  try {
+    return new Date(n).toLocaleString(undefined, {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch (_) {
+    return "—";
+  }
+}
+
+async function openInternalMailForSubject(subject) {
+  if (!subject) return;
+  state.internalMail.subject = subject;
+  state.internalMail.activeMessageId = null;
+  state.internalMail.search = "";
+  const searchEl = $("internal-mail-search-input");
+  if (searchEl) searchEl.value = "";
+  const subEl = $("internal-mail-subject-subtitle");
+  if (subEl) subEl.textContent = subject.name || "";
+
+  $("internal-mail-reader-empty")?.classList.remove("hidden");
+  $("internal-mail-reader-content")?.classList.add("hidden");
+
+  switchView("internal-mail");
+
+  const listEl = $("internal-mail-list");
+  if (listEl) {
+    listEl.innerHTML = `<div class="muted" style="padding: 20px; text-align: center;">${escapeHtml(t("internalMail.loading"))}</div>`;
+  }
+
+  // 1. Instant load from SQLite cache
+  try {
+    const cached = await invoke("internal_mail_list_folders", {
+      subjectId: subject.id,
+      refresh: false,
+    });
+    if (state.internalMail.subject?.id !== subject.id) return;
+    state.internalMail.siteId = cached?.site_id || "";
+    state.internalMail.folders = cached?.folders || [];
+    if (state.internalMail.folders.length > 0) {
+      const def =
+        state.internalMail.folders.find((f) => (f.title || "").toLowerCase() === "pvt_received") ||
+        state.internalMail.folders[0];
+      state.internalMail.activeFolderUuid = def.type_uuid;
+      renderInternalMailFolderPills();
+      await loadInternalMailMessages(def.type_uuid, false);
+    }
+  } catch (_) {}
+
+  // 2. Refresh folders & active folder messages from MiAulario
+  await refreshInternalMailView();
+}
+
+async function refreshInternalMailView() {
+  const subject = state.internalMail.subject;
+  if (!subject) return;
+  try {
+    const fresh = await invoke("internal_mail_list_folders", {
+      subjectId: subject.id,
+      refresh: true,
+    });
+    if (state.internalMail.subject?.id !== subject.id) return;
+    state.internalMail.siteId = fresh?.site_id || "";
+    state.internalMail.folders = fresh?.folders || [];
+    const key = subject.site_id || String(subject.id);
+    subjectInternalMailCache.set(key, state.internalMail.folders);
+    updateSubjectInternalMailButton(subject, state.internalMail.folders);
+
+    if (state.internalMail.folders.length === 0) {
+      state.internalMail.activeFolderUuid = "";
+      state.internalMail.messages = [];
+      renderInternalMailFolderPills();
+      renderInternalMailList();
+      return;
+    }
+
+    const exists = state.internalMail.folders.some(
+      (f) => f.type_uuid === state.internalMail.activeFolderUuid
+    );
+    if (!exists) {
+      const def =
+        state.internalMail.folders.find((f) => (f.title || "").toLowerCase() === "pvt_received") ||
+        state.internalMail.folders[0];
+      state.internalMail.activeFolderUuid = def.type_uuid;
+    }
+    renderInternalMailFolderPills();
+    await loadInternalMailMessages(state.internalMail.activeFolderUuid, true);
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+async function selectInternalMailFolder(folderUuid) {
+  state.internalMail.activeFolderUuid = folderUuid;
+  state.internalMail.activeMessageId = null;
+  $("internal-mail-reader-empty")?.classList.remove("hidden");
+  $("internal-mail-reader-content")?.classList.add("hidden");
+  renderInternalMailFolderPills();
+
+  await loadInternalMailMessages(folderUuid, false);
+  await loadInternalMailMessages(folderUuid, true);
+}
+
+async function loadInternalMailMessages(folderUuid, refresh) {
+  const subject = state.internalMail.subject;
+  if (!subject || !folderUuid) return;
+  try {
+    const msgs = await invoke("internal_mail_list_messages", {
+      subjectId: subject.id,
+      folderUuid,
+      refresh,
+    });
+    if (
+      state.internalMail.subject?.id !== subject.id ||
+      state.internalMail.activeFolderUuid !== folderUuid
+    ) {
+      return;
+    }
+    state.internalMail.messages = Array.isArray(msgs) ? msgs : [];
+    const folder = state.internalMail.folders.find((f) => f.type_uuid === folderUuid);
+    if (folder) {
+      folder.messages_count = state.internalMail.messages.length;
+      folder.unread_count = state.internalMail.messages.filter((m) => !m.is_read).length;
+      const key = subject.site_id || String(subject.id);
+      subjectInternalMailCache.set(key, state.internalMail.folders);
+      updateSubjectInternalMailButton(subject, state.internalMail.folders);
+      renderInternalMailFolderPills();
+    }
+    renderInternalMailList();
+  } catch (err) {
+    if (refresh) showToast(String(err), "error");
+  }
+}
+
+function renderInternalMailFolderPills() {
+  const container = $("internal-mail-folder-pills");
+  if (!container) return;
+  container.innerHTML = "";
+  for (const f of state.internalMail.folders) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "status-pill" + (f.type_uuid === state.internalMail.activeFolderUuid ? " active" : "");
+    btn.dataset.folderUuid = f.type_uuid;
+    const label = translateInternalMailFolder(f.title);
+    const count = Number(f.messages_count || 0);
+    const unread = Number(f.unread_count || 0);
+    btn.textContent = unread > 0 ? `${label} (${unread}/${count})` : count > 0 ? `${label} (${count})` : label;
+    container.appendChild(btn);
+  }
+}
+
+function renderInternalMailList() {
+  const listEl = $("internal-mail-list");
+  if (!listEl) return;
+  const q = state.internalMail.search;
+  const filtered = state.internalMail.messages.filter((m) => {
+    if (!q) return true;
+    const hay = `${m.title || ""} ${m.authored_by || ""} ${m.recipients || ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="muted" style="padding: 20px; text-align: center;">${escapeHtml(t("internalMail.empty"))}</div>`;
+    return;
+  }
+
+  listEl.innerHTML = "";
+  for (const m of filtered) {
+    const row = document.createElement("div");
+    row.className =
+      "mail-item" +
+      (!m.is_read ? " unread" : "") +
+      (m.message_id === state.internalMail.activeMessageId ? " active" : "");
+    const title = m.title?.trim() || t("internalMail.noSubject");
+    const attBadge =
+      Array.isArray(m.attachments) && m.attachments.length > 0
+        ? ` <span class="muted" title="${escapeHtml(m.attachments.join(", "))}">📎 ${m.attachments.length}</span>`
+        : "";
+    row.innerHTML = `
+      <div class="mail-item-top">
+        <span class="mail-item-sender">${!m.is_read ? '<span class="unread-dot"></span>' : ""}${escapeHtml(m.authored_by || "—")}</span>
+        <span class="mail-item-date">${escapeHtml(formatInternalMailDate(m.created_on_ms))}</span>
+      </div>
+      <div class="mail-item-subject">${escapeHtml(title)}${attBadge}</div>
+    `;
+    row.addEventListener("click", () => openInternalMailDetail(m));
+    listEl.appendChild(row);
+  }
+}
+
+async function openInternalMailDetail(item) {
+  const subject = state.internalMail.subject;
+  if (!subject || !item) return;
+  state.internalMail.activeMessageId = item.message_id;
+
+  const wasUnread = !item.is_read;
+  if (wasUnread) {
+    item.is_read = true;
+    const folder = state.internalMail.folders.find(
+      (f) => f.type_uuid === state.internalMail.activeFolderUuid
+    );
+    if (folder) {
+      folder.unread_count = state.internalMail.messages.filter((m) => !m.is_read).length;
+      const key = subject.site_id || String(subject.id);
+      subjectInternalMailCache.set(key, state.internalMail.folders);
+      updateSubjectInternalMailButton(subject, state.internalMail.folders);
+      renderInternalMailFolderPills();
+    }
+  }
+  renderInternalMailList();
+
+  $("internal-mail-reader-empty")?.classList.add("hidden");
+  $("internal-mail-reader-content")?.classList.remove("hidden");
+
+  const folderObj = state.internalMail.folders.find(
+    (f) => f.type_uuid === state.internalMail.activeFolderUuid
+  );
+  $("internal-mail-detail-title").textContent = item.title?.trim() || t("internalMail.noSubject");
+  $("internal-mail-detail-folder").textContent = folderObj
+    ? translateInternalMailFolder(folderObj.title)
+    : "";
+  $("internal-mail-detail-from").textContent = item.authored_by || "—";
+  const toRow = $("internal-mail-detail-to-row");
+  if (item.recipients && item.recipients.trim()) {
+    toRow?.classList.remove("hidden");
+    $("internal-mail-detail-to").textContent = item.recipients;
+  } else {
+    toRow?.classList.add("hidden");
+  }
+  $("internal-mail-detail-date").textContent = formatInternalMailDate(item.created_on_ms);
+
+  const attBar = $("internal-mail-attachments-bar");
+  if (attBar) {
+    attBar.innerHTML = "";
+    if (Array.isArray(item.attachments) && item.attachments.length > 0) {
+      attBar.classList.remove("hidden");
+      const lbl = document.createElement("span");
+      lbl.className = "muted";
+      lbl.style.fontSize = "12px";
+      lbl.textContent = t("internalMail.attachmentsLabel");
+      attBar.appendChild(lbl);
+      for (const name of item.attachments) {
+        const chip = document.createElement("span");
+        chip.className = "internal-mail-att-chip";
+        chip.textContent = `📎 ${name}`;
+        attBar.appendChild(chip);
+      }
+    } else {
+      attBar.classList.add("hidden");
+    }
+  }
+
+  const bodyContainer = $("internal-mail-body-container");
+  if (!bodyContainer) return;
+  bodyContainer.innerHTML = `<div class="muted" style="padding: 20px; text-align: center;">${escapeHtml(t("internalMail.loadingMessage"))}</div>`;
+
+  let detail = item;
+  try {
+    detail = await invoke("internal_mail_get_message", {
+      subjectId: subject.id,
+      folderUuid: state.internalMail.activeFolderUuid,
+      messageId: item.message_id,
+    });
+  } catch (_) {}
+
+  if (state.internalMail.activeMessageId !== item.message_id) return;
+
+  bodyContainer.innerHTML = "";
+  const iframe = document.createElement("iframe");
+  iframe.className = "mail-html-iframe";
+  iframe.setAttribute("sandbox", "allow-same-origin");
+  iframe.addEventListener("load", () => {
+    const doc = iframe.contentDocument;
+    if (!doc) return;
+    attachMouseNavListeners(doc);
+    doc.addEventListener("click", (e) => {
+      const img = e.target.closest("img");
+      if (img && img.src) {
+        e.preventDefault();
+        openImageLightbox(img.src);
+        return;
+      }
+      const link = e.target.closest("a[href]");
+      if (!link) return;
+      const href = link.getAttribute("href")?.trim();
+      if (href && (/^https?:\/\//i.test(href) || /^mailto:/i.test(href))) {
+        e.preventDefault();
+        invoke("open_external_url", { url: href }).catch((err) =>
+          showToast(String(err), "error")
+        );
+      }
+    });
+  });
+
+  const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+  const textCol = isDark ? "#eaeaf0" : "#1f2026";
+  const bgCol = isDark ? "#222228" : "#ffffff";
+  const linkCol = isDark ? "#ff6b6b" : "#d42022";
+  iframe.srcdoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+    html, body { max-width: 100%; overflow-x: hidden; box-sizing: border-box; }
+    *, *::before, *::after { box-sizing: border-box; }
+    body {
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      color: ${textCol};
+      background: ${bgCol};
+      margin: 0;
+      padding: 18px 22px;
+      overflow-wrap: anywhere;
+      word-break: break-word;
+    }
+    a { color: ${linkCol}; word-break: break-all; }
+    img { max-width: 100% !important; height: auto !important; border-radius: 6px; cursor: zoom-in; }
+    table { max-width: 100% !important; width: auto !important; display: block; overflow-x: auto; }
+    pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+  </style></head><body>${detail.body_html || ""}</body></html>`;
+  bodyContainer.appendChild(iframe);
+}
+
 // --- Assignments (Sakai Tasks) ---
 function updateAssignmentsRailBadge(pendingCount) {
   const badge = $("rail-assignments-badge");
@@ -4417,6 +4899,18 @@ function startAssignmentsBackgroundPolling() {
       updateAssignmentsRailBadge(res?.pending_count || 0);
       if (res?.new_count > 0 && state.assignments.initialized) {
         await loadAssignments(false);
+      }
+    } catch (_) {}
+    try {
+      const newInternal = await invoke("internal_mail_check_new");
+      if (newInternal > 0) {
+        subjectInternalMailCache.clear();
+        if (state.activeSubject) {
+          refreshActiveSubjectInternalMail(state.activeSubject);
+        }
+        if (state.activeView === "internal-mail" && state.internalMail.subject) {
+          await loadInternalMailMessages(state.internalMail.activeFolderUuid, false);
+        }
       }
     } catch (_) {}
   };

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,10 +24,10 @@ class AnnouncementsScreen extends StatefulWidget {
   });
 
   @override
-  State<AnnouncementsScreen> createState() => _AnnouncementsScreenState();
+  State<AnnouncementsScreen> createState() => AnnouncementsScreenState();
 }
 
-class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
+class AnnouncementsScreenState extends State<AnnouncementsScreen> {
   static const String _kHideGeneralPrefKey = 'recursos_upna_hide_general_ann';
 
   List<AnnouncementItem> _items = [];
@@ -35,6 +37,7 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   String? _siteFilter;
   String? _resolvedSiteId;
   bool _hideGeneral = false;
+  int _lastAnnouncementsRevision = 0;
 
   bool _isGeneralAnnouncement(AnnouncementItem item) {
     final t = item.siteTitle.trim().toLowerCase();
@@ -44,8 +47,51 @@ class _AnnouncementsScreenState extends State<AnnouncementsScreen> {
   @override
   void initState() {
     super.initState();
+    _lastAnnouncementsRevision = widget.appState.announcementsRevision;
+    widget.appState.addListener(_onAppStateChanged);
     _loadHideGeneralPref();
     _load(refresh: false).then((_) => _load(refresh: true));
+  }
+
+  @override
+  void dispose() {
+    widget.appState.removeListener(_onAppStateChanged);
+    super.dispose();
+  }
+
+  void _onAppStateChanged() {
+    if (!mounted) return;
+    if (widget.appState.announcementsRevision != _lastAnnouncementsRevision) {
+      _lastAnnouncementsRevision = widget.appState.announcementsRevision;
+      unawaited(reloadFromCache());
+    }
+  }
+
+  Future<void> reloadFromCache() async {
+    if (!mounted) return;
+    await _load(refresh: false);
+  }
+
+  Future<void> handleNotificationOpen({String? announcementId}) async {
+    if (!mounted) return;
+    await _load(refresh: false);
+    if (!mounted) return;
+
+    if (announcementId != null && announcementId.isNotEmpty) {
+      AnnouncementItem? target = _items.where((a) => a.id == announcementId).firstOrNull;
+      if (target == null) {
+        await _load(refresh: true);
+        if (!mounted) return;
+        target = _items.where((a) => a.id == announcementId).firstOrNull;
+      } else {
+        unawaited(_load(refresh: true));
+      }
+      if (target != null && mounted) {
+        await _openItem(target);
+      }
+    } else {
+      unawaited(_load(refresh: true));
+    }
   }
 
   Future<void> _loadHideGeneralPref() async {

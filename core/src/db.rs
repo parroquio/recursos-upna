@@ -28,6 +28,8 @@ pub struct UserSettings {
     pub notif_assignments: bool,
     #[serde(default = "default_true")]
     pub notif_due_soon: bool,
+    #[serde(default = "default_true")]
+    pub notif_internal_mail: bool,
     pub theme: String,
     #[serde(default = "default_ui_language")]
     pub ui_language: String,
@@ -259,6 +261,10 @@ impl Database {
             [],
         );
         let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN notif_internal_mail INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        let _ = conn.execute(
             "ALTER TABLE assignments ADD COLUMN due_soon_notified INTEGER NOT NULL DEFAULT 0",
             [],
         );
@@ -311,7 +317,7 @@ impl Database {
                     mail_first_name, mail_last_name, mail_domain,
                     mail_signature_enabled, mail_signature,
                     notif_downloads, notif_mail, notif_announcements, notif_announcements_general,
-                    notif_assignments, notif_due_soon
+                    notif_assignments, notif_due_soon, notif_internal_mail
              FROM user_config WHERE id = 1",
             [],
             |row| {
@@ -331,6 +337,7 @@ impl Database {
                     notif_announcements_general: row.get::<_, i32>(19)? != 0,
                     notif_assignments: row.get::<_, i32>(20)? != 0,
                     notif_due_soon: row.get::<_, i32>(21)? != 0,
+                    notif_internal_mail: row.get::<_, i32>(22)? != 0,
                     theme: row.get(7)?,
                     ui_language: normalize_ui_language(&row.get::<_, String>(8)?).to_string(),
                     default_view: normalize_default_view(&row.get::<_, String>(9)?).to_string(),
@@ -456,6 +463,7 @@ impl Database {
                 notif_announcements_general = ?20,
                 notif_assignments = ?21,
                 notif_due_soon = ?22,
+                notif_internal_mail = ?23,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -481,6 +489,7 @@ impl Database {
                 settings.notif_announcements_general as i32,
                 settings.notif_assignments as i32,
                 settings.notif_due_soon as i32,
+                settings.notif_internal_mail as i32,
             ],
         )
         .map_err(|e| format!("Error actualizando ajustes: {e}"))?;
@@ -1838,6 +1847,296 @@ impl Database {
     pub fn clear_assignments_cache(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let _ = conn.execute("DELETE FROM assignments", []);
+        Ok(())
+    }
+
+    pub fn replace_internal_mail_folders(
+        &self,
+        site_id: &str,
+        folders: &[crate::internal_mail::InternalMailFolder],
+    ) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        tx.execute(
+            "DELETE FROM internal_mail_folders WHERE site_id = ?1",
+            params![site_id],
+        )
+        .map_err(|e| e.to_string())?;
+
+        for (idx, f) in folders.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO internal_mail_folders
+                    (site_id, type_uuid, topic_id, title, messages_count, unread_count, sort_order)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    site_id,
+                    f.type_uuid,
+                    f.topic_id,
+                    f.title,
+                    f.messages_count,
+                    f.unread_count,
+                    idx as i64
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_internal_mail_folders(
+        &self,
+        site_id: &str,
+    ) -> Result<Vec<crate::internal_mail::InternalMailFolder>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT site_id, type_uuid, topic_id, title, messages_count, unread_count
+                 FROM internal_mail_folders
+                 WHERE site_id = ?1
+                 ORDER BY sort_order ASC, topic_id ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![site_id], |r| {
+                Ok(crate::internal_mail::InternalMailFolder {
+                    site_id: r.get(0)?,
+                    type_uuid: r.get(1)?,
+                    topic_id: r.get(2)?,
+                    title: r.get(3)?,
+                    messages_count: r.get(4)?,
+                    unread_count: r.get(5)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn replace_internal_mail_messages(
+        &self,
+        site_id: &str,
+        folder_uuid: &str,
+        msgs: &[crate::internal_mail::InternalMailMessage],
+    ) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        tx.execute(
+            "DELETE FROM internal_mail_messages WHERE site_id = ?1 AND folder_uuid = ?2",
+            params![site_id, folder_uuid],
+        )
+        .map_err(|e| e.to_string())?;
+
+        let mut unread_count: i64 = 0;
+        for m in msgs {
+            if !m.is_read {
+                unread_count += 1;
+            }
+            let att_json = serde_json::to_string(&m.attachments).unwrap_or_else(|_| "[]".to_string());
+            tx.execute(
+                "INSERT INTO internal_mail_messages
+                    (site_id, folder_uuid, message_id, title, body_html, authored_by, recipients,
+                     created_on_ms, last_modified_ms, label, attachments_json, is_read, local_read)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0)",
+                params![
+                    site_id,
+                    folder_uuid,
+                    m.message_id,
+                    m.title,
+                    m.body_html,
+                    m.authored_by,
+                    m.recipients,
+                    m.created_on_ms,
+                    m.last_modified_ms,
+                    m.label,
+                    att_json,
+                    if m.is_read { 1i64 } else { 0i64 },
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        let _ = tx.execute(
+            "UPDATE internal_mail_folders
+             SET messages_count = ?3, unread_count = ?4
+             WHERE site_id = ?1 AND type_uuid = ?2",
+            params![site_id, folder_uuid, msgs.len() as i64, unread_count],
+        );
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_internal_mail_messages(
+        &self,
+        site_id: &str,
+        folder_uuid: &str,
+    ) -> Result<Vec<crate::internal_mail::InternalMailMessage>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT site_id, folder_uuid, message_id, title, body_html, authored_by, recipients,
+                        created_on_ms, last_modified_ms, label, attachments_json, is_read, local_read
+                 FROM internal_mail_messages
+                 WHERE site_id = ?1 AND folder_uuid = ?2
+                 ORDER BY created_on_ms DESC, message_id DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![site_id, folder_uuid], |r| {
+                let att_raw: String = r.get(10)?;
+                let attachments: Vec<String> = serde_json::from_str(&att_raw).unwrap_or_default();
+                let is_read = r.get::<_, i64>(11)? != 0;
+                Ok(crate::internal_mail::InternalMailMessage {
+                    site_id: r.get(0)?,
+                    folder_uuid: r.get(1)?,
+                    message_id: r.get(2)?,
+                    title: r.get(3)?,
+                    body_html: r.get(4)?,
+                    authored_by: r.get(5)?,
+                    recipients: r.get(6)?,
+                    created_on_ms: r.get(7)?,
+                    last_modified_ms: r.get(8)?,
+                    label: r.get(9)?,
+                    attachments,
+                    is_read,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_internal_mail_message(
+        &self,
+        site_id: &str,
+        folder_uuid: &str,
+        message_id: i64,
+    ) -> Result<Option<crate::internal_mail::InternalMailMessage>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT site_id, folder_uuid, message_id, title, body_html, authored_by, recipients,
+                    created_on_ms, last_modified_ms, label, attachments_json, is_read, local_read
+             FROM internal_mail_messages
+             WHERE site_id = ?1 AND folder_uuid = ?2 AND message_id = ?3",
+            params![site_id, folder_uuid, message_id],
+            |r| {
+                let att_raw: String = r.get(10)?;
+                let attachments: Vec<String> = serde_json::from_str(&att_raw).unwrap_or_default();
+                let is_read = r.get::<_, i64>(11)? != 0;
+                Ok(crate::internal_mail::InternalMailMessage {
+                    site_id: r.get(0)?,
+                    folder_uuid: r.get(1)?,
+                    message_id: r.get(2)?,
+                    title: r.get(3)?,
+                    body_html: r.get(4)?,
+                    authored_by: r.get(5)?,
+                    recipients: r.get(6)?,
+                    created_on_ms: r.get(7)?,
+                    last_modified_ms: r.get(8)?,
+                    label: r.get(9)?,
+                    attachments,
+                    is_read,
+                })
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn mark_internal_mail_read(
+        &self,
+        site_id: &str,
+        folder_uuid: &str,
+        message_id: i64,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE internal_mail_messages
+             SET is_read = 1, local_read = 0
+             WHERE site_id = ?1 AND folder_uuid = ?2 AND message_id = ?3",
+            params![site_id, folder_uuid, message_id],
+        )
+        .map_err(|e| e.to_string())?;
+        let unread: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM internal_mail_messages
+                 WHERE site_id = ?1 AND folder_uuid = ?2 AND is_read = 0",
+                params![site_id, folder_uuid],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        let _ = conn.execute(
+            "UPDATE internal_mail_folders SET unread_count = ?3 WHERE site_id = ?1 AND type_uuid = ?2",
+            params![site_id, folder_uuid, unread],
+        );
+        Ok(())
+    }
+
+    pub fn has_internal_mail_baseline(&self, site_id: &str) -> bool {
+        let Ok(conn) = self.conn.lock() else {
+            return false;
+        };
+        let cnt: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM internal_mail_folders WHERE site_id = ?1",
+                params![site_id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        cnt > 0
+    }
+
+    /// Replaces cached messages for `(site_id, folder_uuid)` and returns newly discovered
+    /// unread messages (empty when `is_baseline_seed` is true).
+    pub fn replace_internal_mail_messages_and_diff(
+        &self,
+        site_id: &str,
+        folder_uuid: &str,
+        msgs: &[crate::internal_mail::InternalMailMessage],
+        is_baseline_seed: bool,
+    ) -> Result<Vec<crate::internal_mail::InternalMailMessage>, String> {
+        let existing_ids: std::collections::HashSet<i64> = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT message_id FROM internal_mail_messages
+                     WHERE site_id = ?1 AND folder_uuid = ?2",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![site_id, folder_uuid], |r| r.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?;
+            rows.flatten().collect()
+        };
+
+        self.replace_internal_mail_messages(site_id, folder_uuid, msgs)?;
+
+        if is_baseline_seed {
+            return Ok(Vec::new());
+        }
+
+        let newly_unread = msgs
+            .iter()
+            .filter(|m| !m.is_read && !existing_ids.contains(&m.message_id))
+            .cloned()
+            .collect();
+        Ok(newly_unread)
+    }
+
+    pub fn clear_internal_mail_cache(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let _ = conn.execute("DELETE FROM internal_mail_messages", []);
+        let _ = conn.execute("DELETE FROM internal_mail_folders", []);
         Ok(())
     }
 }

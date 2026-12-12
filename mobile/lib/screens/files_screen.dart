@@ -13,6 +13,7 @@ import '../services/rust_bridge.dart';
 import '../state/app_state.dart';
 import 'announcements_screen.dart';
 import 'assignments_screen.dart';
+import 'internal_mail_screen.dart';
 import 'settings_screen.dart';
 
 String formatFileSize(int bytes) {
@@ -201,12 +202,40 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
   String? _error;
   List<WebDavItem> _items = [];
   String? _citasUrl;
+  bool _hasInternalMail = false;
+  int _internalMailUnread = 0;
 
   @override
   void initState() {
     super.initState();
     _loadDir('');
     _loadCitasUrl();
+    _loadInternalMailStatus();
+  }
+
+  Future<void> _loadInternalMailStatus() async {
+    Future<void> fetch(bool refresh) async {
+      try {
+        final res = await RustBridge.invoke('internal_mail_list_folders', {
+          'subject_id': widget.subject.id,
+          'refresh': refresh,
+        }) as Map<String, dynamic>;
+        final folders = ((res['folders'] as List?) ?? const [])
+            .map((e) => InternalMailFolder.fromJson(e as Map<String, dynamic>))
+            .toList();
+        if (!mounted) return;
+        final received = folders
+            .where((f) => f.title.trim().toLowerCase() == 'pvt_received')
+            .firstOrNull;
+        setState(() {
+          _hasInternalMail = folders.isNotEmpty;
+          _internalMailUnread = received?.unreadCount ?? 0;
+        });
+      } catch (_) {}
+    }
+
+    await fetch(false);
+    await fetch(true);
   }
 
   Future<void> _loadCitasUrl() async {
@@ -518,6 +547,30 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
                 icon: const Icon(Icons.event_available_outlined),
                 tooltip: i18n.t('files.subjectCitas'),
                 onPressed: _openCitas,
+              ),
+            if (_hasInternalMail)
+              IconButton(
+                icon: Badge(
+                  isLabelVisible: _internalMailUnread > 0,
+                  label: Text(_internalMailUnread > 99 ? '99+' : '$_internalMailUnread'),
+                  child: const Icon(Icons.forum_outlined),
+                ),
+                tooltip: i18n.t('files.subjectInternalMail'),
+                onPressed: () async {
+                  Haptics.selection();
+                  await Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => InternalMailScreen(
+                        appState: widget.appState,
+                        subjectId: widget.subject.id,
+                        subjectName: widget.subject.name,
+                      ),
+                    ),
+                  );
+                  if (mounted) {
+                    _loadInternalMailStatus();
+                  }
+                },
               ),
             IconButton(
               icon: const Icon(Icons.assignment_outlined),

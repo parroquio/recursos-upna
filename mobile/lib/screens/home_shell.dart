@@ -7,6 +7,7 @@ import '../state/app_state.dart';
 import 'announcements_screen.dart';
 import 'assignments_screen.dart';
 import 'files_screen.dart';
+import 'internal_mail_screen.dart';
 import 'mail_screen.dart';
 import 'misitio_screen.dart';
 
@@ -22,26 +23,78 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _index = 0;
   bool _passwordDialogShown = false;
   bool _batteryPromptChecked = false;
+  final GlobalKey<AnnouncementsScreenState> _announcementsKey = GlobalKey<AnnouncementsScreenState>();
+  final GlobalKey<AssignmentsScreenState> _assignmentsKey = GlobalKey<AssignmentsScreenState>();
+  final GlobalKey<MailScreenState> _mailKey = GlobalKey<MailScreenState>();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.appState.addListener(_onStateChanged);
-    NotificationsService.setOnTapHandler((payload) {
-      if (!mounted) return;
-      if (payload == 'announcements' || payload.startsWith('announcement:')) {
-        setState(() => _index = 2);
-      } else if (payload == 'assignments' || payload.startsWith('assignment:')) {
-        setState(() => _index = 3);
-      } else if (payload == 'mail') {
-        setState(() => _index = 4);
-      }
-    });
+    NotificationsService.setOnTapHandler(_onNotificationTap);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkPasswordExpired();
       _maybePromptBatteryOptimization();
     });
+  }
+
+  void _onNotificationTap(String payload) {
+    if (!mounted) return;
+    // Defer if called synchronously from initState before the first frame mounts child keys.
+    if (_mailKey.currentState == null &&
+        _announcementsKey.currentState == null &&
+        _assignmentsKey.currentState == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _handleNotificationPayload(payload));
+      return;
+    }
+    _handleNotificationPayload(payload);
+  }
+
+  void _handleNotificationPayload(String payload) {
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
+
+    if (payload == 'announcements' || payload.startsWith('announcement:')) {
+      final id = payload.startsWith('announcement:')
+          ? payload.substring('announcement:'.length)
+          : null;
+      setState(() => _index = 2);
+      _announcementsKey.currentState?.handleNotificationOpen(announcementId: id);
+    } else if (payload == 'assignments' || payload.startsWith('assignment:')) {
+      final id = payload.startsWith('assignment:')
+          ? payload.substring('assignment:'.length)
+          : null;
+      setState(() => _index = 3);
+      _assignmentsKey.currentState?.handleNotificationOpen(assignmentId: id);
+    } else if (payload == 'mail' || payload.startsWith('mail:')) {
+      final uid = payload.startsWith('mail:')
+          ? int.tryParse(payload.substring('mail:'.length))
+          : null;
+      setState(() => _index = 4);
+      _mailKey.currentState?.handleNotificationOpen(uid: uid);
+    } else if (payload.startsWith('internal_mail:')) {
+      final parts = payload.split(':');
+      final subId = parts.length >= 2 ? int.tryParse(parts[1]) : null;
+      final folderUuid = parts.length >= 3 && parts[2].isNotEmpty ? parts[2] : null;
+      final msgId = parts.length >= 4 && parts[3].isNotEmpty ? int.tryParse(parts[3]) : null;
+      if (subId != null) {
+        final sub = widget.appState.enrolledSubjects.where((s) => s.id == subId).firstOrNull ??
+            widget.appState.allSubjects.where((s) => s.id == subId).firstOrNull;
+        setState(() => _index = 0);
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => InternalMailScreen(
+              appState: widget.appState,
+              subjectId: subId,
+              subjectName: sub?.name ?? widget.appState.i18n.t('internalMail.title'),
+              initialFolderUuid: folderUuid,
+              initialMessageId: msgId,
+            ),
+          ),
+        );
+      }
+    }
   }
 
   @override
@@ -49,6 +102,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       widget.appState.updater.checkAndDownload();
       widget.appState.syncSubjects();
+      _mailKey.currentState?.reloadFromCache();
+      _announcementsKey.currentState?.reloadFromCache();
+      _assignmentsKey.currentState?.reloadFromCache();
     }
   }
 
@@ -211,9 +267,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final pages = [
       FilesScreen(appState: widget.appState),
       MiSitioScreen(appState: widget.appState),
-      AnnouncementsScreen(appState: widget.appState),
-      AssignmentsScreen(appState: widget.appState),
-      MailScreen(appState: widget.appState),
+      AnnouncementsScreen(key: _announcementsKey, appState: widget.appState),
+      AssignmentsScreen(key: _assignmentsKey, appState: widget.appState),
+      MailScreen(key: _mailKey, appState: widget.appState),
     ];
 
     return Scaffold(

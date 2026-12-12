@@ -6,6 +6,7 @@ use recursos_upna_core::{
     announcements::{self, AnnouncementItem},
     assignments::{self, AssignmentItem},
     db::{self, Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, SubjectPreference, UserSettings},
+    internal_mail::{self, InternalMailFolder, InternalMailMessage},
     mail,
     sites,
     webdav::{self, FolderDownloadSummary, FolderUploadSummary, WebDavItem},
@@ -336,6 +337,11 @@ enum NotificationAction {
     OpenAnnouncement { id: String, site_id: String },
     OpenAssignments,
     OpenAssignment { id: String, site_id: String },
+    OpenInternalMail {
+        subject_id: i64,
+        folder_uuid: String,
+        message_id: Option<i64>,
+    },
     RevealFile { path: String },
     OpenFolder { path: String },
 }
@@ -358,7 +364,7 @@ fn xml_escape(s: &str) -> String {
 }
 
 fn bring_main_window_to_front(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -375,7 +381,8 @@ fn handle_notification_action(app: &AppHandle, action: &NotificationAction) {
         | NotificationAction::OpenAnnouncements
         | NotificationAction::OpenAnnouncement { .. }
         | NotificationAction::OpenAssignments
-        | NotificationAction::OpenAssignment { .. } => {
+        | NotificationAction::OpenAssignment { .. }
+        | NotificationAction::OpenInternalMail { .. } => {
             bring_main_window_to_front(app);
             let _ = app.emit("notification-action", action);
         }
@@ -541,6 +548,7 @@ enum NotificationKind {
     Announcements,
     Assignments,
     DueSoon,
+    InternalMail,
 }
 
 fn notify_category_if_enabled(
@@ -564,6 +572,7 @@ fn notify_category_if_enabled(
                     NotificationKind::Announcements => s.notif_announcements,
                     NotificationKind::Assignments => s.notif_assignments,
                     NotificationKind::DueSoon => s.notif_due_soon,
+                    NotificationKind::InternalMail => s.notif_internal_mail,
                 }
         })
         .unwrap_or(true);
@@ -797,6 +806,7 @@ fn logout(state: State<'_, AppState>, clear_saved: bool) -> Result<(), String> {
         let _ = state.db.clear_mail_cache();
         let _ = state.db.clear_announcements_cache();
         let _ = state.db.clear_assignments_cache();
+        let _ = state.db.clear_internal_mail_cache();
     }
     Ok(())
 }
@@ -1669,7 +1679,7 @@ fn send_test_notification(app: AppHandle, state: State<'_, AppState>) -> Result<
 }
 
 #[cfg(target_os = "windows")]
-fn apply_windows_titlebar_color(window: &tauri::WebviewWindow, is_dark: bool) {
+fn apply_windows_titlebar_color(window: &tauri::Window, is_dark: bool) {
     #[link(name = "dwmapi")]
     extern "system" {
         fn DwmSetWindowAttribute(
@@ -1706,7 +1716,7 @@ fn apply_windows_titlebar_color(window: &tauri::WebviewWindow, is_dark: bool) {
 
 fn sync_window_theme(app: &AppHandle, effective_theme: &str) {
     let is_dark = effective_theme != "light";
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         let target = if is_dark {
             tauri::Theme::Dark
         } else {
@@ -1787,7 +1797,7 @@ fn get_os_app_theme(app: &AppHandle) -> &'static str {
         }
     }
     let is_light = app
-        .get_webview_window("main")
+        .get_window("main")
         .and_then(|w| w.theme().ok())
         .map(|t| matches!(t, tauri::Theme::Light))
         .unwrap_or(false);
@@ -3653,6 +3663,190 @@ fn hide_embedded_assignment_portal(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Serialize)]
+struct InternalMailFoldersPayload {
+    site_id: String,
+    folders: Vec<InternalMailFolder>,
+}
+
+#[tauri::command]
+async fn internal_mail_list_folders(
+    state: State<'_, AppState>,
+    subject_id: i64,
+    refresh: bool,
+) -> Result<InternalMailFoldersPayload, String> {
+    let subject = state
+        .db
+        .get_subject(subject_id)?
+        .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+    let site_id = resolve_subject_root(&state, &subject).await;
+
+    if refresh {
+        let (user, pass) = get_active_credentials(&state)?;
+        let fetched = internal_mail::fetch_folders(&user, &pass, &site_id).await?;
+        state.db.replace_internal_mail_folders(&site_id, &fetched)?;
+    }
+
+    let folders = state.db.list_internal_mail_folders(&site_id)?;
+    Ok(InternalMailFoldersPayload { site_id, folders })
+}
+
+#[tauri::command]
+async fn internal_mail_list_messages(
+    state: State<'_, AppState>,
+    subject_id: i64,
+    folder_uuid: String,
+    refresh: bool,
+) -> Result<Vec<InternalMailMessage>, String> {
+    let subject = state
+        .db
+        .get_subject(subject_id)?
+        .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+    let site_id = resolve_subject_root(&state, &subject).await;
+
+    if refresh {
+        let (user, pass) = get_active_credentials(&state)?;
+        let fetched =
+            internal_mail::fetch_folder_messages(&user, &pass, &site_id, &folder_uuid).await?;
+        state
+            .db
+            .replace_internal_mail_messages(&site_id, &folder_uuid, &fetched)?;
+    }
+
+    state.db.list_internal_mail_messages(&site_id, &folder_uuid)
+}
+
+#[tauri::command]
+async fn internal_mail_get_message(
+    state: State<'_, AppState>,
+    subject_id: i64,
+    folder_uuid: String,
+    message_id: i64,
+) -> Result<InternalMailMessage, String> {
+    let subject = state
+        .db
+        .get_subject(subject_id)?
+        .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+    let site_id = resolve_subject_root(&state, &subject).await;
+
+    let mut msg = state
+        .db
+        .get_internal_mail_message(&site_id, &folder_uuid, message_id)?
+        .ok_or_else(|| "Mensaje no encontrado".to_string())?;
+
+    if let Ok((user, pass)) = get_active_credentials(&state) {
+        if !msg.is_read {
+            let _ = internal_mail::mark_message_read_remote(&user, &pass, &site_id, message_id).await;
+            let _ = state
+                .db
+                .mark_internal_mail_read(&site_id, &folder_uuid, message_id);
+            msg.is_read = true;
+        }
+        msg.body_html = internal_mail::inline_sakai_images(&user, &pass, &msg.body_html).await;
+    } else if !msg.is_read {
+        let _ = state
+            .db
+            .mark_internal_mail_read(&site_id, &folder_uuid, message_id);
+        msg.is_read = true;
+    }
+
+    Ok(msg)
+}
+
+#[tauri::command]
+async fn internal_mail_check_new(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let enrolled = state.db.list_subjects(true)?;
+    let mut targets = Vec::new();
+    for s in enrolled {
+        if s.is_hidden {
+            continue;
+        }
+        let site_id = resolve_subject_root(&state, &s).await;
+        if !site_id.is_empty() {
+            targets.push((s.id, s.name, site_id));
+        }
+    }
+
+    let newly_found =
+        internal_mail::check_new_across_subjects(&state.db, &user, &pass, &targets).await;
+
+    if !newly_found.is_empty() {
+        let lang = get_ui_lang(&state);
+        if newly_found.len() == 1 {
+            let m = &newly_found[0];
+            let subj = if m.title.trim().is_empty() {
+                match lang {
+                    "eu" => "(Gairik gabe)",
+                    "en" => "(No subject)",
+                    _ => "(Sin asunto)",
+                }
+            } else {
+                m.title.trim()
+            };
+            let (title, body) = match lang {
+                "eu" => (
+                    format!("Barne posta berria · {}", m.subject_name),
+                    format!("{} — {}", subj, m.authored_by),
+                ),
+                "en" => (
+                    format!("New internal mail · {}", m.subject_name),
+                    format!("{} — {}", subj, m.authored_by),
+                ),
+                _ => (
+                    format!("Nuevo correo interno · {}", m.subject_name),
+                    format!("{} — {}", subj, m.authored_by),
+                ),
+            };
+            notify_category_if_enabled(
+                &app,
+                &state,
+                NotificationKind::InternalMail,
+                &title,
+                &body,
+                NotificationAction::OpenInternalMail {
+                    subject_id: m.subject_id,
+                    folder_uuid: m.folder_uuid.clone(),
+                    message_id: Some(m.message_id),
+                },
+            );
+        } else {
+            let first = &newly_found[0];
+            let (title, body) = match lang {
+                "eu" => (
+                    "Barne postako mezu berriak",
+                    format!("{} mezu berri dituzu barne postan.", newly_found.len()),
+                ),
+                "en" => (
+                    "New internal mail messages",
+                    format!("You have {} new internal mail messages.", newly_found.len()),
+                ),
+                _ => (
+                    "Nuevos mensajes de correo interno",
+                    format!("Tienes {} mensajes nuevos en correo interno.", newly_found.len()),
+                ),
+            };
+            notify_category_if_enabled(
+                &app,
+                &state,
+                NotificationKind::InternalMail,
+                title,
+                &body,
+                NotificationAction::OpenInternalMail {
+                    subject_id: first.subject_id,
+                    folder_uuid: first.folder_uuid.clone(),
+                    message_id: None,
+                },
+            );
+        }
+    }
+
+    Ok(newly_found.len())
+}
+
 #[tauri::command]
 async fn get_subject_citas_url(
     state: State<'_, AppState>,
@@ -3773,11 +3967,7 @@ fn setup_tray(app: &tauri::App, lang: &str) -> Result<(), Box<dyn std::error::Er
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                bring_main_window_to_front(app);
             }
             "quit" => {
                 spawn_pending_update_if_ready(app, false);
@@ -3792,12 +3982,7 @@ fn setup_tray(app: &tauri::App, lang: &str) -> Result<(), Box<dyn std::error::Er
                 ..
             } = event
             {
-                let app = tray.app_handle();
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                bring_main_window_to_front(tray.app_handle());
             }
         })
         .build(app)?;
@@ -3869,11 +4054,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             if !args.iter().any(|a| a == "--minimized") {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.show();
-                    let _ = window.unminimize();
-                    let _ = window.set_focus();
-                }
+                bring_main_window_to_front(app);
             }
         }))
         .plugin(tauri_plugin_autostart::init(
@@ -3990,7 +4171,7 @@ pub fn run() {
                 });
             }
             if should_hide_on_start {
-                if let Some(window) = app.get_webview_window("main") {
+                if let Some(window) = app.get_window("main") {
                     let _ = window.hide();
                 }
             }
@@ -4132,6 +4313,10 @@ pub fn run() {
             open_authenticated_sakai_url,
             get_subject_citas_url,
             open_citas_portal,
+            internal_mail_list_folders,
+            internal_mail_list_messages,
+            internal_mail_get_message,
+            internal_mail_check_new,
             get_update_status,
             consume_just_updated,
             check_for_updates,

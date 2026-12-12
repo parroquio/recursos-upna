@@ -233,6 +233,14 @@
                 </svg>
                 <span data-i18n="files.subjectCitas">Citas</span>
               </button>
+              <button id="btn-subject-internal-mail" class="btn btn-secondary hidden" data-i18n-title="files.subjectInternalMailTitle" title="Ver correo interno de esta asignatura">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="4" width="20" height="16" rx="2"/>
+                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+                </svg>
+                <span data-i18n="files.subjectInternalMail">Correo interno</span>
+                <span id="btn-subject-internal-mail-badge" class="btn-badge hidden">0</span>
+              </button>
               <button id="btn-refresh-dir" class="btn btn-secondary" data-i18n="files.refresh" data-i18n-title="files.refreshTitle" title="Recargar carpeta">Actualizar</button>
               <button id="btn-download-current-folder" class="btn btn-primary" data-i18n="files.downloadFolder" data-i18n-title="files.downloadFolderTitle" title="Descargar toda la carpeta actual">Descargar carpeta</button>
             </div>
@@ -532,6 +540,73 @@
       </div>
     </main>
 
+    <!-- VIEW 2D: SUBJECT INTERNAL MAIL (SAKAI MESSAGES) -->
+    <main id="view-internal-mail" class="view-pane">
+      <div class="announcements-layout">
+        <section class="announcements-list-pane">
+          <div class="announcements-list-header">
+            <div class="mail-list-title-row">
+              <div style="display: flex; align-items: center; gap: 8px; min-width: 0;">
+                <button id="btn-internal-mail-back" type="button" class="icon-btn" data-i18n-title="internalMail.back" title="Volver a la asignatura">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="m15 18-6-6 6-6"/>
+                  </svg>
+                </button>
+                <div style="min-width: 0;">
+                  <h2 id="internal-mail-header-title" style="margin: 0; font-size: 16px;" data-i18n="internalMail.title">Correo interno</h2>
+                  <div id="internal-mail-subject-subtitle" class="muted" style="font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"></div>
+                </div>
+              </div>
+              <div class="mail-list-actions">
+                <button id="btn-internal-mail-refresh" class="btn btn-secondary btn-sm" data-i18n-title="internalMail.refresh" title="Actualizar">
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+                    <path d="M21 3v6h-6"/>
+                  </svg>
+                  <span data-i18n="internalMail.refresh">Actualizar</span>
+                </button>
+              </div>
+            </div>
+            <div class="assignments-status-pills" id="internal-mail-folder-pills"></div>
+            <input id="internal-mail-search-input" type="text" data-i18n-placeholder="internalMail.searchPlaceholder" placeholder="Buscar por asunto, remitente o destinatario..." />
+          </div>
+
+          <div id="internal-mail-list" class="mail-message-list">
+            <div class="muted" style="padding: 20px; text-align: center;" data-i18n="internalMail.loading">Cargando mensajes...</div>
+          </div>
+        </section>
+
+        <section class="mail-reader-pane">
+          <div id="internal-mail-reader-empty" class="empty-state">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="4" width="20" height="16" rx="2"/>
+                <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
+              </svg>
+            </div>
+            <h3 data-i18n="internalMail.selectTitle">Selecciona un mensaje</h3>
+            <p data-i18n="internalMail.selectDesc">Elige un mensaje de la lista para leer su contenido completo.</p>
+          </div>
+
+          <div id="internal-mail-reader-content" class="mail-reader-content hidden">
+            <header class="mail-reader-header">
+              <div class="mail-reader-subject-row">
+                <h2 id="internal-mail-detail-title">Mensaje</h2>
+                <span id="internal-mail-detail-folder" class="badge"></span>
+              </div>
+              <div class="mail-reader-meta">
+                <div><strong data-i18n="internalMail.fromLabel">De:</strong> <span id="internal-mail-detail-from"></span></div>
+                <div id="internal-mail-detail-to-row"><strong data-i18n="internalMail.toLabel">Para:</strong> <span id="internal-mail-detail-to"></span></div>
+                <div><strong data-i18n="internalMail.dateLabel">Fecha:</strong> <span id="internal-mail-detail-date"></span></div>
+              </div>
+              <div id="internal-mail-attachments-bar" class="mail-attachments-bar hidden"></div>
+            </header>
+            <div id="internal-mail-body-container" class="mail-body-container"></div>
+          </div>
+        </section>
+      </div>
+    </main>
+
     <!-- VIEW 3: MAIL CLIENT (IMAP/SMTP) -->
     <main id="view-mail" class="view-pane">
       <div class="mail-layout">
@@ -804,6 +879,13 @@
                 <small data-i18n="settings.notifMailDesc">Avisar cuando lleguen correos universitarios</small>
               </div>
               <input id="set-notif-mail" type="checkbox" />
+            </label>
+            <label id="row-notif-internal-mail" class="toggle-row toggle-subrow">
+              <div>
+                <strong data-i18n="settings.notifInternalMailTitle">Correo interno</strong>
+                <small data-i18n="settings.notifInternalMailDesc">Avisar cuando lleguen mensajes al correo interno de una asignatura</small>
+              </div>
+              <input id="set-notif-internal-mail" type="checkbox" />
             </label>
             <label id="row-notif-downloads" class="toggle-row toggle-subrow">
               <div>
@@ -1116,6 +1198,16 @@
         </div>
       </form>
     </div>
+  </div>
+
+  <!-- IMAGE LIGHTBOX MODAL (for zoomed inline images in internal mail) -->
+  <div id="image-lightbox-modal" class="image-lightbox-overlay hidden">
+    <button id="btn-lightbox-close" type="button" class="image-lightbox-close" data-i18n-title="common.closeEsc" title="Cerrar (Esc)">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+      </svg>
+    </button>
+    <img id="image-lightbox-img" alt="" />
   </div>
 
   <script src="i18n.js"></script>
