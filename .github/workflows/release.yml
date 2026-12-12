@@ -214,6 +214,19 @@ jobs:
               echo "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${name}"
             fi
           }
+          find_size() {
+            local bytes
+            bytes=$(echo "$ASSETS_JSON" | jq -r --arg ext "$1" '.assets[] | select(.name | endswith($ext)) | .size' | head -n1)
+            if [ -n "$bytes" ] && [ "$bytes" != "null" ]; then
+              awk -v b="$bytes" 'BEGIN {
+                if (b >= 1048576) printf "%.1f MB\n", b / 1048576;
+                else if (b >= 1024) printf "%.1f KB\n", b / 1024;
+                else printf "%d B\n", b;
+              }'
+            else
+              echo "—"
+            fi
+          }
           link_or_dash() {
             if [ -n "$2" ]; then
               echo "[$1]($2)"
@@ -223,25 +236,31 @@ jobs:
           }
 
           WIN_URL=$(find_url ".exe")
+          WIN_SIZE=$(find_size ".exe")
           MAC_URL=$(find_url ".dmg")
+          MAC_SIZE=$(find_size ".dmg")
           DEB_URL=$(find_url ".deb")
+          DEB_SIZE=$(find_size ".deb")
           RPM_URL=$(find_url ".rpm")
+          RPM_SIZE=$(find_size ".rpm")
           APPIMAGE_URL=$(find_url ".AppImage")
+          APPIMAGE_SIZE=$(find_size ".AppImage")
           APK_URL=$(find_url ".apk")
+          APK_SIZE=$(find_size ".apk")
 
           CHANGELOG=$(gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" -f tag_name="$TAG" --jq '.body' || true)
 
           cat <<EOF > release_notes.md
           ### Descargas (${TAG})
 
-          | Plataforma | Arquitectura | Descarga |
-          | :--- | :--- | :--- |
-          | **Windows** | x64 (64-bit) | $(link_or_dash "Instalador (.exe)" "$WIN_URL") |
-          | **macOS** | Universal (Apple Silicon + Intel) | $(link_or_dash "Imagen (.dmg)" "$MAC_URL") |
-          | **Linux (Debian / Ubuntu / Mint)** | x64 (64-bit) | $(link_or_dash "Paquete (.deb)" "$DEB_URL") |
-          | **Linux (Fedora / RHEL / openSUSE)** | x64 (64-bit) | $(link_or_dash "Paquete (.rpm)" "$RPM_URL") |
-          | **Linux (Universal)** | x64 (64-bit) | $(link_or_dash "AppImage" "$APPIMAGE_URL") |
-          | **Android** | Universal (\`arm64-v8a\` + \`armeabi-v7a\`) | $(link_or_dash "APK" "$APK_URL") |
+          | Plataforma | Arquitectura | Tamaño | Descarga |
+          | :--- | :--- | :--- | :--- |
+          | **Windows** | x64 (64-bit) | ${WIN_SIZE} | $(link_or_dash "Instalador (.exe)" "$WIN_URL") |
+          | **macOS** | Universal (Apple Silicon + Intel) | ${MAC_SIZE} | $(link_or_dash "Imagen (.dmg)" "$MAC_URL") |
+          | **Linux (Debian / Ubuntu / Mint)** | x64 (64-bit) | ${DEB_SIZE} | $(link_or_dash "Paquete (.deb)" "$DEB_URL") |
+          | **Linux (Fedora / RHEL / openSUSE)** | x64 (64-bit) | ${RPM_SIZE} | $(link_or_dash "Paquete (.rpm)" "$RPM_URL") |
+          | **Linux (Universal)** | x64 (64-bit) | ${APPIMAGE_SIZE} | $(link_or_dash "AppImage" "$APPIMAGE_URL") |
+          | **Android** | Universal (\`arm64-v8a\` + \`armeabi-v7a\`) | ${APK_SIZE} | $(link_or_dash "APK" "$APK_URL") |
 
           > **Notas de instalación:**
           > - **Windows:** Si aparece Windows SmartScreen, pulsa *Más información* → *Ejecutar de todas formas*.

@@ -2930,7 +2930,11 @@ const SAKAI_CLEAN_ASSIGNMENT_JS: &str = r#"
       '  width: 100% !important;',
       '  left: 0 !important;',
       '}',
-      '.portletBody { padding: 8px 10px !important; }'
+      '.portletBody { padding: 8px 10px !important; }',
+      'html:focus, body:focus, #pageBody:focus, main:focus, .Mrphs-pagebody:focus, .portletBody:focus {',
+      '  outline: none !important;',
+      '  box-shadow: none !important;',
+      '}'
     ].join('\n');
     root.appendChild(st);
     return true;
@@ -3434,28 +3438,15 @@ async fn open_assignment_portal(
 
 const EMBEDDED_ASSIGNMENT_LABEL: &str = "assignment-embedded";
 
-#[tauri::command]
-async fn open_embedded_assignment_portal(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    site_id: String,
-    assignment_id: String,
-    fallback_url: String,
+fn open_embedded_sakai_webview(
+    app: &AppHandle,
+    target_url: &str,
+    cookie_header: &str,
     x: f64,
     y: f64,
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    let (user, pass) = get_active_credentials(&state)?;
-    let (target_url, cookie_header) = assignments::get_authenticated_assignment_web_session(
-        &user,
-        &pass,
-        &site_id,
-        &assignment_id,
-        &fallback_url,
-    )
-    .await?;
-
     let pos = tauri::LogicalPosition::new(x.max(0.0), y.max(0.0));
     let size = tauri::LogicalSize::new(width.max(100.0), height.max(100.0));
 
@@ -3480,6 +3471,7 @@ async fn open_embedded_assignment_portal(
                 EMBEDDED_ASSIGNMENT_LABEL,
                 tauri::WebviewUrl::External(blank_url),
             )
+            .focused(false)
             .initialization_script(SAKAI_CLEAN_ASSIGNMENT_JS)
             .disable_drag_drop_handler()
             .on_navigation(move |url| {
@@ -3523,8 +3515,8 @@ async fn open_embedded_assignment_portal(
                 .map_err(|e| format!("Error creando WebView embebido: {e}"))?
         };
 
-        let target_clone = target_url.clone();
-        let cookie_clone = cookie_header.clone();
+        let target_clone = target_url.to_string();
+        let cookie_clone = cookie_header.to_string();
         let _ = webview.with_webview(move |wv| {
             use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_2;
             use windows_core::{Interface, HSTRING};
@@ -3588,6 +3580,7 @@ async fn open_embedded_assignment_portal(
                 EMBEDDED_ASSIGNMENT_LABEL,
                 tauri::WebviewUrl::External(parsed),
             )
+            .focused(false)
             .initialization_script(SAKAI_CLEAN_ASSIGNMENT_JS)
             .disable_drag_drop_handler()
             .on_navigation(move |url| {
@@ -3632,6 +3625,46 @@ async fn open_embedded_assignment_portal(
         }
         Ok(())
     }
+}
+
+#[tauri::command]
+async fn open_embedded_assignment_portal(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    site_id: String,
+    assignment_id: String,
+    fallback_url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (target_url, cookie_header) = assignments::get_authenticated_assignment_web_session(
+        &user,
+        &pass,
+        &site_id,
+        &assignment_id,
+        &fallback_url,
+    )
+    .await?;
+
+    open_embedded_sakai_webview(&app, &target_url, &cookie_header, x, y, width, height)
+}
+
+#[tauri::command]
+async fn open_embedded_citas_portal(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (target_url, cookie_header) = sites::get_authenticated_citas_session(&user, &pass, &url).await?;
+    open_embedded_sakai_webview(&app, &target_url, &cookie_header, x, y, width, height)
 }
 
 #[tauri::command]
@@ -4313,6 +4346,7 @@ pub fn run() {
             open_authenticated_sakai_url,
             get_subject_citas_url,
             open_citas_portal,
+            open_embedded_citas_portal,
             internal_mail_list_folders,
             internal_mail_list_messages,
             internal_mail_get_message,

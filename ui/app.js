@@ -84,6 +84,11 @@ const state = {
     activeMessageId: null,
     search: "",
   },
+  citas: {
+    subject: null,
+    url: "",
+    loadedUrl: "",
+  },
 };
 
 // --- Helpers ---
@@ -1535,6 +1540,10 @@ function switchView(viewName, { recordHistory = true } = {}) {
     if (typeof syncEmbeddedAssignmentBounds === "function") {
       requestAnimationFrame(() => syncEmbeddedAssignmentBounds());
     }
+  } else if (viewName === "citas") {
+    if (typeof syncEmbeddedAssignmentBounds === "function") {
+      requestAnimationFrame(() => syncEmbeddedAssignmentBounds());
+    }
   } else if (typeof hideEmbeddedAssignmentPortal === "function") {
     hideEmbeddedAssignmentPortal();
   }
@@ -2943,15 +2952,17 @@ async function saveSubjectsEditModal() {
       openAssignmentsForSubject(state.activeSubject);
     }
   });
-  $("btn-subject-citas")?.addEventListener("click", async () => {
+  $("btn-subject-citas")?.addEventListener("click", () => {
     if (!state.activeSubject || !activeSubjectCitasUrl) return;
-    try {
-      await invoke("open_citas_portal", {
-        url: activeSubjectCitasUrl,
-        title: state.activeSubject.name || "",
-      });
-    } catch (err) {
-      showToast(String(err), "error");
+    openCitasForSubject(state.activeSubject, activeSubjectCitasUrl);
+  });
+  $("btn-citas-back")?.addEventListener("click", () => {
+    switchView("files");
+  });
+  $("btn-citas-refresh")?.addEventListener("click", () => {
+    if (state.citas.subject && state.citas.url) {
+      state.citas.loadedUrl = "";
+      openCitasForSubject(state.citas.subject, state.citas.url, { forceReload: true });
     }
   });
   $("btn-subject-internal-mail")?.addEventListener("click", () => {
@@ -3011,6 +3022,10 @@ async function saveSubjectsEditModal() {
   if ($("assignment-submit-host") && typeof ResizeObserver !== "undefined") {
     const ro = new ResizeObserver(() => syncEmbeddedAssignmentBounds());
     ro.observe($("assignment-submit-host"));
+  }
+  if ($("citas-portal-host") && typeof ResizeObserver !== "undefined") {
+    const roCitas = new ResizeObserver(() => syncEmbeddedAssignmentBounds());
+    roCitas.observe($("citas-portal-host"));
   }
   window.addEventListener("resize", () => syncEmbeddedAssignmentBounds());
   $("btn-announcements-refresh")?.addEventListener("click", () => loadAnnouncements(true));
@@ -5175,19 +5190,38 @@ function hasAnyOpenModal() {
 }
 
 function syncEmbeddedAssignmentBounds() {
-  const host = $("assignment-submit-host");
-  const reader = $("assignment-reader-content");
-  const shouldShow =
-    state.activeView === "assignments" &&
-    Boolean(state.assignments.activeItem) &&
-    state.assignments.loadedPortalId === state.assignments.activeId &&
-    !hasAnyOpenModal() &&
-    reader &&
-    !reader.classList.contains("hidden") &&
-    host &&
-    !host.classList.contains("hidden");
+  if (hasAnyOpenModal()) {
+    hideEmbeddedAssignmentPortal();
+    return;
+  }
 
-  if (!shouldShow) {
+  let host = null;
+  if (state.activeView === "assignments") {
+    const reader = $("assignment-reader-content");
+    const submitHost = $("assignment-submit-host");
+    if (
+      Boolean(state.assignments.activeItem) &&
+      state.assignments.loadedPortalId === state.assignments.activeId &&
+      reader &&
+      !reader.classList.contains("hidden") &&
+      submitHost &&
+      !submitHost.classList.contains("hidden")
+    ) {
+      host = submitHost;
+    }
+  } else if (state.activeView === "citas") {
+    const citasHost = $("citas-portal-host");
+    if (
+      state.citas.loadedUrl &&
+      state.citas.loadedUrl === state.citas.url &&
+      citasHost &&
+      !citasHost.classList.contains("hidden")
+    ) {
+      host = citasHost;
+    }
+  }
+
+  if (!host) {
     hideEmbeddedAssignmentPortal();
     return;
   }
@@ -5203,6 +5237,63 @@ function syncEmbeddedAssignmentBounds() {
     height: rect.height,
     visible: true,
   }).catch(() => {});
+}
+
+function openCitasForSubject(subject, url, { forceReload = false } = {}) {
+  if (!subject || !url) return;
+  state.citas.subject = subject;
+  state.citas.url = url;
+  const subEl = $("citas-subject-subtitle");
+  if (subEl) subEl.textContent = subject.name || "";
+
+  switchView("citas");
+
+  const hostEl = $("citas-portal-host");
+  const loadingEl = $("citas-portal-loading");
+  if (!hostEl) return;
+
+  if (!forceReload && state.citas.loadedUrl === url) {
+    loadingEl?.classList.add("hidden");
+    requestAnimationFrame(() => syncEmbeddedAssignmentBounds());
+    return;
+  }
+
+  if (loadingEl) {
+    loadingEl.innerHTML = `<span class="muted">${escapeHtml(t("citas.loading"))}</span>`;
+    loadingEl.classList.remove("hidden");
+  }
+  state.assignments.loadedPortalId = null;
+  hideEmbeddedAssignmentPortal();
+
+  const targetUrl = url;
+  requestAnimationFrame(async () => {
+    if (state.activeView !== "citas" || state.citas.url !== targetUrl) {
+      return;
+    }
+    const rect = hostEl.getBoundingClientRect();
+    try {
+      await invoke("open_embedded_citas_portal", {
+        url: targetUrl,
+        x: Math.max(0, rect.left),
+        y: Math.max(0, rect.top),
+        width: Math.max(200, rect.width),
+        height: Math.max(200, rect.height),
+      });
+      if (state.activeView === "citas" && state.citas.url === targetUrl) {
+        state.citas.loadedUrl = targetUrl;
+        loadingEl?.classList.add("hidden");
+        syncEmbeddedAssignmentBounds();
+      } else {
+        hideEmbeddedAssignmentPortal();
+      }
+    } catch (err) {
+      if (state.citas.url === targetUrl && loadingEl) {
+        loadingEl.innerHTML = `<span class="muted">${escapeHtml(String(err))}</span>`;
+        loadingEl.classList.remove("hidden");
+      }
+      showToast(String(err), "error");
+    }
+  });
 }
 
 function loadEmbeddedAssignmentPortal(item) {
@@ -5221,6 +5312,7 @@ function loadEmbeddedAssignmentPortal(item) {
     loadingEl.innerHTML = `<span class="muted">${escapeHtml(t("assignments.loadingSubmit"))}</span>`;
     loadingEl.classList.remove("hidden");
   }
+  state.citas.loadedUrl = "";
   hideEmbeddedAssignmentPortal();
 
   const targetId = item.id;
