@@ -204,7 +204,7 @@ Todos los cambios de preferencias se persisten de forma inmediata (guardado auto
 
 ## Seguridad y cifrado
 
-* **Cifrado en reposo (AES-256-GCM):** las contraseñas nunca se almacenan en texto claro en SQLite; se cifran en `core/src/crypto.rs` con `aes-gcm` y nonces aleatorios (`rand`).
+* **Cifrado en reposo (AES-256-GCM):** las contraseñas nunca se almacenan en texto plano en SQLite; se cifran en `core/src/crypto.rs` con `aes-gcm` y nonces aleatorios (`rand`).
   * **Escritorio:** la clave maestra se guarda en el llavero nativo del sistema operativo mediante `keyring` (*Windows Credential Manager*, *macOS Keychain* y *Secret Service* en Linux).
   * **Android:** clave privada almacenada en el almacenamiento privado de la aplicación.
 * **TLS puro en Rust (`rustls`):** todas las conexiones HTTPS, IMAP y SMTP utilizan `rustls` + `webpki-roots` (anillo criptográfico `ring`), eliminando por completo la dependencia de OpenSSL del sistema y garantizando un comportamiento uniforme en Windows, macOS, Linux y Android.
