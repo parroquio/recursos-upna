@@ -2,7 +2,7 @@
 
 Aplicación gratuita y multiplataforma (**Windows, macOS, Linux y Android**) para estudiantes de la **Universidad Pública de Navarra (UPNA)**.
 
-Reúne tus **asignaturas, apuntes, MiSitio, anuncios, tareas, citas y correo universitario** en un solo lugar, disponible en **Castellano, Euskera e Inglés**, sin depender del navegador ni volver a iniciar sesión cada vez.
+Reúne tus **asignaturas, apuntes, MiSitio, anuncios, tareas, correo interno, citas y correo universitario** en un solo lugar, disponible en **Castellano, Euskera e Inglés**, sin depender del navegador ni volver a iniciar sesión cada vez.
 
 > *Proyecto independiente y no oficial, desarrollado por y para estudiantes, sin vinculación con la UPNA.*
 
