@@ -131,17 +131,6 @@ pub struct SubjectPreference {
     pub is_hidden: bool,
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub struct NewSubject {
-    pub degree: String,
-    pub year_level: i32,
-    pub code: String,
-    pub name: String,
-    pub language_code: i32,
-    pub is_enrolled: Option<bool>,
-    pub custom_year: Option<i32>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MailFolder {
     pub name: String,
@@ -295,9 +284,6 @@ impl Database {
                 );
             }
         }
-
-        // Remove legacy 3501-row static PDF catalog rows if present (non-enrolled legacy rows)
-        let _ = conn.execute("DELETE FROM subjects WHERE is_enrolled = 0", []);
 
         Ok(Self {
             conn: Mutex::new(conn),
@@ -538,26 +524,6 @@ impl Database {
         Ok(langs)
     }
 
-    pub fn upsert_language(&self, code: i32, name: &str) -> Result<Vec<Language>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO languages (code, name) VALUES (?1, ?2)
-             ON CONFLICT(code) DO UPDATE SET name = excluded.name",
-            params![code, name.trim()],
-        )
-        .map_err(|e| format!("Error guardando idioma: {e}"))?;
-        drop(conn);
-        self.list_languages()
-    }
-
-    pub fn delete_language(&self, code: i32) -> Result<Vec<Language>, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute("DELETE FROM languages WHERE code = ?1", params![code])
-            .map_err(|e| format!("No se puede eliminar idioma en uso: {e}"))?;
-        drop(conn);
-        self.list_languages()
-    }
-
     pub fn list_subjects(&self, only_enrolled: bool) -> Result<Vec<Subject>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let query = if only_enrolled {
@@ -729,69 +695,6 @@ impl Database {
         self.list_subjects(false)
     }
 
-    pub fn add_subject(&self, item: &NewSubject) -> Result<Subject, String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO subjects (degree, year_level, code, name, language_code, is_enrolled, custom_year)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-             ON CONFLICT(degree, code, language_code) DO UPDATE SET
-                year_level = excluded.year_level,
-                name = excluded.name,
-                is_enrolled = excluded.is_enrolled,
-                custom_year = excluded.custom_year",
-            params![
-                item.degree.trim(),
-                item.year_level,
-                item.code.trim(),
-                item.name.trim(),
-                item.language_code,
-                item.is_enrolled.unwrap_or(true) as i32,
-                item.custom_year,
-            ],
-        )
-        .map_err(|e| format!("Error guardando asignatura: {e}"))?;
-
-        let id: i64 = conn
-            .query_row(
-                "SELECT id FROM subjects WHERE degree = ?1 AND code = ?2 AND language_code = ?3",
-                params![item.degree.trim(), item.code.trim(), item.language_code],
-                |r| r.get(0),
-            )
-            .map_err(|e| e.to_string())?;
-
-        drop(conn);
-        self.get_subject(id)?
-            .ok_or_else(|| "Asignatura no encontrada tras guardar".to_string())
-    }
-
-    pub fn bulk_upsert_subjects(&self, items: &[NewSubject]) -> Result<usize, String> {
-        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let tx = conn.transaction().map_err(|e| e.to_string())?;
-        let mut count = 0usize;
-        for item in items {
-            tx.execute(
-                "INSERT INTO subjects (degree, year_level, code, name, language_code, is_enrolled, custom_year)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                 ON CONFLICT(degree, code, language_code) DO UPDATE SET
-                    year_level = excluded.year_level,
-                    name = excluded.name",
-                params![
-                    item.degree.trim(),
-                    item.year_level,
-                    item.code.trim(),
-                    item.name.trim(),
-                    item.language_code,
-                    item.is_enrolled.unwrap_or(false) as i32,
-                    item.custom_year,
-                ],
-            )
-            .map_err(|e| format!("Error importando asignatura {}: {e}", item.code))?;
-            count += 1;
-        }
-        tx.commit().map_err(|e| e.to_string())?;
-        Ok(count)
-    }
-
     pub fn set_subject_enrolled(&self, id: i64, enrolled: bool) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
@@ -799,13 +702,6 @@ impl Database {
             params![enrolled as i32, id],
         )
         .map_err(|e| format!("Error actualizando matrícula: {e}"))?;
-        Ok(())
-    }
-
-    pub fn delete_subject(&self, id: i64) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute("DELETE FROM subjects WHERE id = ?1", params![id])
-            .map_err(|e| format!("Error eliminando asignatura: {e}"))?;
         Ok(())
     }
 

@@ -5,7 +5,7 @@ use chrono::Datelike;
 use recursos_upna_core::{
     announcements::{self, AnnouncementItem},
     assignments::{self, AssignmentItem},
-    db::{self, Database, Language, MailDetail, MailFolder, MailSummary, NewSubject, Subject, SubjectPreference, UserSettings},
+    db::{self, Database, Language, MailDetail, MailFolder, MailSummary, Subject, SubjectPreference, UserSettings},
     internal_mail::{self, InternalMailFolder, InternalMailMessage},
     mail,
     sites,
@@ -848,20 +848,6 @@ fn list_languages(state: State<'_, AppState>) -> Result<Vec<Language>, String> {
 }
 
 #[tauri::command]
-fn upsert_language(
-    state: State<'_, AppState>,
-    code: i32,
-    name: String,
-) -> Result<Vec<Language>, String> {
-    state.db.upsert_language(code, &name)
-}
-
-#[tauri::command]
-fn delete_language(state: State<'_, AppState>, code: i32) -> Result<Vec<Language>, String> {
-    state.db.delete_language(code)
-}
-
-#[tauri::command]
 fn list_subjects(
     state: State<'_, AppState>,
     only_enrolled: bool,
@@ -885,32 +871,12 @@ fn update_subject_preferences(
 }
 
 #[tauri::command]
-fn add_subject(state: State<'_, AppState>, subject: NewSubject) -> Result<Subject, String> {
-    state.db.add_subject(&subject)
-}
-
-#[tauri::command]
 fn set_subject_enrolled(
     state: State<'_, AppState>,
     id: i64,
     enrolled: bool,
 ) -> Result<(), String> {
     state.db.set_subject_enrolled(id, enrolled)
-}
-
-#[tauri::command]
-fn delete_subject(state: State<'_, AppState>, id: i64) -> Result<(), String> {
-    state.db.delete_subject(id)
-}
-
-#[tauri::command]
-fn import_subjects_json(
-    state: State<'_, AppState>,
-    json_payload: String,
-) -> Result<usize, String> {
-    let items: Vec<NewSubject> =
-        serde_json::from_str(&json_payload).map_err(|e| format!("JSON inválido: {e}"))?;
-    state.db.bulk_upsert_subjects(&items)
 }
 
 #[tauri::command]
@@ -4275,15 +4241,10 @@ pub fn run() {
             save_settings,
             pick_download_folder,
             list_languages,
-            upsert_language,
-            delete_language,
             list_subjects,
             sync_subjects,
             update_subject_preferences,
-            add_subject,
             set_subject_enrolled,
-            delete_subject,
-            import_subjects_json,
             get_subject_webdav_url,
             list_webdav_dir,
             preview_webdav_file,
