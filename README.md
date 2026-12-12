@@ -44,8 +44,8 @@ Descarga la última versión para tu dispositivo desde la página de [**Releases
 
 ### Linux
 * **Debian / Ubuntu / Linux Mint:** descarga e instala el paquete `.deb`.
-* **Fedora / RHEL / openSUSE:** descarga e instala el paquete `.rpm`.
-* **Arch Linux / cualquier otra distribución:** descarga el `.AppImage`, dale permisos de ejecución y ábrelo:
+* **Fedora / Red Hat / openSUSE:** descarga e instala el paquete `.rpm`.
+* **Arch Linux / CachyOS / Kali Linux / cualquier otra distribución:** descarga el `.AppImage`, dale permisos de ejecución y ábrelo:
   ```bash
   chmod +x Recursos*.AppImage && ./Recursos*.AppImage
   ```
