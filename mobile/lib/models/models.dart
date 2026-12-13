@@ -571,3 +571,139 @@ class InternalMailMessage {
         isRead: (j['is_read'] ?? false) as bool,
       );
 }
+
+class ScheduleEvent {
+  final String eventKey;
+  final String weekStart;
+  final String date;
+  final int dayOfWeek; // 1 = Mon .. 7 = Sun
+  final String startTime; // "HH:MM"
+  final String endTime; // "HH:MM"
+  final String startRaw;
+  final String endRaw;
+  final String title;
+  final String aula;
+  final String codAsignatura;
+  final String className;
+  final bool isHoliday;
+  final int blocId;
+
+  ScheduleEvent({
+    required this.eventKey,
+    required this.weekStart,
+    required this.date,
+    required this.dayOfWeek,
+    required this.startTime,
+    required this.endTime,
+    required this.startRaw,
+    required this.endRaw,
+    required this.title,
+    required this.aula,
+    required this.codAsignatura,
+    required this.className,
+    required this.isHoliday,
+    required this.blocId,
+  });
+
+  int get startMinutes => _parseHm(startTime);
+  int get endMinutes => _parseHm(endTime);
+
+  static int _parseHm(String hm) {
+    final parts = hm.split(':');
+    if (parts.length < 2) return 0;
+    final h = int.tryParse(parts[0]) ?? 0;
+    final m = int.tryParse(parts[1]) ?? 0;
+    return h * 60 + m;
+  }
+
+  factory ScheduleEvent.fromJson(Map<String, dynamic> j) => ScheduleEvent(
+        eventKey: (j['event_key'] ?? '') as String,
+        weekStart: (j['week_start'] ?? '') as String,
+        date: (j['date'] ?? '') as String,
+        dayOfWeek: (j['day_of_week'] ?? 1) as int,
+        startTime: (j['start_time'] ?? '') as String,
+        endTime: (j['end_time'] ?? '') as String,
+        startRaw: (j['start_raw'] ?? '') as String,
+        endRaw: (j['end_raw'] ?? '') as String,
+        title: (j['title'] ?? '') as String,
+        aula: (j['aula'] ?? '') as String,
+        codAsignatura: (j['cod_asignatura'] ?? '') as String,
+        className: (j['class_name'] ?? '') as String,
+        isHoliday: (j['is_holiday'] ?? false) as bool,
+        blocId: (j['bloc_id'] ?? 0) as int,
+      );
+}
+
+class HiddenScheduleRule {
+  final int id;
+  final String ruleType; // 'single' | 'recurring'
+  final String eventKey;
+  final String codAsignatura;
+  final String title;
+  final int dayOfWeek;
+  final String startTime;
+  final String endTime;
+  final String date;
+  final String aula;
+
+  HiddenScheduleRule({
+    required this.id,
+    required this.ruleType,
+    required this.eventKey,
+    required this.codAsignatura,
+    required this.title,
+    required this.dayOfWeek,
+    required this.startTime,
+    required this.endTime,
+    required this.date,
+    required this.aula,
+  });
+
+  bool matches(ScheduleEvent ev) {
+    if (ruleType == 'single') {
+      return eventKey == ev.eventKey;
+    }
+    final sameSubject = codAsignatura.isNotEmpty
+        ? ev.codAsignatura == codAsignatura
+        : ev.title.toLowerCase() == title.toLowerCase();
+    return sameSubject &&
+        ev.dayOfWeek == dayOfWeek &&
+        ev.startTime == startTime &&
+        ev.endTime == endTime;
+  }
+
+  factory HiddenScheduleRule.fromJson(Map<String, dynamic> j) => HiddenScheduleRule(
+        id: (j['id'] ?? 0) as int,
+        ruleType: (j['rule_type'] ?? 'single') as String,
+        eventKey: (j['event_key'] ?? '') as String,
+        codAsignatura: (j['cod_asignatura'] ?? '') as String,
+        title: (j['title'] ?? '') as String,
+        dayOfWeek: (j['day_of_week'] ?? 0) as int,
+        startTime: (j['start_time'] ?? '') as String,
+        endTime: (j['end_time'] ?? '') as String,
+        date: (j['date'] ?? '') as String,
+        aula: (j['aula'] ?? '') as String,
+      );
+}
+
+class ScheduleWeekData {
+  final String weekStart;
+  final List<ScheduleEvent> events;
+  final List<HiddenScheduleRule> hiddenRules;
+
+  ScheduleWeekData({
+    required this.weekStart,
+    required this.events,
+    required this.hiddenRules,
+  });
+
+  factory ScheduleWeekData.fromJson(Map<String, dynamic> j) => ScheduleWeekData(
+        weekStart: (j['week_start'] ?? '') as String,
+        events: ((j['events'] as List?) ?? const [])
+            .map((e) => ScheduleEvent.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        hiddenRules: ((j['hidden_rules'] as List?) ?? const [])
+            .map((e) => HiddenScheduleRule.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}

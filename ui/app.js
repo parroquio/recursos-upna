@@ -89,6 +89,19 @@ const state = {
     url: "",
     loadedUrl: "",
   },
+  schedule: {
+    mode: "week", // "day" | "week"
+    selectedDate: null, // "YYYY-MM-DD"
+    weekStart: "",
+    events: [],
+    hiddenRules: [],
+    syncing: false,
+    syncedWeeks: new Set(),
+    pendingHideEvent: null,
+    pickerOpen: false,
+    pickerYear: null,
+    pickerMonth: null, // 0..11
+  },
 };
 
 // --- Helpers ---
@@ -1524,6 +1537,9 @@ function switchView(viewName, { recordHistory = true } = {}) {
   if (recordHistory) {
     recordNavHistory();
   }
+  if (viewName === "schedule") {
+    initScheduleView();
+  }
   if (viewName === "misitio") {
     if (!state.misitio.loaded) {
       loadMisitioDirectory(state.misitio.relPath || "", { recordHistory: false });
@@ -2801,6 +2817,11 @@ function bindEvents() {
     state.mail.fullSyncing = false;
     state.mail.fullSyncDone = false;
     state.mail.renderLimit = state.mail.renderChunkSize;
+    state.schedule.weekStart = "";
+    state.schedule.events = [];
+    state.schedule.hiddenRules = [];
+    state.schedule.syncedWeeks.clear();
+    state.schedule.pendingHideEvent = null;
     resetNavHistory();
     updateMailRailBadge(0);
     showLogin();
@@ -3433,6 +3454,7 @@ async function saveSubjectsEditModal() {
   bindWindowControls();
   bindMailEvents();
   bindMisitioEvents();
+  bindScheduleEvents();
 }
 
 function bindWindowControls() {
@@ -6789,6 +6811,790 @@ function bindMailEvents() {
       sendBtn.textContent = t("compose.send");
     }
   });
+}
+
+// ============================================================================
+// SCHEDULE (SIGMA TIMETABLE)
+// ============================================================================
+const SCHEDULE_PALETTE = [
+  { accent: "#e32526", bg: "rgba(227, 37, 38, 0.14)" },
+  { accent: "#3b82f6", bg: "rgba(59, 130, 246, 0.15)" },
+  { accent: "#10b981", bg: "rgba(16, 185, 129, 0.15)" },
+  { accent: "#f59e0b", bg: "rgba(245, 158, 11, 0.16)" },
+  { accent: "#8b5cf6", bg: "rgba(139, 92, 246, 0.16)" },
+  { accent: "#ec4899", bg: "rgba(236, 72, 153, 0.15)" },
+  { accent: "#06b6d4", bg: "rgba(6, 182, 212, 0.15)" },
+  { accent: "#f97316", bg: "rgba(249, 115, 22, 0.15)" },
+  { accent: "#84cc16", bg: "rgba(132, 204, 22, 0.15)" },
+  { accent: "#6366f1", bg: "rgba(99, 102, 241, 0.16)" },
+];
+
+function scheduleFormatIsoDate(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function scheduleParseIsoDate(iso) {
+  const [y, m, d] = (iso || "").split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+}
+
+function scheduleAddDays(iso, delta) {
+  const d = scheduleParseIsoDate(iso);
+  d.setDate(d.getDate() + delta);
+  return scheduleFormatIsoDate(d);
+}
+
+function scheduleNormalizeToWorkday(iso) {
+  const d = scheduleParseIsoDate(iso);
+  const dow = d.getDay(); // 0=Sun, 6=Sat
+  if (dow === 6) d.setDate(d.getDate() + 2);
+  else if (dow === 0) d.setDate(d.getDate() + 1);
+  return scheduleFormatIsoDate(d);
+}
+
+function scheduleAddWorkdays(iso, delta) {
+  const d = scheduleParseIsoDate(iso);
+  const step = delta >= 0 ? 1 : -1;
+  let remaining = Math.abs(delta);
+  while (remaining > 0) {
+    d.setDate(d.getDate() + step);
+    const dow = d.getDay();
+    if (dow !== 0 && dow !== 6) {
+      remaining--;
+    }
+  }
+  return scheduleFormatIsoDate(d);
+}
+
+function scheduleMondayOf(iso) {
+  const d = scheduleParseIsoDate(iso);
+  const dow = d.getDay(); // 0=Sun..6=Sat
+  const diff = dow === 0 ? -6 : 1 - dow;
+  d.setDate(d.getDate() + diff);
+  return scheduleFormatIsoDate(d);
+}
+
+function scheduleDayName(dow) {
+  const keys = [
+    "schedule.dayMon",
+    "schedule.dayTue",
+    "schedule.dayWed",
+    "schedule.dayThu",
+    "schedule.dayFri",
+    "schedule.daySat",
+    "schedule.daySun",
+  ];
+  return t(keys[Math.max(0, Math.min(6, (dow || 1) - 1))]);
+}
+
+function scheduleDayShortName(dow) {
+  const keys = [
+    "schedule.dayShortMon",
+    "schedule.dayShortTue",
+    "schedule.dayShortWed",
+    "schedule.dayShortThu",
+    "schedule.dayShortFri",
+    "schedule.dayShortSat",
+    "schedule.dayShortSun",
+  ];
+  return t(keys[Math.max(0, Math.min(6, (dow || 1) - 1))]);
+}
+
+function scheduleColorForEvent(ev) {
+  const key = ev.cod_asignatura || ev.class_name || ev.title || "";
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) | 0;
+  }
+  return SCHEDULE_PALETTE[Math.abs(hash) % SCHEDULE_PALETTE.length];
+}
+
+function scheduleParseMinutes(hm) {
+  const [h, m] = (hm || "08:00").split(":").map(Number);
+  return (h || 0) * 60 + (m || 0);
+}
+
+function scheduleEventMatchesRule(ev, rule) {
+  if (rule.rule_type === "single") {
+    return rule.event_key === ev.event_key;
+  }
+  const sameSubject = rule.cod_asignatura
+    ? ev.cod_asignatura === rule.cod_asignatura
+    : (ev.title || "").toLowerCase() === (rule.title || "").toLowerCase();
+  return (
+    sameSubject &&
+    Number(ev.day_of_week) === Number(rule.day_of_week) &&
+    ev.start_time === rule.start_time &&
+    ev.end_time === rule.end_time
+  );
+}
+
+function scheduleVisibleEvents() {
+  const rules = state.schedule.hiddenRules || [];
+  return (state.schedule.events || []).filter((ev) => {
+    if (ev.is_holiday) return true;
+    return !rules.some((r) => scheduleEventMatchesRule(ev, r));
+  });
+}
+
+function scheduleFormatHumanDate(iso) {
+  const d = scheduleParseIsoDate(iso);
+  return d.toLocaleDateString(window.I18N?.getLocale?.() || "es-ES", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function setScheduleStatus(message, isError = false) {
+  const el = $("schedule-status-banner");
+  if (!el) return;
+  if (!message) {
+    el.classList.add("hidden");
+    el.classList.remove("error");
+    el.textContent = "";
+    return;
+  }
+  el.textContent = message;
+  el.classList.toggle("error", !!isError);
+  el.classList.remove("hidden");
+}
+
+function updateScheduleHiddenButton() {
+  const btn = $("btn-schedule-hidden");
+  const label = $("schedule-hidden-label");
+  if (!btn || !label) return;
+  const count = (state.schedule.hiddenRules || []).length;
+  if (count > 0) {
+    label.textContent = t("schedule.hiddenCount", { count });
+    btn.classList.remove("hidden");
+  } else {
+    btn.classList.add("hidden");
+  }
+}
+
+async function initScheduleView() {
+  if (!state.schedule.selectedDate) {
+    state.schedule.selectedDate = scheduleNormalizeToWorkday(scheduleFormatIsoDate(new Date()));
+  }
+  await loadScheduleForDate(state.schedule.selectedDate, { forceSync: false });
+}
+
+async function loadScheduleForDate(dateIso, { forceSync = false } = {}) {
+  state.schedule.selectedDate = dateIso;
+  const targetWeek = scheduleMondayOf(dateIso);
+
+  // 1. Load cached week immediately
+  try {
+    const cached = await invoke("get_schedule_week", { date: targetWeek });
+    if (cached) {
+      state.schedule.weekStart = cached.week_start || targetWeek;
+      state.schedule.events = cached.events || [];
+      state.schedule.hiddenRules = cached.hidden_rules || [];
+      renderSchedule();
+    }
+  } catch (err) {
+    console.warn("get_schedule_week failed:", err);
+  }
+
+  // 2. Sync from SIGMA if requested or not synced in this session yet
+  if (forceSync || !state.schedule.syncedWeeks.has(targetWeek)) {
+    state.schedule.syncing = true;
+    setScheduleStatus(t("schedule.syncing"), false);
+    try {
+      const fresh = await invoke("sync_schedule_week", { date: targetWeek });
+      state.schedule.syncedWeeks.add(targetWeek);
+      if (scheduleMondayOf(state.schedule.selectedDate) === targetWeek) {
+        state.schedule.weekStart = fresh.week_start || targetWeek;
+        state.schedule.events = fresh.events || [];
+        state.schedule.hiddenRules = fresh.hidden_rules || [];
+        renderSchedule();
+      }
+      setScheduleStatus("", false);
+    } catch (err) {
+      setScheduleStatus(String(err), true);
+    } finally {
+      state.schedule.syncing = false;
+    }
+  } else {
+    setScheduleStatus("", false);
+  }
+}
+
+function layoutOverlappingDayEvents(dayEvents) {
+  const sorted = [...dayEvents].sort((a, b) => {
+    const sa = scheduleParseMinutes(a.start_time);
+    const sb = scheduleParseMinutes(b.start_time);
+    if (sa !== sb) return sa - sb;
+    return scheduleParseMinutes(b.end_time) - scheduleParseMinutes(a.end_time);
+  });
+
+  const laidOut = [];
+  let cluster = [];
+  let clusterEnd = -1;
+
+  const flushCluster = () => {
+    if (!cluster.length) return;
+    const cols = [];
+    for (const ev of cluster) {
+      const s = scheduleParseMinutes(ev.start_time);
+      let placed = -1;
+      for (let c = 0; c < cols.length; c++) {
+        if (cols[c] <= s) {
+          placed = c;
+          cols[c] = scheduleParseMinutes(ev.end_time);
+          break;
+        }
+      }
+      if (placed === -1) {
+        placed = cols.length;
+        cols.push(scheduleParseMinutes(ev.end_time));
+      }
+      ev._col = placed;
+    }
+    const totalCols = Math.max(1, cols.length);
+    for (const ev of cluster) {
+      laidOut.push({ event: ev, col: ev._col, totalCols });
+    }
+    cluster = [];
+    clusterEnd = -1;
+  };
+
+  for (const ev of sorted) {
+    const s = scheduleParseMinutes(ev.start_time);
+    const e = scheduleParseMinutes(ev.end_time);
+    if (cluster.length && s >= clusterEnd) {
+      flushCluster();
+    }
+    cluster.push(ev);
+    clusterEnd = Math.max(clusterEnd, e);
+  }
+  flushCluster();
+  return laidOut;
+}
+
+function renderSchedule() {
+  const container = $("schedule-content");
+  if (!container) return;
+
+  updateScheduleHiddenButton();
+
+  // Mode buttons
+  $("btn-schedule-mode-day")?.classList.toggle("active", state.schedule.mode === "day");
+  $("btn-schedule-mode-week")?.classList.toggle("active", state.schedule.mode === "week");
+
+  const weekStart = state.schedule.weekStart || scheduleMondayOf(state.schedule.selectedDate || scheduleFormatIsoDate(new Date()));
+  const selectedDate = state.schedule.selectedDate || weekStart;
+  const visible = scheduleVisibleEvents();
+  const locale = window.I18N?.getLocale?.() || "es-ES";
+
+  // Header title
+  const titleEl = $("schedule-range-title");
+  if (titleEl) {
+    if (state.schedule.mode === "day") {
+      const d = scheduleParseIsoDate(selectedDate);
+      const formatted = d.toLocaleDateString(locale, {
+        weekday: "long",
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+      });
+      titleEl.textContent = formatted.charAt(0).toUpperCase() + formatted.slice(1);
+    } else {
+      const dMon = scheduleParseIsoDate(weekStart);
+      const dFri = scheduleParseIsoDate(scheduleAddDays(weekStart, 4));
+      const p1 = dMon.toLocaleDateString(locale, { day: "numeric", month: "short" });
+      const p2 = dFri.toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
+      titleEl.textContent = `${p1} – ${p2}`;
+    }
+  }
+
+  if (state.schedule.mode === "day") {
+    renderScheduleDayView(container, weekStart, selectedDate, visible);
+  } else {
+    renderScheduleWeekView(container, weekStart, visible);
+  }
+}
+
+function renderScheduleWeekView(container, weekStart, visible) {
+  const todayIso = scheduleFormatIsoDate(new Date());
+  const hasSaturday = visible.some((e) => !e.is_holiday && Number(e.day_of_week) === 6);
+  const numDays = hasSaturday ? 6 : 5;
+  const days = [];
+  for (let i = 0; i < numDays; i++) {
+    days.push({
+      dow: i + 1,
+      iso: scheduleAddDays(weekStart, i),
+    });
+  }
+
+  const startHour = 8;
+  const endHour = 21;
+  const hourHeight = 56;
+
+  let headerHtml = `<div class="schedule-week-header" style="--schedule-cols: ${numDays};"><div></div>`;
+  for (const day of days) {
+    const dObj = scheduleParseIsoDate(day.iso);
+    const holidayEv = visible.find((e) => e.is_holiday && e.date === day.iso);
+    const cls = [
+      "schedule-week-header-cell",
+      day.iso === todayIso ? "is-today" : "",
+      holidayEv ? "is-holiday" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    headerHtml += `<div class="${cls}">
+      <span>${escapeHtml(scheduleDayShortName(day.dow))}</span>
+      <span class="schedule-week-header-daynum">${dObj.getDate()}</span>
+      ${holidayEv ? `<span class="schedule-holiday-pill">${escapeHtml(t("schedule.holiday"))}</span>` : ""}
+    </div>`;
+  }
+  headerHtml += `</div>`;
+
+  let gutterHtml = `<div class="schedule-time-gutter">`;
+  for (let h = startHour; h < endHour; h++) {
+    gutterHtml += `<div class="schedule-time-label">${String(h).padStart(2, "0")}:00</div>`;
+  }
+  gutterHtml += `</div>`;
+
+  let colsHtml = "";
+  for (const day of days) {
+    let slotsHtml = "";
+    for (let h = startHour; h < endHour; h++) {
+      slotsHtml += `<div class="schedule-hour-slot"></div>`;
+    }
+    const dayClasses = visible.filter((e) => !e.is_holiday && e.date === day.iso);
+    const laidOut = layoutOverlappingDayEvents(dayClasses);
+    let blocksHtml = "";
+    for (const { event: ev, col, totalCols } of laidOut) {
+      const sMin = Math.max(startHour * 60, scheduleParseMinutes(ev.start_time));
+      const eMin = Math.min(endHour * 60, Math.max(sMin + 30, scheduleParseMinutes(ev.end_time)));
+      const topPx = ((sMin - startHour * 60) / 60) * hourHeight + 2;
+      const heightPx = Math.max(28, ((eMin - sMin) / 60) * hourHeight - 4);
+      const widthPct = 100 / totalCols;
+      const leftPct = col * widthPct;
+      const color = scheduleColorForEvent(ev);
+      const aulaText = ev.aula ? escapeHtml(ev.aula) : "";
+
+      blocksHtml += `<div class="schedule-event-block" data-event-key="${escapeHtml(ev.event_key)}"
+        style="top:${topPx}px;height:${heightPx}px;left:calc(${leftPct}% + 3px);width:calc(${widthPct}% - 6px);--ev-accent:${color.accent};--ev-bg:${color.bg};"
+        title="${escapeHtml(ev.title)}${ev.aula ? " · " + escapeHtml(ev.aula) : ""}">
+        <div class="schedule-event-title">${escapeHtml(ev.title)}</div>
+        ${aulaText ? `<div class="schedule-event-aula">${aulaText}</div>` : ""}
+      </div>`;
+    }
+    colsHtml += `<div class="schedule-day-col">${slotsHtml}${blocksHtml}</div>`;
+  }
+
+  container.innerHTML = `<div class="schedule-week-wrapper">
+    ${headerHtml}
+    <div class="schedule-week-body" style="--schedule-cols: ${numDays};">
+      ${gutterHtml}
+      ${colsHtml}
+    </div>
+  </div>`;
+
+  container.querySelectorAll(".schedule-event-block[data-event-key]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const key = el.getAttribute("data-event-key");
+      const ev = state.schedule.events.find((x) => x.event_key === key);
+      if (ev) openScheduleHideModal(ev);
+    });
+  });
+}
+
+function renderScheduleDayView(container, weekStart, selectedDate, visible) {
+  const hasSaturday = visible.some((e) => !e.is_holiday && Number(e.day_of_week) === 6);
+  const numDays = hasSaturday ? 6 : 5;
+  let stripHtml = `<div class="schedule-day-strip">`;
+  for (let i = 0; i < numDays; i++) {
+    const iso = scheduleAddDays(weekStart, i);
+    const dObj = scheduleParseIsoDate(iso);
+    const active = iso === selectedDate ? "active" : "";
+    stripHtml += `<button type="button" class="schedule-day-pill ${active}" data-day-iso="${iso}">
+      <span class="schedule-day-pill-name">${escapeHtml(scheduleDayShortName(i + 1))}</span>
+      <span class="schedule-day-pill-num">${dObj.getDate()}</span>
+    </button>`;
+  }
+  stripHtml += `</div>`;
+
+  const dayClasses = visible
+    .filter((e) => !e.is_holiday && e.date === selectedDate)
+    .sort((a, b) => scheduleParseMinutes(a.start_time) - scheduleParseMinutes(b.start_time));
+  const holidayEv = visible.find((e) => e.is_holiday && e.date === selectedDate);
+
+  let bodyHtml = "";
+  if (holidayEv) {
+    bodyHtml += `<div class="schedule-empty">${escapeHtml(t("schedule.holiday"))}</div>`;
+  } else if (dayClasses.length === 0) {
+    bodyHtml += `<div class="schedule-empty">${escapeHtml(t("schedule.emptyDay"))}</div>`;
+  } else {
+    bodyHtml += `<div class="schedule-day-list">`;
+    for (const ev of dayClasses) {
+      const color = scheduleColorForEvent(ev);
+      bodyHtml += `<div class="schedule-day-card" data-event-key="${escapeHtml(ev.event_key)}" style="--ev-accent:${color.accent};">
+        <div class="schedule-day-card-time">
+          <span>${escapeHtml(ev.start_time)}</span>
+          <span>${escapeHtml(ev.end_time)}</span>
+        </div>
+        <div class="schedule-day-card-body">
+          <div class="schedule-day-card-title">${escapeHtml(ev.title)}</div>
+          ${ev.aula ? `<div class="schedule-day-card-aula">${escapeHtml(ev.aula)}</div>` : ""}
+        </div>
+      </div>`;
+    }
+    bodyHtml += `</div>`;
+  }
+
+  container.innerHTML = `${stripHtml}${bodyHtml}`;
+
+  container.querySelectorAll(".schedule-day-pill[data-day-iso]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.schedule.selectedDate = btn.getAttribute("data-day-iso");
+      renderSchedule();
+    });
+  });
+
+  container.querySelectorAll(".schedule-day-card[data-event-key]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const key = el.getAttribute("data-event-key");
+      const ev = state.schedule.events.find((x) => x.event_key === key);
+      if (ev) openScheduleHideModal(ev);
+    });
+  });
+}
+
+function openScheduleHideModal(ev) {
+  state.schedule.pendingHideEvent = ev;
+  const modal = $("schedule-hide-modal");
+  if (!modal) return;
+  const dayLabel = scheduleDayName(ev.day_of_week).toLowerCase();
+  const dateLabel = scheduleFormatHumanDate(ev.date);
+
+  $("schedule-hide-summary").innerHTML = `
+    <strong>${escapeHtml(ev.title)}</strong>
+    ${ev.aula ? `<span class="muted">${escapeHtml(ev.aula)}</span>` : ""}
+    <span class="muted">${escapeHtml(scheduleDayName(ev.day_of_week))} · ${escapeHtml(ev.start_time)} – ${escapeHtml(ev.end_time)}</span>
+  `;
+
+  $("btn-schedule-hide-single").textContent = t("schedule.hideOnlyThisDay", { date: dateLabel });
+  $("btn-schedule-hide-recurring").textContent = t("schedule.hideAllRecurring", {
+    title: ev.title,
+    day: dayLabel,
+    start: ev.start_time,
+    end: ev.end_time,
+  });
+
+  openModalAnimated(modal);
+}
+
+function closeScheduleHideModal() {
+  state.schedule.pendingHideEvent = null;
+  closeModalAnimated($("schedule-hide-modal"));
+}
+
+async function applyHideScheduleClass(ruleType) {
+  const ev = state.schedule.pendingHideEvent;
+  if (!ev) return;
+  try {
+    const rules = await invoke("hide_schedule_class", {
+      ruleType,
+      eventKey: ev.event_key,
+      codAsignatura: ev.cod_asignatura || "",
+      title: ev.title,
+      dayOfWeek: ev.day_of_week,
+      startTime: ev.start_time,
+      endTime: ev.end_time,
+      date: ev.date,
+      aula: ev.aula || "",
+    });
+    state.schedule.hiddenRules = rules || [];
+    closeScheduleHideModal();
+    renderSchedule();
+    showToast(t("schedule.hiddenToast"), "success");
+  } catch (err) {
+    showToast(String(err), "error");
+  }
+}
+
+function openScheduleHiddenModal() {
+  const modal = $("schedule-hidden-modal");
+  if (!modal) return;
+  renderScheduleHiddenList();
+  openModalAnimated(modal);
+}
+
+function closeScheduleHiddenModal() {
+  closeModalAnimated($("schedule-hidden-modal"));
+}
+
+function renderScheduleHiddenList() {
+  const listEl = $("schedule-hidden-list");
+  if (!listEl) return;
+  const rules = state.schedule.hiddenRules || [];
+  if (rules.length === 0) {
+    listEl.innerHTML = `<p class="muted" style="text-align:center; padding: 16px 0;">${escapeHtml(t("schedule.hiddenEmpty"))}</p>`;
+    return;
+  }
+  listEl.innerHTML = rules
+    .map((r) => {
+      const meta =
+        r.rule_type === "recurring"
+          ? t("schedule.ruleRecurring", {
+              day: scheduleDayName(r.day_of_week).toLowerCase(),
+              start: r.start_time,
+              end: r.end_time,
+            })
+          : t("schedule.ruleSingle", {
+              date: scheduleFormatHumanDate(r.date),
+              start: r.start_time,
+              end: r.end_time,
+            });
+      return `<div class="schedule-hidden-row">
+        <div class="schedule-hidden-row-info">
+          <div class="schedule-hidden-row-title">${escapeHtml(r.title)}</div>
+          <div class="schedule-hidden-row-meta">${escapeHtml(meta)}${r.aula ? " · " + escapeHtml(r.aula) : ""}</div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-unhide-id="${r.id}">${escapeHtml(t("schedule.restore"))}</button>
+      </div>`;
+    })
+    .join("");
+
+  listEl.querySelectorAll("button[data-unhide-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = Number(btn.getAttribute("data-unhide-id"));
+      try {
+        const updated = await invoke("unhide_schedule_rule", { id });
+        state.schedule.hiddenRules = updated || [];
+        renderScheduleHiddenList();
+        renderSchedule();
+        showToast(t("schedule.restoredToast"), "success");
+      } catch (err) {
+        showToast(String(err), "error");
+      }
+    });
+  });
+}
+
+function closeScheduleMonthPicker() {
+  state.schedule.pickerOpen = false;
+  $("schedule-month-popover")?.classList.add("hidden");
+  $("btn-schedule-picker")?.setAttribute("aria-expanded", "false");
+}
+
+function toggleScheduleMonthPicker() {
+  if (state.schedule.pickerOpen) {
+    closeScheduleMonthPicker();
+    return;
+  }
+  const ref = scheduleParseIsoDate(
+    state.schedule.selectedDate || scheduleNormalizeToWorkday(scheduleFormatIsoDate(new Date()))
+  );
+  state.schedule.pickerYear = ref.getFullYear();
+  state.schedule.pickerMonth = ref.getMonth();
+  state.schedule.pickerOpen = true;
+  $("btn-schedule-picker")?.setAttribute("aria-expanded", "true");
+  renderScheduleMonthPicker();
+  $("schedule-month-popover")?.classList.remove("hidden");
+}
+
+function renderScheduleMonthPicker() {
+  const pop = $("schedule-month-popover");
+  if (!pop || !state.schedule.pickerOpen) return;
+
+  const year = state.schedule.pickerYear ?? new Date().getFullYear();
+  const month = state.schedule.pickerMonth ?? new Date().getMonth();
+  const locale = window.I18N?.getLocale?.() || "es-ES";
+  const monthLabel = new Date(year, month, 1).toLocaleDateString(locale, {
+    month: "long",
+    year: "numeric",
+  });
+
+  const todayIso = scheduleFormatIsoDate(new Date());
+  const selectedIso = state.schedule.selectedDate || todayIso;
+  const selectedWeekStart = scheduleMondayOf(selectedIso);
+  const isWeekMode = state.schedule.mode === "week";
+
+  // Start grid on the Monday on or before the 1st of the month
+  const firstOfMonth = new Date(year, month, 1);
+  const firstDow = firstOfMonth.getDay(); // 0=Sun..6=Sat
+  const offsetToMon = firstDow === 0 ? -6 : 1 - firstDow;
+  const gridStart = new Date(year, month, 1 + offsetToMon);
+
+  const weekdayLabels = [1, 2, 3, 4, 5, 6, 7].map((dow) =>
+    scheduleDayShortName(dow).slice(0, 2)
+  );
+
+  let weeksHtml = "";
+  for (let w = 0; w < 6; w++) {
+    const rowStart = new Date(gridStart);
+    rowStart.setDate(gridStart.getDate() + w * 7);
+    const rowWeekIso = scheduleFormatIsoDate(rowStart);
+    const rowSelectedCls =
+      isWeekMode && rowWeekIso === selectedWeekStart ? " is-selected-week" : "";
+
+    let daysHtml = "";
+    for (let d = 0; d < 7; d++) {
+      const cellDate = new Date(rowStart);
+      cellDate.setDate(rowStart.getDate() + d);
+      const cellIso = scheduleFormatIsoDate(cellDate);
+      const isOutside = cellDate.getMonth() !== month;
+      const isWeekend = d >= 5;
+      const isToday = cellIso === todayIso;
+      const isSelectedDay = !isWeekMode && cellIso === selectedIso;
+
+      const cls = [
+        "schedule-cal-day",
+        isOutside ? "is-outside" : "",
+        isWeekend ? "is-weekend" : "",
+        isToday ? "is-today" : "",
+        isSelectedDay ? "is-selected-day" : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      daysHtml += `<button type="button" class="${cls}" data-pick-date="${cellIso}">${cellDate.getDate()}</button>`;
+    }
+    weeksHtml += `<div class="schedule-cal-week-row${rowSelectedCls}">${daysHtml}</div>`;
+  }
+
+  pop.innerHTML = `
+    <div class="schedule-cal-header">
+      <button type="button" class="icon-btn" id="btn-cal-prev-month" title="${escapeHtml(t("schedule.prev"))}">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+      <span class="schedule-cal-month-label">${escapeHtml(monthLabel)}</span>
+      <button type="button" class="icon-btn" id="btn-cal-next-month" title="${escapeHtml(t("schedule.next"))}">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+      </button>
+    </div>
+    <div class="schedule-cal-weekdays">
+      ${weekdayLabels.map((l) => `<span>${escapeHtml(l)}</span>`).join("")}
+    </div>
+    <div class="schedule-cal-weeks ${isWeekMode ? "week-mode" : "day-mode"}">
+      ${weeksHtml}
+    </div>
+    <div class="schedule-cal-footer">
+      <button type="button" class="btn btn-secondary btn-sm" id="btn-cal-today">${escapeHtml(t("schedule.today"))}</button>
+    </div>
+  `;
+
+  $("btn-cal-prev-month")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const d = new Date(year, month - 1, 1);
+    state.schedule.pickerYear = d.getFullYear();
+    state.schedule.pickerMonth = d.getMonth();
+    renderScheduleMonthPicker();
+  });
+
+  $("btn-cal-next-month")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const d = new Date(year, month + 1, 1);
+    state.schedule.pickerYear = d.getFullYear();
+    state.schedule.pickerMonth = d.getMonth();
+    renderScheduleMonthPicker();
+  });
+
+  $("btn-cal-today")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    closeScheduleMonthPicker();
+    loadScheduleForDate(scheduleNormalizeToWorkday(scheduleFormatIsoDate(new Date())), {
+      forceSync: false,
+    });
+  });
+
+  pop.querySelectorAll("button[data-pick-date]").forEach((btn) => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const picked = btn.getAttribute("data-pick-date");
+      if (!picked) return;
+      closeScheduleMonthPicker();
+      const target =
+        state.schedule.mode === "week"
+          ? scheduleMondayOf(picked)
+          : scheduleNormalizeToWorkday(picked);
+      loadScheduleForDate(target, { forceSync: false });
+    });
+  });
+}
+
+function bindScheduleEvents() {
+  $("btn-schedule-picker")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleScheduleMonthPicker();
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!state.schedule.pickerOpen) return;
+    const anchor = $("btn-schedule-picker")?.closest(".schedule-picker-anchor");
+    if (anchor && !anchor.contains(e.target)) {
+      closeScheduleMonthPicker();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && state.schedule.pickerOpen) {
+      closeScheduleMonthPicker();
+    }
+  });
+  $("btn-schedule-mode-day")?.addEventListener("click", () => {
+    state.schedule.mode = "day";
+    if (state.schedule.selectedDate) {
+      state.schedule.selectedDate = scheduleNormalizeToWorkday(state.schedule.selectedDate);
+    }
+    renderSchedule();
+  });
+  $("btn-schedule-mode-week")?.addEventListener("click", () => {
+    state.schedule.mode = "week";
+    renderSchedule();
+  });
+
+  $("btn-schedule-today")?.addEventListener("click", () => {
+    loadScheduleForDate(scheduleNormalizeToWorkday(scheduleFormatIsoDate(new Date())), {
+      forceSync: false,
+    });
+  });
+
+  $("btn-schedule-prev")?.addEventListener("click", () => {
+    const cur = state.schedule.selectedDate || scheduleNormalizeToWorkday(scheduleFormatIsoDate(new Date()));
+    const nextIso =
+      state.schedule.mode === "day"
+        ? scheduleAddWorkdays(cur, -1)
+        : scheduleAddDays(cur, -7);
+    loadScheduleForDate(nextIso, { forceSync: false });
+  });
+
+  $("btn-schedule-next")?.addEventListener("click", () => {
+    const cur = state.schedule.selectedDate || scheduleNormalizeToWorkday(scheduleFormatIsoDate(new Date()));
+    const nextIso =
+      state.schedule.mode === "day"
+        ? scheduleAddWorkdays(cur, 1)
+        : scheduleAddDays(cur, 7);
+    loadScheduleForDate(nextIso, { forceSync: false });
+  });
+
+  $("btn-schedule-refresh")?.addEventListener("click", () => {
+    const cur = state.schedule.selectedDate || scheduleFormatIsoDate(new Date());
+    loadScheduleForDate(cur, { forceSync: true });
+  });
+
+  $("btn-schedule-hidden")?.addEventListener("click", openScheduleHiddenModal);
+  $("btn-schedule-hidden-close")?.addEventListener("click", closeScheduleHiddenModal);
+  $("btn-schedule-hidden-done")?.addEventListener("click", closeScheduleHiddenModal);
+  $("schedule-hidden-modal")?.addEventListener("click", (e) => {
+    if (e.target === $("schedule-hidden-modal")) closeScheduleHiddenModal();
+  });
+
+  $("btn-schedule-hide-close")?.addEventListener("click", closeScheduleHideModal);
+  $("btn-schedule-hide-cancel")?.addEventListener("click", closeScheduleHideModal);
+  $("schedule-hide-modal")?.addEventListener("click", (e) => {
+    if (e.target === $("schedule-hide-modal")) closeScheduleHideModal();
+  });
+  $("btn-schedule-hide-single")?.addEventListener("click", () => applyHideScheduleClass("single"));
+  $("btn-schedule-hide-recurring")?.addEventListener("click", () => applyHideScheduleClass("recurring"));
 }
 
 window.addEventListener("DOMContentLoaded", init);

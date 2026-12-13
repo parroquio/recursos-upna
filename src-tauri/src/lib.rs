@@ -8,6 +8,7 @@ use recursos_upna_core::{
     db::{self, Database, Language, MailDetail, MailFolder, MailSummary, Subject, SubjectPreference, UserSettings},
     internal_mail::{self, InternalMailFolder, InternalMailMessage},
     mail,
+    schedule::{self, HiddenScheduleRule, ScheduleEvent},
     sites,
     webdav::{self, FolderDownloadSummary, FolderUploadSummary, WebDavItem},
 };
@@ -801,12 +802,14 @@ fn logout(state: State<'_, AppState>, clear_saved: bool) -> Result<(), String> {
         *guard = None;
     }
     announcements::clear_cached_session();
+    schedule::clear_cached_session();
     if clear_saved {
         state.db.clear_session()?;
         let _ = state.db.clear_mail_cache();
         let _ = state.db.clear_announcements_cache();
         let _ = state.db.clear_assignments_cache();
         let _ = state.db.clear_internal_mail_cache();
+        let _ = state.db.clear_schedule_cache();
     }
     Ok(())
 }
@@ -4013,6 +4016,86 @@ async fn check_for_updates(app: AppHandle, state: State<'_, AppState>) -> Result
     Ok(status)
 }
 
+#[derive(Serialize)]
+struct ScheduleWeekPayload {
+    week_start: String,
+    events: Vec<ScheduleEvent>,
+    hidden_rules: Vec<HiddenScheduleRule>,
+}
+
+#[tauri::command]
+fn get_schedule_week(state: State<'_, AppState>, date: String) -> Result<ScheduleWeekPayload, String> {
+    let monday = schedule::normalize_week_start(&date)?;
+    let week_start = monday.format("%Y-%m-%d").to_string();
+    let events = state.db.get_schedule_week(&week_start)?;
+    let hidden_rules = state.db.list_hidden_schedule_rules()?;
+    Ok(ScheduleWeekPayload {
+        week_start,
+        events,
+        hidden_rules,
+    })
+}
+
+#[tauri::command]
+async fn sync_schedule_week(
+    state: State<'_, AppState>,
+    date: String,
+) -> Result<ScheduleWeekPayload, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let (week_start, events) = schedule::fetch_week_schedule(&user, &pass, &date).await?;
+    state.db.save_schedule_week(&week_start, &events)?;
+    let hidden_rules = state.db.list_hidden_schedule_rules()?;
+    Ok(ScheduleWeekPayload {
+        week_start,
+        events,
+        hidden_rules,
+    })
+}
+
+#[tauri::command]
+fn list_hidden_schedule_rules(
+    state: State<'_, AppState>,
+) -> Result<Vec<HiddenScheduleRule>, String> {
+    state.db.list_hidden_schedule_rules()
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn hide_schedule_class(
+    state: State<'_, AppState>,
+    rule_type: String,
+    event_key: String,
+    cod_asignatura: String,
+    title: String,
+    day_of_week: i32,
+    start_time: String,
+    end_time: String,
+    date: String,
+    aula: String,
+) -> Result<Vec<HiddenScheduleRule>, String> {
+    state.db.add_hidden_schedule_rule(
+        &rule_type,
+        &event_key,
+        &cod_asignatura,
+        &title,
+        day_of_week,
+        &start_time,
+        &end_time,
+        &date,
+        &aula,
+    )?;
+    state.db.list_hidden_schedule_rules()
+}
+
+#[tauri::command]
+fn unhide_schedule_rule(
+    state: State<'_, AppState>,
+    id: i64,
+) -> Result<Vec<HiddenScheduleRule>, String> {
+    state.db.remove_hidden_schedule_rule(id)?;
+    state.db.list_hidden_schedule_rules()
+}
+
 #[tauri::command]
 fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
     if !(url.starts_with("http://") || url.starts_with("https://") || url.starts_with("mailto:")) {
@@ -4312,6 +4395,11 @@ pub fn run() {
             internal_mail_list_messages,
             internal_mail_get_message,
             internal_mail_check_new,
+            get_schedule_week,
+            sync_schedule_week,
+            list_hidden_schedule_rules,
+            hide_schedule_class,
+            unhide_schedule_rule,
             get_update_status,
             consume_just_updated,
             check_for_updates,

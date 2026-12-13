@@ -5,6 +5,7 @@ use recursos_upna_core::{
     db::{self, Database, MailFolder, MailSummary, Subject, SubjectPreference, UserSettings},
     internal_mail,
     mail,
+    schedule,
     sites,
     webdav,
 };
@@ -312,12 +313,14 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 *guard = None;
             }
             announcements::clear_cached_session();
+            schedule::clear_cached_session();
             if a.clear_saved {
                 st.db.clear_session()?;
                 let _ = st.db.clear_announcements_cache();
                 let _ = st.db.clear_assignments_cache();
                 let _ = st.db.clear_internal_mail_cache();
                 let _ = st.db.clear_mail_cache();
+                let _ = st.db.clear_schedule_cache();
             }
             Ok(json!(true))
         }
@@ -1628,6 +1631,91 @@ fn dispatch(cmd: &str, args: Value) -> Result<Value, String> {
                 "url": url,
                 "cookie": cookie,
             }))
+        }
+
+        "get_schedule_week" => {
+            #[derive(Deserialize)]
+            struct Args {
+                date: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let monday = schedule::normalize_week_start(&a.date)?;
+            let week_start = monday.format("%Y-%m-%d").to_string();
+            let events = st.db.get_schedule_week(&week_start)?;
+            let hidden_rules = st.db.list_hidden_schedule_rules()?;
+            Ok(json!({
+                "week_start": week_start,
+                "events": events,
+                "hidden_rules": hidden_rules,
+            }))
+        }
+
+        "sync_schedule_week" => {
+            #[derive(Deserialize)]
+            struct Args {
+                date: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            let (user, pass) = get_active_credentials(st)?;
+            let (week_start, events) =
+                runtime().block_on(schedule::fetch_week_schedule(&user, &pass, &a.date))?;
+            st.db.save_schedule_week(&week_start, &events)?;
+            let hidden_rules = st.db.list_hidden_schedule_rules()?;
+            Ok(json!({
+                "week_start": week_start,
+                "events": events,
+                "hidden_rules": hidden_rules,
+            }))
+        }
+
+        "list_hidden_schedule_rules" => {
+            let st = state()?;
+            let rules = st.db.list_hidden_schedule_rules()?;
+            Ok(json!(rules))
+        }
+
+        "hide_schedule_class" => {
+            #[derive(Deserialize)]
+            struct Args {
+                rule_type: String,
+                event_key: String,
+                cod_asignatura: String,
+                title: String,
+                day_of_week: i32,
+                start_time: String,
+                end_time: String,
+                date: String,
+                aula: String,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            st.db.add_hidden_schedule_rule(
+                &a.rule_type,
+                &a.event_key,
+                &a.cod_asignatura,
+                &a.title,
+                a.day_of_week,
+                &a.start_time,
+                &a.end_time,
+                &a.date,
+                &a.aula,
+            )?;
+            let rules = st.db.list_hidden_schedule_rules()?;
+            Ok(json!(rules))
+        }
+
+        "unhide_schedule_rule" => {
+            #[derive(Deserialize)]
+            struct Args {
+                id: i64,
+            }
+            let a: Args = serde_json::from_value(args).map_err(|e| e.to_string())?;
+            let st = state()?;
+            st.db.remove_hidden_schedule_rule(a.id)?;
+            let rules = st.db.list_hidden_schedule_rules()?;
+            Ok(json!(rules))
         }
 
         _ => Err(format!("Unknown command: {cmd}")),

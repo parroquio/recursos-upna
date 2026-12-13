@@ -4,5 +4,6 @@ pub mod crypto;
 pub mod db;
 pub mod internal_mail;
 pub mod mail;
+pub mod schedule;
 pub mod sites;
 pub mod webdav;

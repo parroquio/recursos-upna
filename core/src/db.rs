@@ -66,6 +66,7 @@ fn default_view_value() -> String {
 
 pub fn normalize_default_view(view: &str) -> &'static str {
     match view.trim().to_ascii_lowercase().as_str() {
+        "schedule" => "schedule",
         "misitio" => "misitio",
         "mail" => "mail",
         "announcements" => "announcements",
@@ -2033,6 +2034,225 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let _ = conn.execute("DELETE FROM internal_mail_messages", []);
         let _ = conn.execute("DELETE FROM internal_mail_folders", []);
+        Ok(())
+    }
+
+    // -------------------------------------------------------------------------
+    // Horario (SIGMA)
+    // -------------------------------------------------------------------------
+
+    pub fn save_schedule_week(
+        &self,
+        week_start: &str,
+        events: &[crate::schedule::ScheduleEvent],
+    ) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+
+        tx.execute(
+            "DELETE FROM schedule_events WHERE week_start = ?1",
+            params![week_start],
+        )
+        .map_err(|e| e.to_string())?;
+
+        for ev in events {
+            tx.execute(
+                "INSERT OR REPLACE INTO schedule_events
+                 (event_key, week_start, date, day_of_week, start_time, end_time, start_raw, end_raw,
+                  title, aula, cod_asignatura, class_name, is_holiday, bloc_id)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                params![
+                    ev.event_key,
+                    week_start,
+                    ev.date,
+                    ev.day_of_week,
+                    ev.start_time,
+                    ev.end_time,
+                    ev.start_raw,
+                    ev.end_raw,
+                    ev.title,
+                    ev.aula,
+                    ev.cod_asignatura,
+                    ev.class_name,
+                    if ev.is_holiday { 1 } else { 0 },
+                    ev.bloc_id,
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_schedule_week(
+        &self,
+        week_start: &str,
+    ) -> Result<Vec<crate::schedule::ScheduleEvent>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT event_key, week_start, date, day_of_week, start_time, end_time,
+                        start_raw, end_raw, title, aula, cod_asignatura, class_name,
+                        is_holiday, bloc_id
+                 FROM schedule_events
+                 WHERE week_start = ?1
+                 ORDER BY date ASC, start_time ASC, title ASC",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map(params![week_start], |row| {
+                Ok(crate::schedule::ScheduleEvent {
+                    event_key: row.get(0)?,
+                    week_start: row.get(1)?,
+                    date: row.get(2)?,
+                    day_of_week: row.get(3)?,
+                    start_time: row.get(4)?,
+                    end_time: row.get(5)?,
+                    start_raw: row.get(6)?,
+                    end_raw: row.get(7)?,
+                    title: row.get(8)?,
+                    aula: row.get(9)?,
+                    cod_asignatura: row.get(10)?,
+                    class_name: row.get(11)?,
+                    is_holiday: row.get::<_, i32>(12)? != 0,
+                    bloc_id: row.get(13)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_hidden_schedule_rules(
+        &self,
+    ) -> Result<Vec<crate::schedule::HiddenScheduleRule>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, rule_type, event_key, cod_asignatura, title,
+                        day_of_week, start_time, end_time, date, aula
+                 FROM schedule_hidden_rules
+                 ORDER BY id DESC",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                Ok(crate::schedule::HiddenScheduleRule {
+                    id: row.get(0)?,
+                    rule_type: row.get(1)?,
+                    event_key: row.get(2)?,
+                    cod_asignatura: row.get(3)?,
+                    title: row.get(4)?,
+                    day_of_week: row.get(5)?,
+                    start_time: row.get(6)?,
+                    end_time: row.get(7)?,
+                    date: row.get(8)?,
+                    aula: row.get(9)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn add_hidden_schedule_rule(
+        &self,
+        rule_type: &str,
+        event_key: &str,
+        cod_asignatura: &str,
+        title: &str,
+        day_of_week: i32,
+        start_time: &str,
+        end_time: &str,
+        date: &str,
+        aula: &str,
+    ) -> Result<i64, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let normalized_type = if rule_type.eq_ignore_ascii_case("recurring") {
+            "recurring"
+        } else {
+            "single"
+        };
+
+        // Avoid duplicate rules
+        if normalized_type == "single" {
+            let existing: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM schedule_hidden_rules
+                     WHERE rule_type = 'single' AND event_key = ?1",
+                    params![event_key],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(id) = existing {
+                return Ok(id);
+            }
+        } else {
+            let existing: Option<i64> = conn
+                .query_row(
+                    "SELECT id FROM schedule_hidden_rules
+                     WHERE rule_type = 'recurring'
+                       AND cod_asignatura = ?1
+                       AND title = ?2
+                       AND day_of_week = ?3
+                       AND start_time = ?4
+                       AND end_time = ?5",
+                    params![cod_asignatura, title, day_of_week, start_time, end_time],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            if let Some(id) = existing {
+                return Ok(id);
+            }
+        }
+
+        conn.execute(
+            "INSERT INTO schedule_hidden_rules
+             (rule_type, event_key, cod_asignatura, title, day_of_week, start_time, end_time, date, aula)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                normalized_type,
+                if normalized_type == "single" { event_key } else { "" },
+                cod_asignatura,
+                title,
+                day_of_week,
+                start_time,
+                end_time,
+                date,
+                aula,
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+
+        Ok(conn.last_insert_rowid())
+    }
+
+    pub fn remove_hidden_schedule_rule(&self, id: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM schedule_hidden_rules WHERE id = ?1",
+            params![id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn clear_schedule_cache(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let _ = conn.execute("DELETE FROM schedule_events", []);
         Ok(())
     }
 }

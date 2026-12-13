@@ -349,7 +349,7 @@ pub async fn check_and_download_update(
     if !resp.status().is_success() {
         let code = resp.status();
         let msg = if code == reqwest::StatusCode::NOT_FOUND {
-            "No hay actualizaciones disponibles. ¡Vas tan rápido que ni GitHub te pilla! 🚀".to_string()
+            "No hay actualizaciones disponibles.".to_string()
         } else {
             format!("GitHub devolvió HTTP {code}")
         };

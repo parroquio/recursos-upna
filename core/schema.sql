@@ -174,3 +174,37 @@ CREATE TABLE IF NOT EXISTS internal_mail_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_internal_mail_msgs_folder ON internal_mail_messages(site_id, folder_uuid, created_on_ms DESC, message_id DESC);
+
+-- Horario de SIGMA cacheado por semana (lunes YYYY-MM-DD)
+CREATE TABLE IF NOT EXISTS schedule_events (
+    event_key           TEXT PRIMARY KEY,
+    week_start          TEXT NOT NULL,
+    date                TEXT NOT NULL,
+    day_of_week         INTEGER NOT NULL,
+    start_time          TEXT NOT NULL,
+    end_time            TEXT NOT NULL,
+    start_raw           TEXT NOT NULL,
+    end_raw             TEXT NOT NULL,
+    title               TEXT NOT NULL,
+    aula                TEXT NOT NULL DEFAULT '',
+    cod_asignatura      TEXT NOT NULL DEFAULT '',
+    class_name          TEXT NOT NULL DEFAULT '',
+    is_holiday          INTEGER NOT NULL DEFAULT 0,
+    bloc_id             INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_schedule_events_week ON schedule_events(week_start, date, start_time);
+
+-- Reglas de clases ocultas por el usuario (puntual o recurrente por asignatura+día+franja)
+CREATE TABLE IF NOT EXISTS schedule_hidden_rules (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_type           TEXT NOT NULL, -- 'single' | 'recurring'
+    event_key           TEXT NOT NULL DEFAULT '',
+    cod_asignatura      TEXT NOT NULL DEFAULT '',
+    title               TEXT NOT NULL DEFAULT '',
+    day_of_week         INTEGER NOT NULL DEFAULT 0,
+    start_time          TEXT NOT NULL DEFAULT '',
+    end_time            TEXT NOT NULL DEFAULT '',
+    date                TEXT NOT NULL DEFAULT '',
+    aula                TEXT NOT NULL DEFAULT ''
+);

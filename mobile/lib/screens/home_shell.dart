@@ -10,6 +10,7 @@ import 'files_screen.dart';
 import 'internal_mail_screen.dart';
 import 'mail_screen.dart';
 import 'misitio_screen.dart';
+import 'schedule_screen.dart';
 
 class HomeShell extends StatefulWidget {
   final AppState appState;
@@ -23,6 +24,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _index = 0;
   bool _passwordDialogShown = false;
   bool _batteryPromptChecked = false;
+  final GlobalKey<ScheduleScreenState> _scheduleKey = GlobalKey<ScheduleScreenState>();
   final GlobalKey<AnnouncementsScreenState> _announcementsKey = GlobalKey<AnnouncementsScreenState>();
   final GlobalKey<AssignmentsScreenState> _assignmentsKey = GlobalKey<AssignmentsScreenState>();
   final GlobalKey<MailScreenState> _mailKey = GlobalKey<MailScreenState>();
@@ -59,19 +61,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       final id = payload.startsWith('announcement:')
           ? payload.substring('announcement:'.length)
           : null;
-      setState(() => _index = 2);
+      setState(() => _index = 3);
       _announcementsKey.currentState?.handleNotificationOpen(announcementId: id);
     } else if (payload == 'assignments' || payload.startsWith('assignment:')) {
       final id = payload.startsWith('assignment:')
           ? payload.substring('assignment:'.length)
           : null;
-      setState(() => _index = 3);
+      setState(() => _index = 4);
       _assignmentsKey.currentState?.handleNotificationOpen(assignmentId: id);
     } else if (payload == 'mail' || payload.startsWith('mail:')) {
       final uid = payload.startsWith('mail:')
           ? int.tryParse(payload.substring('mail:'.length))
           : null;
-      setState(() => _index = 4);
+      setState(() => _index = 5);
       _mailKey.currentState?.handleNotificationOpen(uid: uid);
     } else if (payload.startsWith('internal_mail:')) {
       final parts = payload.split(':');
@@ -81,7 +83,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (subId != null) {
         final sub = widget.appState.enrolledSubjects.where((s) => s.id == subId).firstOrNull ??
             widget.appState.allSubjects.where((s) => s.id == subId).firstOrNull;
-        setState(() => _index = 0);
+        setState(() => _index = 1);
         Navigator.of(context).push(
           MaterialPageRoute(
             builder: (_) => InternalMailScreen(
@@ -102,6 +104,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       widget.appState.updater.checkAndDownload();
       widget.appState.syncSubjects();
+      _scheduleKey.currentState?.reloadFromCache();
       _mailKey.currentState?.reloadFromCache();
       _announcementsKey.currentState?.reloadFromCache();
       _assignmentsKey.currentState?.reloadFromCache();
@@ -265,6 +268,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         updater.state == 'ready' && updater.availableVersion != null && !updater.bannerDismissed;
 
     final pages = [
+      ScheduleScreen(key: _scheduleKey, appState: widget.appState),
       FilesScreen(appState: widget.appState),
       MiSitioScreen(appState: widget.appState),
       AnnouncementsScreen(key: _announcementsKey, appState: widget.appState),
@@ -336,6 +340,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             setState(() => _index = i);
           },
           destinations: [
+            NavigationDestination(
+              icon: const Icon(Icons.calendar_month_outlined),
+              selectedIcon: const Icon(Icons.calendar_month),
+              label: i18n.t('nav.schedule'),
+            ),
             NavigationDestination(
               icon: const Icon(Icons.folder_outlined),
               selectedIcon: const Icon(Icons.folder),
