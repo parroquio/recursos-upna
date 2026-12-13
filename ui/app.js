@@ -6817,16 +6817,20 @@ function bindMailEvents() {
 // SCHEDULE (SIGMA TIMETABLE)
 // ============================================================================
 const SCHEDULE_PALETTE = [
-  { accent: "#e32526", bg: "rgba(227, 37, 38, 0.14)" },
-  { accent: "#3b82f6", bg: "rgba(59, 130, 246, 0.15)" },
-  { accent: "#10b981", bg: "rgba(16, 185, 129, 0.15)" },
-  { accent: "#f59e0b", bg: "rgba(245, 158, 11, 0.16)" },
-  { accent: "#8b5cf6", bg: "rgba(139, 92, 246, 0.16)" },
-  { accent: "#ec4899", bg: "rgba(236, 72, 153, 0.15)" },
-  { accent: "#06b6d4", bg: "rgba(6, 182, 212, 0.15)" },
-  { accent: "#f97316", bg: "rgba(249, 115, 22, 0.15)" },
-  { accent: "#84cc16", bg: "rgba(132, 204, 22, 0.15)" },
-  { accent: "#6366f1", bg: "rgba(99, 102, 241, 0.16)" },
+  { accent: "#e32526", bg: "rgba(227, 37, 38, 0.15)" },   // Rojo
+  { accent: "#2563eb", bg: "rgba(37, 99, 235, 0.16)" },   // Azul cobalto
+  { accent: "#10b981", bg: "rgba(16, 185, 129, 0.16)" },  // Esmeralda
+  { accent: "#f59e0b", bg: "rgba(245, 158, 11, 0.17)" },  // Ámbar
+  { accent: "#8b5cf6", bg: "rgba(139, 92, 246, 0.17)" },  // Violeta
+  { accent: "#ec4899", bg: "rgba(236, 72, 153, 0.16)" },  // Rosa fucsia
+  { accent: "#06b6d4", bg: "rgba(6, 182, 212, 0.16)" },   // Cian
+  { accent: "#f97316", bg: "rgba(249, 115, 22, 0.16)" },  // Naranja
+  { accent: "#84cc16", bg: "rgba(132, 204, 22, 0.16)" },  // Lima
+  { accent: "#6366f1", bg: "rgba(99, 102, 241, 0.17)" },  // Índigo
+  { accent: "#14b8a6", bg: "rgba(20, 184, 166, 0.16)" },  // Turquesa
+  { accent: "#eab308", bg: "rgba(234, 179, 8, 0.17)" },   // Amarillo
+  { accent: "#d946ef", bg: "rgba(217, 70, 239, 0.16)" },  // Magenta
+  { accent: "#0ea5e9", bg: "rgba(14, 165, 233, 0.16)" },  // Azul cielo
 ];
 
 function scheduleFormatIsoDate(d) {
@@ -6903,13 +6907,27 @@ function scheduleDayShortName(dow) {
   return t(keys[Math.max(0, Math.min(6, (dow || 1) - 1))]);
 }
 
+function scheduleSubjectKey(ev) {
+  return (ev.cod_asignatura || ev.title || "").trim().toUpperCase();
+}
+
 function scheduleColorForEvent(ev) {
-  const key = ev.cod_asignatura || ev.class_name || ev.title || "";
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) {
-    hash = (hash * 31 + key.charCodeAt(i)) | 0;
+  const key = scheduleSubjectKey(ev);
+  const allKeys = new Set();
+  for (const s of state.allSubjects || []) {
+    const k = (s.code || s.name || "").trim().toUpperCase();
+    if (k) allKeys.add(k);
   }
-  return SCHEDULE_PALETTE[Math.abs(hash) % SCHEDULE_PALETTE.length];
+  for (const e of state.schedule.events || []) {
+    if (!e.is_holiday) {
+      const k = scheduleSubjectKey(e);
+      if (k) allKeys.add(k);
+    }
+  }
+  if (key) allKeys.add(key);
+  const sorted = Array.from(allKeys).sort();
+  const idx = sorted.indexOf(key);
+  return SCHEDULE_PALETTE[(idx >= 0 ? idx : 0) % SCHEDULE_PALETTE.length];
 }
 
 function scheduleParseMinutes(hm) {

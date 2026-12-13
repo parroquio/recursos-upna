@@ -21,16 +21,20 @@ class ScheduleScreen extends StatefulWidget {
 
 class ScheduleScreenState extends State<ScheduleScreen> {
   static const List<Color> _palette = [
-    Color(0xFFE32526),
-    Color(0xFF3B82F6),
-    Color(0xFF10B981),
-    Color(0xFFF59E0B),
-    Color(0xFF8B5CF6),
-    Color(0xFFEC4899),
-    Color(0xFF06B6D4),
-    Color(0xFFF97316),
-    Color(0xFF84CC16),
-    Color(0xFF6366F1),
+    Color(0xFFE32526), // Rojo
+    Color(0xFF2563EB), // Azul cobalto
+    Color(0xFF10B981), // Esmeralda
+    Color(0xFFF59E0B), // Ámbar
+    Color(0xFF8B5CF6), // Violeta
+    Color(0xFFEC4899), // Rosa fucsia
+    Color(0xFF06B6D4), // Cian
+    Color(0xFFF97316), // Naranja
+    Color(0xFF84CC16), // Lima
+    Color(0xFF6366F1), // Índigo
+    Color(0xFF14B8A6), // Turquesa
+    Color(0xFFEAB308), // Amarillo
+    Color(0xFFD946EF), // Magenta
+    Color(0xFF0EA5E9), // Azul cielo
   ];
 
   _ScheduleViewMode _mode = _ScheduleViewMode.day;
@@ -132,15 +136,26 @@ class ScheduleScreenState extends State<ScheduleScreen> {
     }
   }
 
+  String _subjectKey(ScheduleEvent ev) =>
+      (ev.codAsignatura.isNotEmpty ? ev.codAsignatura : ev.title).trim().toUpperCase();
+
   Color _colorForEvent(ScheduleEvent ev) {
-    final key = ev.codAsignatura.isNotEmpty
-        ? ev.codAsignatura
-        : (ev.className.isNotEmpty ? ev.className : ev.title);
-    var hash = 0;
-    for (final code in key.codeUnits) {
-      hash = (hash * 31 + code) & 0x7fffffff;
+    final key = _subjectKey(ev);
+    final keys = <String>{};
+    for (final s in widget.appState.allSubjects) {
+      final k = (s.code.isNotEmpty ? s.code : s.name).trim().toUpperCase();
+      if (k.isNotEmpty) keys.add(k);
     }
-    return _palette[hash % _palette.length];
+    for (final e in _events) {
+      if (!e.isHoliday) {
+        final k = _subjectKey(e);
+        if (k.isNotEmpty) keys.add(k);
+      }
+    }
+    if (key.isNotEmpty) keys.add(key);
+    final sorted = keys.toList()..sort();
+    final idx = sorted.indexOf(key);
+    return _palette[(idx >= 0 ? idx : 0) % _palette.length];
   }
 
   List<ScheduleEvent> get _visibleEvents => _events.where((ev) {
