@@ -690,76 +690,87 @@ class ScheduleScreenState extends State<ScheduleScreen> {
       ),
       body: Column(
         children: [
-          // Top controls: Prev / Today / Next + Day/Week toggle
+          // Top controls: row 1 = Prev / Today / Next + calendar dropdown; row 2 = Day/Week toggle
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
-            child: Row(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+            child: Column(
               children: [
-                IconButton(
-                  icon: const Icon(Icons.chevron_left),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _navigateStep(-1),
-                ),
-                TextButton(
-                  onPressed: _goToday,
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                  ),
-                  child: Text(i18n.t('schedule.today')),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.chevron_right),
-                  visualDensity: VisualDensity.compact,
-                  onPressed: () => _navigateStep(1),
-                ),
-                const SizedBox(width: 4),
-                Expanded(
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
-                    onTap: _showMonthPickerSheet,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              _headerRangeLabel(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                Row(
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.chevron_left),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _navigateStep(-1),
+                    ),
+                    TextButton(
+                      onPressed: _goToday,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                      child: Text(i18n.t('schedule.today')),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.chevron_right),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _navigateStep(1),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: _showMonthPickerSheet,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.calendar_month_outlined, size: 16),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    _headerRangeLabel(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                const Icon(Icons.arrow_drop_down, size: 20),
+                              ],
                             ),
                           ),
-                          const SizedBox(width: 2),
-                          const Icon(Icons.arrow_drop_down, size: 18),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                SegmentedButton<_ScheduleViewMode>(
-                  showSelectedIcon: false,
-                  style: const ButtonStyle(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  segments: [
-                    ButtonSegment(
-                      value: _ScheduleViewMode.day,
-                      label: Text(i18n.t('schedule.modeDay'), style: const TextStyle(fontSize: 12)),
-                    ),
-                    ButtonSegment(
-                      value: _ScheduleViewMode.week,
-                      label: Text(i18n.t('schedule.modeWeek'), style: const TextStyle(fontSize: 12)),
-                    ),
                   ],
-                  selected: {_mode},
-                  onSelectionChanged: (sel) {
-                    Haptics.selection();
-                    setState(() => _mode = sel.first);
-                  },
+                ),
+                const SizedBox(height: 6),
+                Center(
+                  child: SegmentedButton<_ScheduleViewMode>(
+                    showSelectedIcon: false,
+                    style: const ButtonStyle(
+                      visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    segments: [
+                      ButtonSegment(
+                        value: _ScheduleViewMode.day,
+                        label: Text(i18n.t('schedule.modeDay'), style: const TextStyle(fontSize: 12.5)),
+                      ),
+                      ButtonSegment(
+                        value: _ScheduleViewMode.week,
+                        label: Text(i18n.t('schedule.modeWeek'), style: const TextStyle(fontSize: 12.5)),
+                      ),
+                    ],
+                    selected: {_mode},
+                    onSelectionChanged: (sel) {
+                      Haptics.selection();
+                      setState(() => _mode = sel.first);
+                    },
+                  ),
                 ),
               ],
             ),

@@ -97,6 +97,7 @@ jobs:
         working-directory: src-tauri
         shell: powershell
         run: |
+          Remove-Item -Force -ErrorAction SilentlyContinue "target\release\bundle\nsis\*.exe"
           cargo tauri build --bundles nsis
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

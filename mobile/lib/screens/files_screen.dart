@@ -558,79 +558,79 @@ class _SubjectFilesScreenState extends State<SubjectFilesScreen> {
         body: Column(
           children: [
             // Subject sections bar (Announcements, Tasks, Internal Mail, Sign-up)
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
-              child: Row(
-                children: [
-                  ActionChip(
-                    avatar: const Icon(Icons.campaign_outlined, size: 18),
-                    label: Text(i18n.t('files.subjectAnnouncements')),
-                    onPressed: () {
-                      Haptics.selection();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => AnnouncementsScreen(
-                            appState: widget.appState,
-                            subjectId: widget.subject.id,
-                            subjectName: widget.subject.name,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 8),
-                  ActionChip(
-                    avatar: const Icon(Icons.assignment_outlined, size: 18),
-                    label: Text(i18n.t('files.subjectAssignments')),
-                    onPressed: () {
-                      Haptics.selection();
-                      Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => AssignmentsScreen(
-                            appState: widget.appState,
-                            subjectId: widget.subject.id,
-                            subjectName: widget.subject.name,
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                  if (_hasInternalMail) ...[
-                    const SizedBox(width: 8),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
                     ActionChip(
-                      avatar: Badge(
-                        isLabelVisible: _internalMailUnread > 0,
-                        label: Text(_internalMailUnread > 99 ? '99+' : '$_internalMailUnread'),
-                        child: const Icon(Icons.mail_outline, size: 18),
-                      ),
-                      label: Text(i18n.t('files.subjectInternalMail')),
-                      onPressed: () async {
+                      avatar: const Icon(Icons.campaign_outlined, size: 18),
+                      label: Text(i18n.t('files.subjectAnnouncements')),
+                      onPressed: () {
                         Haptics.selection();
-                        await Navigator.of(context).push(
+                        Navigator.of(context).push(
                           MaterialPageRoute(
-                            builder: (_) => InternalMailScreen(
+                            builder: (_) => AnnouncementsScreen(
                               appState: widget.appState,
                               subjectId: widget.subject.id,
                               subjectName: widget.subject.name,
                             ),
                           ),
                         );
-                        if (mounted) {
-                          _loadInternalMailStatus();
-                        }
                       },
                     ),
-                  ],
-                  if (_citasUrl != null) ...[
-                    const SizedBox(width: 8),
                     ActionChip(
-                      avatar: const Icon(Icons.event_available_outlined, size: 18),
-                      label: Text(i18n.t('files.subjectCitas')),
-                      onPressed: _openCitas,
+                      avatar: const Icon(Icons.assignment_outlined, size: 18),
+                      label: Text(i18n.t('files.subjectAssignments')),
+                      onPressed: () {
+                        Haptics.selection();
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => AssignmentsScreen(
+                              appState: widget.appState,
+                              subjectId: widget.subject.id,
+                              subjectName: widget.subject.name,
+                            ),
+                          ),
+                        );
+                      },
                     ),
+                    if (_hasInternalMail)
+                      ActionChip(
+                        avatar: Badge(
+                          isLabelVisible: _internalMailUnread > 0,
+                          label: Text(_internalMailUnread > 99 ? '99+' : '$_internalMailUnread'),
+                          child: const Icon(Icons.mail_outline, size: 18),
+                        ),
+                        label: Text(i18n.t('files.subjectInternalMail')),
+                        onPressed: () async {
+                          Haptics.selection();
+                          await Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => InternalMailScreen(
+                                appState: widget.appState,
+                                subjectId: widget.subject.id,
+                                subjectName: widget.subject.name,
+                              ),
+                            ),
+                          );
+                          if (mounted) {
+                            _loadInternalMailStatus();
+                          }
+                        },
+                      ),
+                    if (_citasUrl != null)
+                      ActionChip(
+                        avatar: const Icon(Icons.event_available_outlined, size: 18),
+                        label: Text(i18n.t('files.subjectCitas')),
+                        onPressed: _openCitas,
+                      ),
                   ],
-                ],
+                ),
               ),
             ),
             // Breadcrumbs
