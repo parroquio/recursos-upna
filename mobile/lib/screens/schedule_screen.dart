@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 
 import '../models/models.dart';
 import '../services/haptics.dart';
@@ -177,10 +176,43 @@ class ScheduleScreenState extends State<ScheduleScreen> {
     return i18n.t(keys[(dow - 1).clamp(0, 6)]);
   }
 
+  static const Map<String, List<String>> _monthsShort = {
+    'es': ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'],
+    'eu': ['urt', 'ots', 'mar', 'api', 'mai', 'eka', 'uzt', 'abu', 'ira', 'urr', 'aza', 'abe'],
+    'en': ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  };
+
+  static const Map<String, List<String>> _monthsLong = {
+    'es': [
+      'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+      'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre',
+    ],
+    'eu': [
+      'Urtarrila', 'Otsaila', 'Martxoa', 'Apirila', 'Maiatza', 'Ekaina',
+      'Uztaila', 'Abuztua', 'Iraila', 'Urria', 'Azaroa', 'Abendua',
+    ],
+    'en': [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ],
+  };
+
+  String _monthShort(int month) {
+    final lang = widget.appState.i18n.lang;
+    final list = _monthsShort[lang] ?? _monthsShort['es']!;
+    return list[(month - 1).clamp(0, 11)];
+  }
+
+  String _monthLong(int month) {
+    final lang = widget.appState.i18n.lang;
+    final list = _monthsLong[lang] ?? _monthsLong['es']!;
+    return list[(month - 1).clamp(0, 11)];
+  }
+
   String _formatHumanDate(String iso) {
     final dt = DateTime.tryParse(iso);
     if (dt == null) return iso;
-    return DateFormat.yMMMd(widget.appState.i18n.localeTag).format(dt);
+    return '${dt.day} ${_monthShort(dt.month)} ${dt.year}';
   }
 
   void _navigateStep(int delta) {
@@ -445,7 +477,6 @@ class ScheduleScreenState extends State<ScheduleScreen> {
   Future<void> _showMonthPickerSheet() async {
     Haptics.light();
     final i18n = widget.appState.i18n;
-    final locale = i18n.localeTag;
     var displayMonth = DateTime(_selectedDate.year, _selectedDate.month, 1);
     final todayIso = _formatIso(_stripTime(DateTime.now()));
     final selectedIso = _formatIso(_selectedDate);
@@ -458,9 +489,7 @@ class ScheduleScreenState extends State<ScheduleScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
           final cs = Theme.of(ctx).colorScheme;
-          final monthTitle = DateFormat.yMMMM(locale).format(displayMonth);
-          final capitalizedTitle =
-              monthTitle.isEmpty ? monthTitle : monthTitle[0].toUpperCase() + monthTitle.substring(1);
+          final capitalizedTitle = '${_monthLong(displayMonth.month)} ${displayMonth.year}';
 
           final firstDow = displayMonth.weekday; // 1=Mon..7=Sun
           final gridStart = displayMonth.subtract(Duration(days: firstDow - 1));
@@ -607,15 +636,13 @@ class ScheduleScreenState extends State<ScheduleScreen> {
   }
 
   String _headerRangeLabel() {
-    final locale = widget.appState.i18n.localeTag;
     if (_mode == _ScheduleViewMode.day) {
-      final txt = DateFormat.yMMMEd(locale).format(_selectedDate);
-      return txt.isEmpty ? txt : txt[0].toUpperCase() + txt.substring(1);
+      return '${_dayShortName(_selectedDate.weekday)}, ${_selectedDate.day} ${_monthShort(_selectedDate.month)}';
     }
     final mon = _mondayOf(_selectedDate);
     final fri = mon.add(const Duration(days: 4));
-    final p1 = DateFormat.MMMd(locale).format(mon);
-    final p2 = DateFormat.yMMMd(locale).format(fri);
+    final p1 = '${mon.day} ${_monthShort(mon.month)}';
+    final p2 = '${fri.day} ${_monthShort(fri.month)}';
     return '$p1 – $p2';
   }
 
