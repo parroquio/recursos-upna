@@ -1,6 +1,6 @@
 [package]
 name = "recursos-upna"
-version = "4.4.2"
+version = "5.0.0"
 description = "Cliente WebDAV multiplataforma para asignaturas universitarias"
 license = "GPL-3.0-or-later"
 authors = ["parroquio"]
