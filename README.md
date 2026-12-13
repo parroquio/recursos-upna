@@ -2,7 +2,7 @@
 
 Aplicación gratuita y multiplataforma (**Windows, macOS, Linux y Android**) para estudiantes de la **Universidad Pública de Navarra (UPNA)**.
 
-Reúne tus **asignaturas, apuntes, MiSitio, anuncios, tareas, correo interno, citas y correo universitario** en un solo lugar, disponible en **Castellano, Euskera e Inglés**, sin depender del navegador ni volver a iniciar sesión cada vez.
+Reúne tu **horario de clases, asignaturas, apuntes, MiSitio, anuncios, tareas, correo interno, citas y correo universitario** en un solo lugar, disponible en **Castellano, Euskera e Inglés**, sin depender del navegador ni volver a iniciar sesión cada vez.
 
 > *Proyecto independiente y no oficial, desarrollado por y para estudiantes, sin vinculación con la UPNA.*
 
@@ -10,11 +10,12 @@ Reúne tus **asignaturas, apuntes, MiSitio, anuncios, tareas, correo interno, ci
 
 ## ¿Qué puedes hacer con Recursos UPNA?
 
+* **Tu horario y aulas al instante (SIGMA):** consulta tus clases en **vista diaria** (saltando automáticamente los fines de semana de viernes a lunes) o **semanal**, con un **desplegable de calendario mensual** para moverte rápidamente a cualquier semana o día. Muestra de forma limpia únicamente la asignatura y el aula, funciona con caché offline y te permite **ocultar clases** pulsando sobre ellas (solo la de ese día o todas las de esa asignatura en ese día y franja horaria, con opción de restaurarlas cuando quieras). En **Android** es la pestaña inicial por defecto al abrir la app.
 * **Tus apuntes siempre a mano:** accede a los archivos de todas tus asignaturas del curso actual y a tu espacio personal **MiSitio**. Puedes ver PDFs, imágenes, vídeos, audios o código sin salir de la app, abrir archivos de Word, Excel o PowerPoint directamente en tu equipo y descargar archivos sueltos o carpetas completas.
-* **Organízalo a tu gusto:** reordena tus asignaturas arrastrándolas y oculta las que no necesites ver.
-* **Anuncios, tareas y citas:** consulta los avisos y entregas de todas tus asignaturas en un único sitio, recibe **recordatorios automáticos cuando queden menos de 24 horas** para entregar una tarea y accede a las citas de tus asignaturas.
+* **Organízalo a tu gusto:** reordena tus asignaturas arrastrándolas, oculta las que no necesites ver y elige en escritorio qué sección quieres abrir por defecto.
+* **Anuncios, tareas, correo interno y citas:** consulta los avisos, entregas y mensajes internos de todas tus asignaturas en un único sitio, recibe **recordatorios automáticos cuando queden menos de 24 horas** para entregar una tarea y accede a las citas de tus asignaturas.
 * **Correo universitario integrado:** lee, responde, organiza y envía correos de tu cuenta de la UPNA sin configurar nada; funciona automáticamente con el mismo usuario y contraseña de MiAulario.
-* **Notificaciones a tu medida:** activa o desactiva por separado los avisos de nuevos anuncios, tareas, recordatorios, correos y descargas.
+* **Notificaciones a tu medida:** activa o desactiva por separado los avisos de nuevos anuncios, tareas, recordatorios, correo interno, correo universitario y descargas.
 * **Súper ligera:** en ordenador consume apenas **6,5 MB de RAM** frente a los **938 MB** de un navegador tradicional (más de un 99 % menos de memoria).
 
 ![Comparativa de consumo de RAM: Firefox (938,0 MB) vs Recursos UPNA (6,5 MB)](assets/ram-comparison.png)
@@ -90,7 +91,7 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
                   ▼                                       ▼
 ┌───────────────────────────────────────────────────────────────────────────┐
 │                   Motor compartido en Rust (core/)                        │
-│  WebDAV · API REST Sakai · IMAP/SMTP + MIME · SQLite · AES-256-GCM · TLS  │
+│ WebDAV · API Sakai · SIGMA (SAML2/PDS) · IMAP/SMTP · SQLite · AES-256-GCM │
 └───────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -113,8 +114,10 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
 │       ├── lib.rs               # Re-exportación de módulos públicos
 │       ├── webdav.rs            # Cliente WebDAV (PROPFIND, GET, PUT, MKCOL, MOVE, DELETE)
 │       ├── sites.rs             # Sincronización de asignaturas (course_asig) y Citas (pages.json)
-│       ├── announcements.rs     # Cliente REST de Anuncios y gestión de sesión JSESSIONID
+│       ├── announcements.rs     # Cliente REST de Anuncios y gestión de sesión JSESSIONID/Sakai
 │       ├── assignments.rs       # Cliente REST de Tareas, estado de entregas y entityURL
+│       ├── internal_mail.rs     # Cliente de Correo interno de MiAulario (Sakai msgcntr)
+│       ├── schedule.rs          # Cliente de Horarios SIGMA (SAML2 SSO -> Portal -> cosmos -> PDS)
 │       ├── mail.rs              # Cliente IMAP (SSL) + SMTP (STARTTLS) y parseo MIME
 │       ├── db.rs                # Capa de persistencia SQLite y caché offline
 │       └── crypto.rs            # Cifrado AES-256-GCM (keyring en escritorio / clave en Android)
@@ -138,7 +141,7 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
     │   ├── main.dart
     │   ├── i18n/                # Traducciones ES / EU / EN
     │   ├── models/              # Modelos de datos Dart
-    │   ├── screens/             # Pantallas (Asignaturas, MiSitio, Anuncios, Tareas, Correo, Ajustes)
+    │   ├── screens/             # Horario (inicio), Asignaturas, MiSitio, Anuncios, Tareas, Correo interno, Correo, Ajustes
     │   ├── services/            # Puente FFI, notificaciones, Workmanager y actualizador APK
     │   └── state/               # Gestión de estado
     └── android/                 # Proyecto Gradle Android
@@ -160,6 +163,8 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
 * **Tareas y entregas (`assignments.rs`):**
   * Endpoints: `/direct/assignment/my.json` (global) y `/direct/assignment/site/{siteId}.json` (por asignatura).
   * Filtrado por estado (**Todas, Abiertas, Entregadas, Cerradas**), acceso directo al formulario de entrega vía `entityURL` en WebView autenticado (`JSESSIONID`) y disparo de recordatorios automáticos cuando restan **< 24 horas** para el cierre de una tarea sin entregar (`due_soon_notified`).
+* **Correo interno (`internal_mail.rs`):**
+  * Integra la mensajería interna de Sakai (`msgcntr`) por asignatura, cacheando carpetas (`internal_mail_folders`) y mensajes (`internal_mail_messages`) con control de lectura local (`local_read`), resolución de imágenes embebidas de MiAulario y descarga de adjuntos.
 * **Citas / Sign-up (`sites.rs`):**
   * Endpoint: `/direct/site/{siteId}/pages.json`.
   * Detecta la herramienta `sakai.signup` para habilitar el acceso autenticado a la página de citas en las asignaturas que dispongan de ella.
@@ -181,6 +186,23 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
 * **Parseo y seguridad de lectura:** decodificación MIME completa con `mail-parser`, renderizado HTML aislado sin ejecución de scripts, resolución de imágenes embebidas (`cid:`) y descarga de adjuntos.
 * **Funcionalidades de cliente:** gestión de carpetas del sistema (Bandeja de entrada, Enviados, Borradores, Spam, Papelera) y carpetas personalizadas (crear, renombrar, borrar), búsqueda, filtro de no leídos, selección múltiple, redacción con adjuntos, firma automática configurable, responder, responder a todos, reenviar, destacar (`\Flagged`) y eliminar.
 
+### 4. Horario de clases — SIGMA (`schedule.rs`)
+SIGMA no dispone de API pública documentada y exige pasar por el SSO federado de la UPNA y el Portal de Servicios (Liferay). `core/src/schedule.rs` implementa el flujo completo de forma nativa en Rust sin WebView ni navegador embebido:
+
+1. **Autenticación SAML2 (HTTP-POST Binding):**
+   * Inicia el flujo en `portal.unavarra.es/c/portal/login` contra el IdP `https://sso.unavarra.es/SAML2/`, extrayendo `SAMLRequest` y `RelayState`.
+   * Envía las credenciales UPNA al formulario adAS (`sso.unavarra.es/SAML2/SSOService.php`: `adAS_username`, `adAS_password`, `adAS_request_id`) y reenvía el `SAMLResponse` al Assertion Consumer Service (`portal.unavarra.es/c/portal/saml/acs`).
+2. **Traspaso de sesión Portal → SIGMA (`cosmos` → `pds`):**
+   * Desde `portal.unavarra.es/group/estudiantes/servicios-sigma` extrae el enlace de un solo uso del portlet *PasoCampus* para **Tus Horarios** (`academicos.unavarra.es/cosmos/Controlador/?...&aplDestino=PUBLI...&sso-cg=...`).
+   * Parsea la redirección JS de SIGMA (`tmp += "/pds/control/PubliHoraAlum?idusuario=...&token=..."`) usando una **cookie jar consciente de ruta (`Path`)** para aislar correctamente los `JSESSIONID` independientes de `/cosmos` y `/pds`, respetando la limpieza `Delete_JSESSIONID()`.
+3. **Inicialización del calendario y consulta JSON por semana:**
+   * Parsea el formulario `#formu_Edi` (`planDocente`, `grupo`, todas las opciones de `#asignaturas` y el parámetro dinámico `rnd`) y ejecuta `POST /pds/control/PubliHoraAlumCalendario?rnd=...` con `trimestre=-2/-2` para inicializar la sesión de calendario en el servidor.
+   * Recupera cada semana mediante `GET /pds/control/[Ajax]selecionarRangoHorarios?rnd=...&start=<unix>&end=<unix>` en ventanas de 5 días lectivos (`Lunes 00:00 UTC → Sábado 00:00 UTC`), reutilizando la sesión cacheada (TTL de 20 minutos) y reautenticando automáticamente si expira.
+   * Decodifica respuestas en ISO-8859-1 (con fallback automático a UTF-8) y entidades HTML (`&Aacute;`, `&Iacute;`, `&middot;`, etc.), descartando el objeto final de metadatos (`mostrarMensaje`).
+4. **Presentación, navegación y ocultación selectiva:**
+   * **Vistas Diaria y Semanal** (mostrando únicamente `title` y `aula`), con cálculo de columnas para clases solapadas en la misma franja horaria, salto automático de fines de semana (viernes ↔ lunes) en modo Día y **desplegable de calendario mensual** para saltar directamente a cualquier semana o día.
+   * **Reglas de ocultación persistentes:** al pulsar cualquier clase se puede crear una regla `single` (oculta solo esa ocurrencia por `event_key`) o `recurring` (oculta todas las sesiones que coincidan en `cod_asignatura`, día de la semana y franja `start_time`–`end_time`), gestionables y restaurables desde el panel de clases ocultas.
+
 ---
 
 ## Persistencia local y caché (SQLite)
@@ -189,7 +211,7 @@ Toda la configuración, metadatos y caché offline se almacenan en una base de d
 
 | Tabla | Propósito |
 | :--- | :--- |
-| `user_config` | Fila única (`id = 1`) con credenciales cifradas, año académico, idioma (`ui_language`), tema, preferencias de arranque/bandeja, banderas granulares de notificaciones (`notif_downloads`, `notif_mail`, `notif_announcements`, `notif_assignments`, `notif_due_soon`), carpeta de descargas y firma de correo. |
+| `user_config` | Fila única (`id = 1`) con credenciales cifradas, año académico, idioma (`ui_language`), tema, vista inicial (`default_view`), preferencias de arranque/bandeja, banderas granulares de notificaciones (`notif_downloads`, `notif_mail`, `notif_announcements`, `notif_assignments`, `notif_due_soon`, `notif_internal_mail`), carpeta de descargas y firma de correo. |
 | `languages` | Catálogo de códigos de idioma de asignaturas. |
 | `subjects` | Asignaturas sincronizadas desde Sakai (`site_id`, `code`, `name`, `degree`, `year_level`, `sort_order`, `is_hidden`, `is_enrolled`). |
 | `mail_accounts` | Parámetros de conexión IMAP/SMTP y credenciales cifradas. |
@@ -197,6 +219,10 @@ Toda la configuración, metadatos y caché offline se almacenan en una base de d
 | `mail_messages` | Caché local de cabeceras, cuerpo (`body_text` / `body_html`), estado (`is_seen`, `is_flagged`) y metadatos de adjuntos (`attachments_json`), indexado por `(folder, date_ts DESC, uid DESC)`. |
 | `announcements` | Caché de anuncios de MiAulario con estado de lectura (`is_read`) y adjuntos, indexado por fecha y por `site_id`. |
 | `assignments` | Caché de tareas con fechas (`open_time_ms`, `due_time_ms`, `close_time_ms`), estado de entrega, calificación, `web_url` y banderas de notificación (`is_seen`, `due_soon_notified`). |
+| `internal_mail_folders` | Carpetas de Correo interno de MiAulario (`msgcntr`) cacheadas por asignatura (`site_id`, `type_uuid`, `topic_id`, contadores). |
+| `internal_mail_messages` | Mensajes de Correo interno cacheados por asignatura y carpeta con cuerpo HTML, adjuntos y estado de lectura (`is_read`, `local_read`). |
+| `schedule_events` | Caché semanal del horario de SIGMA (`event_key`, `week_start`, `date`, `day_of_week`, `start_time`, `end_time`, `title`, `aula`, `cod_asignatura`, `is_holiday`), indexado por `(week_start, date, start_time)`. |
+| `schedule_hidden_rules` | Reglas de clases ocultas por el usuario: puntuales (`rule_type = 'single'`, por `event_key`) o recurrentes (`rule_type = 'recurring'`, por asignatura + día de la semana + franja horaria). |
 
 Todos los cambios de preferencias se persisten de forma inmediata (guardado automático).
 
@@ -226,7 +252,7 @@ Todos los cambios de preferencias se persisten de forma inmediata (guardado auto
 * **Auto-actualizador APK:** comprueba nuevas releases en GitHub al abrir o reanudar la app y lanza la instalación del APK descargado (`open_filex`).
 
 ### Internacionalización (i18n)
-* Traducción completa en **Castellano (`es`), Euskera (`eu`) e Inglés (`en`)** para interfaz, menús contextuales, correo, anuncios, tareas, citas, ajustes, bandeja del sistema y notificaciones, con selector en la pantalla de login y cambio en caliente desde Ajustes.
+* Traducción completa en **Castellano (`es`), Euskera (`eu`) e Inglés (`en`)** para interfaz, menús contextuales, horario, correo, correo interno, anuncios, tareas, citas, ajustes, bandeja del sistema y notificaciones, con selector en la pantalla de login y cambio en caliente desde Ajustes.
 
 ---
 
@@ -256,9 +282,10 @@ Todos los cambios de preferencias se persisten de forma inmediata (guardado auto
 ### Tests y compilación
 
 ```bash
-# 1. Ejecutar tests del motor compartido y del cliente de escritorio
+# 1. Ejecutar tests del motor compartido, escritorio y puente móvil
 cd core && cargo test
 cd ../src-tauri && cargo test
+cd ../mobile/rust && cargo test
 
 # 2. Compilar aplicación de escritorio en modo release
 cd src-tauri && cargo build --release
@@ -275,7 +302,7 @@ flutter build apk --release
 
 ## CI/CD y Releases automáticas
 
-El workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) se dispara automáticamente al publicar un tag con formato `v*` (por ejemplo `v4.2.2`), compila en paralelo los artefactos para **Windows (NSIS `.exe`)**, **macOS (Universal `.dmg`)**, **Linux (`.deb`, `.rpm`, `.AppImage`)** y **Android (`.apk`)**, y genera un borrador de Release en GitHub.
+El workflow [`.github/workflows/release.yml`](.github/workflows/release.yml) se dispara automáticamente al publicar un tag con formato `v*` (por ejemplo `v5.0.0`), compila en paralelo los artefactos para **Windows (NSIS `.exe`)**, **macOS (Universal `.dmg`)**, **Linux (`.deb`, `.rpm`, `.AppImage`)** y **Android (`.apk`)**, y genera un borrador de Release en GitHub.
 
 Para firmar el APK de Android con un keystore permanente en GitHub Actions, define los siguientes *Repository Secrets*:
 * `ANDROID_KEYSTORE_BASE64`
@@ -292,7 +319,7 @@ Para firmar el APK de Android con un keystore permanente en GitHub Actions, defi
 
 * **Sin vinculación institucional:** este proyecto no está afiliado, patrocinado, respaldado ni mantenido por la **Universidad Pública de Navarra (UPNA)**.
 * **Soporte y mantenimiento:** el desarrollo, mantenimiento, actualizaciones y soporte técnico dependen exclusivamente de su comunidad y autores en este repositorio, **en ningún caso de la UPNA** ni de sus servicios informáticos.
-* **Uso de marcas:** cualquier mención a *UPNA*, *MiAulario*, *MiSitio* o nombres de titulaciones y asignaturas tiene carácter meramente descriptivo e informativo para facilitar el acceso a los recursos académicos por parte del alumnado.
+* **Uso de marcas:** cualquier mención a *UPNA*, *MiAulario*, *MiSitio*, *SIGMA* o nombres de titulaciones y asignaturas tiene carácter meramente descriptivo e informativo para facilitar el acceso a los recursos académicos por parte del alumnado.
 
 ### Licencia
 Este proyecto se distribuye bajo la licencia **GNU General Public License v3.0 (GPLv3)**. Consulta el archivo [`LICENSE`](LICENSE) para más detalles.
