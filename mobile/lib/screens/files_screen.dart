@@ -155,12 +155,11 @@ class _FilesScreenState extends State<FilesScreen> {
                     separatorBuilder: (_, __) => const Divider(height: 1),
                     itemBuilder: (ctx, i) {
                       final s = subjects[i];
-                      final langLabel = i18n.translateCatalogLang(s.languageCode, s.languageName);
                       return ListTile(
                         leading: const CircleAvatar(child: Icon(Icons.folder)),
                         title: Text(s.name, maxLines: 2, overflow: TextOverflow.ellipsis),
                         subtitle: Text(
-                          '${s.code} · $langLabel',
+                          s.code,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),

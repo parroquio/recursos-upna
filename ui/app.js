@@ -224,11 +224,7 @@ function applyLanguage(lang, { syncBackend = false } = {}) {
     renderCatalogTable();
   }
   if (state.activeSubject) {
-    const langLabel = translateCatalogLang(
-      state.activeSubject.language_code,
-      state.activeSubject.language_name
-    );
-    $("active-subject-badge").textContent = `${state.activeSubject.degree} · ${t("files.yearOrdinal", { year: state.activeSubject.year_level })} · ${langLabel}`;
+    $("active-subject-badge").textContent = `${state.activeSubject.code}`;
     renderBreadcrumbs();
     renderFilesTable();
   }
@@ -1591,11 +1587,10 @@ function renderEnrolledSidebar() {
   for (const sub of items) {
     const el = document.createElement("div");
     el.className = "subject-item" + (state.activeSubject?.id === sub.id ? " active" : "");
-    const langLabel = translateCatalogLang(sub.language_code, sub.language_name);
     el.innerHTML = `
       <div class="subject-item-title" title="${escapeHtml(sub.name)}">${escapeHtml(sub.name)}</div>
       <div class="subject-item-meta">
-        <span>${escapeHtml(sub.code)} · ${escapeHtml(langLabel)}</span>
+        <span>${escapeHtml(sub.code)}</span>
       </div>
     `;
     el.addEventListener("click", () => selectSubject(sub));
@@ -1640,8 +1635,7 @@ async function selectSubject(sub, { recordHistory = true, initialRelPath = "" } 
   $("files-empty-state").classList.add("hidden");
   $("files-workspace").classList.remove("hidden");
   $("active-subject-name").textContent = sub.name;
-  const langLabel = translateCatalogLang(sub.language_code, sub.language_name);
-  $("active-subject-badge").textContent = `${sub.code} · ${langLabel}`;
+  $("active-subject-badge").textContent = `${sub.code}`;
   refreshActiveSubjectCitas(sub);
   refreshActiveSubjectInternalMail(sub);
 
