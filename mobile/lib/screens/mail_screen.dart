@@ -101,6 +101,8 @@ class MailScreen extends StatefulWidget {
 class MailScreenState extends State<MailScreen> {
   bool _initialized = false;
   bool _loading = false;
+  bool _showLoadingIndicator = false;
+  Timer? _loadingIndicatorTimer;
   int _lastMailRevision = 0;
   MailAccountInfo? _account;
   List<MailFolder> _folders = [];
@@ -120,6 +122,7 @@ class MailScreenState extends State<MailScreen> {
 
   @override
   void dispose() {
+    _loadingIndicatorTimer?.cancel();
     widget.appState.removeListener(_onAppStateChanged);
     super.dispose();
   }
@@ -290,7 +293,20 @@ class MailScreenState extends State<MailScreen> {
   }
 
   Future<void> _loadMessages(String folder, bool refresh) async {
-    if (refresh && mounted) setState(() => _loading = true);
+    if (refresh) {
+      _loadingIndicatorTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _loading = true;
+          _showLoadingIndicator = false;
+        });
+      }
+      _loadingIndicatorTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && _loading) {
+          setState(() => _showLoadingIndicator = true);
+        }
+      });
+    }
     try {
       final res = await RustBridge.invoke('mail_list_messages', {
         'folder': folder,
@@ -316,7 +332,13 @@ class MailScreenState extends State<MailScreen> {
         );
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (refresh) _loadingIndicatorTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _showLoadingIndicator = false;
+        });
+      }
     }
   }
 
@@ -705,7 +727,7 @@ class MailScreenState extends State<MailScreen> {
               ),
             ),
           ),
-          if (_loading) const LinearProgressIndicator(),
+          if (_showLoadingIndicator) const LinearProgressIndicator(),
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async {

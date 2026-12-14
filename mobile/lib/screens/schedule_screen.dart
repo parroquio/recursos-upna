@@ -43,7 +43,15 @@ class ScheduleScreenState extends State<ScheduleScreen> {
   List<HiddenScheduleRule> _hiddenRules = [];
   final Set<String> _syncedWeeks = {};
   bool _syncing = false;
+  bool _showSyncIndicator = false;
+  Timer? _syncIndicatorTimer;
   String? _error;
+
+  @override
+  void dispose() {
+    _syncIndicatorTimer?.cancel();
+    super.dispose();
+  }
 
   static DateTime _stripTime(DateTime d) => DateTime(d.year, d.month, d.day);
 
@@ -105,12 +113,19 @@ class ScheduleScreenState extends State<ScheduleScreen> {
     }
 
     if (forceSync || !_syncedWeeks.contains(targetWeek)) {
+      _syncIndicatorTimer?.cancel();
       if (mounted) {
         setState(() {
           _syncing = true;
+          _showSyncIndicator = false;
           _error = null;
         });
       }
+      _syncIndicatorTimer = Timer(const Duration(seconds: 2), () {
+        if (mounted && _syncing) {
+          setState(() => _showSyncIndicator = true);
+        }
+      });
       try {
         final raw = await RustBridge.invoke('sync_schedule_week', {'date': targetWeek});
         _syncedWeeks.add(targetWeek);
@@ -129,8 +144,12 @@ class ScheduleScreenState extends State<ScheduleScreen> {
           _error = e.toString().replaceFirst('Exception: ', '');
         });
       } finally {
+        _syncIndicatorTimer?.cancel();
         if (mounted) {
-          setState(() => _syncing = false);
+          setState(() {
+            _syncing = false;
+            _showSyncIndicator = false;
+          });
         }
       }
     }
@@ -683,7 +702,7 @@ class ScheduleScreenState extends State<ScheduleScreen> {
           IconButton(
             tooltip: i18n.t('schedule.refresh'),
             onPressed: _syncing ? null : () => _loadWeekForDate(_selectedDate, forceSync: true),
-            icon: _syncing
+            icon: _showSyncIndicator
                 ? const SizedBox(
                     width: 18,
                     height: 18,
@@ -791,7 +810,7 @@ class ScheduleScreenState extends State<ScheduleScreen> {
             ),
           ),
 
-          if (_syncing) const LinearProgressIndicator(minHeight: 2),
+          if (_showSyncIndicator) const LinearProgressIndicator(minHeight: 2),
 
           if (_error != null)
             Container(

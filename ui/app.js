@@ -1653,10 +1653,7 @@ async function loadDirectory(relPath, { recordHistory = true } = {}) {
   }
   renderBreadcrumbs();
 
-  const status = $("files-status");
-  status.className = "status-bar";
-  status.textContent = t("files.loadingFiles");
-  status.classList.remove("hidden");
+  setDelayedStatus("files-status", t("files.loadingFiles"));
 
   try {
     const items = await invoke("list_webdav_dir", {
@@ -1666,16 +1663,14 @@ async function loadDirectory(relPath, { recordHistory = true } = {}) {
     state.currentItems = items;
     state.selectedFiles.clear();
     state.lastSelectedFilePath = null;
-    status.classList.add("hidden");
+    setDelayedStatus("files-status", "");
     renderFilesTable();
   } catch (err) {
     state.currentItems = [];
     state.selectedFiles.clear();
     state.lastSelectedFilePath = null;
     renderFilesTable();
-    status.className = "status-bar error";
-    status.textContent = String(err);
-    status.classList.remove("hidden");
+    setDelayedStatus("files-status", String(err), { type: "error" });
   }
 }
 
@@ -2802,7 +2797,7 @@ function bindEvents() {
     state.mail.lastSelectedUid = null;
     state.mail.hasMore = false;
     state.mail.totalCount = 0;
-    state.mail.fullSyncing = false;
+    setMailFullSyncingState(false);
     state.mail.fullSyncDone = false;
     state.mail.renderLimit = state.mail.renderChunkSize;
     state.schedule.weekStart = "";
@@ -3495,26 +3490,21 @@ async function loadMisitioDirectory(relPath, { recordHistory = true } = {}) {
   }
   renderMisitioBreadcrumbs();
 
-  const status = $("misitio-status");
-  status.className = "status-bar";
-  status.textContent = t("files.loadingFiles");
-  status.classList.remove("hidden");
+  setDelayedStatus("misitio-status", t("files.loadingFiles"));
 
   try {
     const items = await invoke("misitio_list_dir", { relPath });
     state.misitio.items = items;
     state.misitio.selectedPaths.clear();
     state.misitio.lastSelectedPath = null;
-    status.classList.add("hidden");
+    setDelayedStatus("misitio-status", "");
     renderMisitioTable();
   } catch (err) {
     state.misitio.items = [];
     state.misitio.selectedPaths.clear();
     state.misitio.lastSelectedPath = null;
     renderMisitioTable();
-    status.className = "status-bar error";
-    status.textContent = String(err);
-    status.classList.remove("hidden");
+    setDelayedStatus("misitio-status", String(err), { type: "error" });
   }
 }
 
@@ -4157,15 +4147,87 @@ function updateMailRailBadge(unreadCount) {
   }
 }
 
-function setMailStatus(message, type = "info") {
-  const el = $("mail-status");
+const _delayedStatusTimers = new Map();
+
+function setDelayedStatus(elId, message, { type = "info", delayMs = 2000, baseClass = "status-bar" } = {}) {
+  const el = $(elId);
+  if (!el) return;
+
+  const existing = _delayedStatusTimers.get(elId);
+
   if (!message) {
+    if (existing) {
+      clearTimeout(existing.timer);
+      _delayedStatusTimers.delete(elId);
+    }
     el.classList.add("hidden");
+    el.classList.remove("error");
+    el.textContent = "";
     return;
   }
-  el.className = `status-bar${type === "error" ? " error" : ""}`;
-  el.textContent = message;
-  el.classList.remove("hidden");
+
+  if (type === "error" || delayMs <= 0) {
+    if (existing) {
+      clearTimeout(existing.timer);
+      _delayedStatusTimers.delete(elId);
+    }
+    el.className = `${baseClass}${type === "error" ? " error" : ""}`;
+    el.textContent = message;
+    el.classList.remove("hidden");
+    return;
+  }
+
+  // If already visible as an info status, update message immediately without resetting delay
+  if (!el.classList.contains("hidden") && !el.classList.contains("error")) {
+    el.textContent = message;
+    return;
+  }
+
+  // If a timer is already pending, update the queued message while keeping the original start time
+  if (existing) {
+    existing.message = message;
+    return;
+  }
+
+  const entry = { message, timer: null };
+  entry.timer = setTimeout(() => {
+    _delayedStatusTimers.delete(elId);
+    const target = $(elId);
+    if (!target) return;
+    target.className = baseClass;
+    target.textContent = entry.message;
+    target.classList.remove("hidden");
+  }, delayMs);
+  _delayedStatusTimers.set(elId, entry);
+}
+
+let _mailFullSyncFooterTimer = null;
+function setMailFullSyncingState(active) {
+  const isActive = Boolean(active);
+  const wasActive = Boolean(state.mail.fullSyncing);
+  state.mail.fullSyncing = isActive;
+
+  if (isActive) {
+    if (!wasActive && !state.mail.fullSyncFooterVisible && !_mailFullSyncFooterTimer) {
+      _mailFullSyncFooterTimer = setTimeout(() => {
+        _mailFullSyncFooterTimer = null;
+        if (state.mail.fullSyncing) {
+          state.mail.fullSyncFooterVisible = true;
+          renderMailLoadMoreFooter();
+        }
+      }, 2000);
+    }
+  } else {
+    if (_mailFullSyncFooterTimer) {
+      clearTimeout(_mailFullSyncFooterTimer);
+      _mailFullSyncFooterTimer = null;
+    }
+    state.mail.fullSyncFooterVisible = false;
+  }
+}
+
+function setMailStatus(message, type = "info") {
+  setDelayedStatus("mail-status", message, { type, delayMs: 2000, baseClass: "status-bar" });
 }
 
 function startMailBackgroundPolling() {
@@ -5357,7 +5419,7 @@ function initMailSyncListener() {
   window.__TAURI__.event
     .listen("mail-sync-progress", async (event) => {
       const p = event.payload || {};
-      state.mail.fullSyncing = Boolean(p.active);
+      setMailFullSyncingState(Boolean(p.active));
 
       if (p.active) {
         const folderLabel = p.folder || t("rail.mail").toLowerCase();
@@ -5395,7 +5457,7 @@ function initMailSyncListener() {
 
 function startInitialMailFullSync() {
   if (state.mail.fullSyncing) return;
-  state.mail.fullSyncing = true;
+  setMailFullSyncingState(true);
   invoke("mail_sync_all")
     .then(() => {
       state.mail.fullSyncDone = true;
@@ -5404,7 +5466,7 @@ function startInitialMailFullSync() {
       // Silent in background if offline or IMAP temporarily unavailable
     })
     .finally(() => {
-      state.mail.fullSyncing = false;
+      setMailFullSyncingState(false);
     });
 }
 
@@ -5814,7 +5876,7 @@ function renderMailLoadMoreFooter(visibleTotal = null, renderedCount = null) {
   const footer = document.createElement("div");
   footer.className = "mail-load-more-footer";
 
-  if (state.mail.fullSyncing) {
+  if (state.mail.fullSyncing && state.mail.fullSyncFooterVisible) {
     footer.innerHTML = `<span class="mail-load-more-info">${escapeHtml(t("mail.syncAllFooter", { count: totalShown }))}</span>`;
   } else if (currentlyRendered < totalShown) {
     footer.innerHTML = `<span class="mail-load-more-info">${escapeHtml(t("mail.showingPartialFooter", { shown: currentlyRendered, total: totalShown }))}</span>`;
@@ -6946,17 +7008,11 @@ function scheduleFormatHumanDate(iso) {
 }
 
 function setScheduleStatus(message, isError = false) {
-  const el = $("schedule-status-banner");
-  if (!el) return;
-  if (!message) {
-    el.classList.add("hidden");
-    el.classList.remove("error");
-    el.textContent = "";
-    return;
-  }
-  el.textContent = message;
-  el.classList.toggle("error", !!isError);
-  el.classList.remove("hidden");
+  setDelayedStatus("schedule-status-banner", message, {
+    type: isError ? "error" : "info",
+    delayMs: 2000,
+    baseClass: "schedule-status-banner",
+  });
 }
 
 function updateScheduleHiddenButton() {
