@@ -187,7 +187,7 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
 * **Funcionalidades de cliente:** gestión de carpetas del sistema (Bandeja de entrada, Enviados, Borradores, Spam, Papelera) y carpetas personalizadas (crear, renombrar, borrar), búsqueda, filtro de no leídos, selección múltiple, redacción con adjuntos, firma automática configurable, responder, responder a todos, reenviar, destacar (`\Flagged`) y eliminar.
 
 ### 4. Horario de clases — SIGMA (`schedule.rs`)
-SIGMA no dispone de API pública documentada y exige pasar por el SSO federado de la UPNA y el Portal de Servicios (Liferay). `core/src/schedule.rs` implementa el flujo completo de forma nativa en Rust sin WebView ni navegador embebido:
+SIGMA no dispone de API pública documentada y exige pasar por el SSO federado de la UPNA y el Portal de Servicios (Liferay). Mediante ingeniería inversa de sus flujos HTTP/SAML2, `core/src/schedule.rs` implementa el proceso completo de forma nativa en Rust sin WebView ni navegador embebido:
 
 1. **Autenticación SAML2 (HTTP-POST Binding):**
    * Inicia el flujo en `portal.unavarra.es/c/portal/login` contra el IdP `https://sso.unavarra.es/SAML2/`, extrayendo `SAMLRequest` y `RelayState`.
