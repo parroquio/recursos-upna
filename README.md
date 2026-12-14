@@ -190,7 +190,7 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
 SIGMA no dispone de API pública documentada. Mediante ingeniería inversa de sus flujos HTTP, `core/src/schedule.rs` implementa el proceso completo de forma nativa en Rust sin WebView ni navegador embebido:
 
 1. **Autenticación directa en `academicos.unavarra.es` (con respaldo SAML2):**
-   * **Flujo principal (un único host):** accede directamente al formulario de identificación de SIGMA (`/cosmos/Controlador/?apl=Uninavs&idNav=inicio&...`), parsea la URL dinámica ofuscada del `<form name="formu">` y envía las credenciales UPNA (`idUsuario` y `password`) en una única sesión sobre `academicos.unavarra.es`. Esto evita la validación cruzada de IP entre `portal.unavarra.es` y `academicos.unavarra.es` (`sso-cg`), que fallaba en IPv4 bajo CGNAT, por lo que fallaba en redes móviles.
+   * **Flujo principal (un único host):** accede directamente al formulario de identificación de SIGMA (`/cosmos/Controlador/?apl=Uninavs&idNav=inicio&...`), parsea la URL dinámica ofuscada del `<form name="formu">` y envía las credenciales UPNA (`idUsuario` y `password`) en una única sesión sobre `academicos.unavarra.es`. Esto evita la validación cruzada de IP entre `portal.unavarra.es` y `academicos.unavarra.es` (`sso-cg`), que fallaba en direcciones IPv4 bajo CG-NAT, por lo que fallaba en redes móviles.
    * **Respaldo SAML2:** si el formulario directo no estuviera disponible, dispone de un fallback automático vía `portal.unavarra.es` → `sso.unavarra.es` (HTTP-POST Binding) → `servicios-sigma`.
 2. **Traspaso de sesión NAUS → `pds` (`cosmos` → `pds`):**
    * Desde la pantalla de aplicaciones de NAUS localiza el acceso **Publicación horaria** (`javascript:lanzarUrlNaus('?@...')`).
