@@ -187,13 +187,13 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
 * **Funcionalidades de cliente:** gestión de carpetas del sistema (Bandeja de entrada, Enviados, Borradores, Spam, Papelera) y carpetas personalizadas (crear, renombrar, borrar), búsqueda, filtro de no leídos, selección múltiple, redacción con adjuntos, firma automática configurable, responder, responder a todos, reenviar, destacar (`\Flagged`) y eliminar.
 
 ### 4. Horario de clases — SIGMA (`schedule.rs`)
-SIGMA no dispone de API pública documentada y exige pasar por el SSO federado de la UPNA y el Portal de Servicios (Liferay). Mediante ingeniería inversa de sus flujos HTTP/SAML2, `core/src/schedule.rs` implementa el proceso completo de forma nativa en Rust sin WebView ni navegador embebido:
+SIGMA no dispone de API pública documentada. Mediante ingeniería inversa de sus flujos HTTP, `core/src/schedule.rs` implementa el proceso completo de forma nativa en Rust sin WebView ni navegador embebido:
 
-1. **Autenticación SAML2 (HTTP-POST Binding):**
-   * Inicia el flujo en `portal.unavarra.es/c/portal/login` contra el IdP `https://sso.unavarra.es/SAML2/`, extrayendo `SAMLRequest` y `RelayState`.
-   * Envía las credenciales UPNA al formulario adAS (`sso.unavarra.es/SAML2/SSOService.php`: `adAS_username`, `adAS_password`, `adAS_request_id`) y reenvía el `SAMLResponse` al Assertion Consumer Service (`portal.unavarra.es/c/portal/saml/acs`).
-2. **Traspaso de sesión Portal → SIGMA (`cosmos` → `pds`):**
-   * Desde `portal.unavarra.es/group/estudiantes/servicios-sigma` extrae el enlace de un solo uso del portlet *PasoCampus* para **Tus Horarios** (`academicos.unavarra.es/cosmos/Controlador/?...&aplDestino=PUBLI...&sso-cg=...`).
+1. **Autenticación directa en `academicos.unavarra.es` (con respaldo SAML2):**
+   * **Flujo principal (un único host):** accede directamente al formulario de identificación de SIGMA (`/cosmos/Controlador/?apl=Uninavs&idNav=inicio&...`), parsea la URL dinámica ofuscada del `<form name="formu">` y envía las credenciales UPNA (`idUsuario` y `password`) en una única sesión sobre `academicos.unavarra.es`. Esto evita la validación cruzada de IP entre `portal.unavarra.es` y `academicos.unavarra.es` (`sso-cg`), que fallaba en redes móviles 5G con CGNAT.
+   * **Respaldo SAML2:** si el formulario directo no estuviera disponible, dispone de un fallback automático vía `portal.unavarra.es` → `sso.unavarra.es` (HTTP-POST Binding) → `servicios-sigma`.
+2. **Traspaso de sesión NAUS → `pds` (`cosmos` → `pds`):**
+   * Desde la pantalla de aplicaciones de NAUS localiza el acceso **Publicación horaria** (`javascript:lanzarUrlNaus('?@...')`).
    * Parsea la redirección JS de SIGMA (`tmp += "/pds/control/PubliHoraAlum?idusuario=...&token=..."`) usando una **cookie jar consciente de ruta (`Path`)** para aislar correctamente los `JSESSIONID` independientes de `/cosmos` y `/pds`, respetando la limpieza `Delete_JSESSIONID()`.
 3. **Inicialización del calendario y consulta JSON por semana:**
    * Parsea el formulario `#formu_Edi` (`planDocente`, `grupo`, todas las opciones de `#asignaturas` y el parámetro dinámico `rnd`) y ejecuta `POST /pds/control/PubliHoraAlumCalendario?rnd=...` con `trimestre=-2/-2` para inicializar la sesión de calendario en el servidor.

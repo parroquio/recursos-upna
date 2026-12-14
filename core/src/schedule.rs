@@ -498,7 +498,10 @@ fn html_preview_snippet(html: &str, max_chars: usize) -> String {
             }
         }
     }
-    out.trim().to_string()
+    decode_html_entities(out.trim())
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Parses SIGMA's `cosmos -> pds` JS bridge (`tmp += "/pds/control/..." + ...; <BODY onLoad="window.location=tmp;">`).
@@ -640,6 +643,61 @@ fn extract_client_redirect(html: &str) -> Option<String> {
     None
 }
 
+/// Extracts the "Publicación horaria" tile URL (`javascript:lanzarUrlNaus('?@...')`)
+/// from the NAUS home page on `academicos.unavarra.es/cosmos/Controlador/`.
+fn extract_sigma_publi_naus_url(naus_html: &str) -> Option<String> {
+    let lower = naus_html.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(rel) = lower[pos..].find("<a") {
+        let start = pos + rel;
+        let next_ch = lower.as_bytes().get(start + 2).copied().unwrap_or(b' ');
+        if next_ch.is_ascii_alphanumeric() {
+            pos = start + 2;
+            continue;
+        }
+        let Some(open_end_rel) = naus_html[start..].find('>') else {
+            break;
+        };
+        let open_tag = &naus_html[start..=start + open_end_rel];
+        let close_pos = lower[start + open_end_rel..]
+            .find("</a>")
+            .map(|p| start + open_end_rel + p)
+            .unwrap_or(naus_html.len());
+        let inner = &naus_html[start + open_end_rel + 1..close_pos];
+        let decoded_inner = decode_html_entities(inner).to_ascii_lowercase();
+
+        if decoded_inner.contains("publicación horaria")
+            || decoded_inner.contains("publicacion horaria")
+        {
+            if let Some(href) = extract_attr(open_tag, "href") {
+                let href_trimmed = href.trim();
+                let href_lower = href_trimmed.to_ascii_lowercase();
+                if let Some(idx) = href_lower.find("lanzarurlnaus(") {
+                    let after = href_trimmed[idx + "lanzarurlnaus(".len()..].trim_start();
+                    if let Some(q) = after.chars().next() {
+                        if q == '\'' || q == '"' {
+                            let rest = &after[1..];
+                            if let Some(end_q) = rest.find(q) {
+                                let extracted = decode_html_entities(&rest[..end_q]);
+                                if !extracted.is_empty() {
+                                    return Some(extracted);
+                                }
+                            }
+                        }
+                    }
+                } else if !href_trimmed.is_empty()
+                    && !href_lower.starts_with("javascript:")
+                    && !href_trimmed.starts_with('#')
+                {
+                    return Some(href_trimmed.to_string());
+                }
+            }
+        }
+        pos = close_pos + 1;
+    }
+    None
+}
+
 /// Extracts the "Tus Horarios" (`aplDestino=PUBLI`) URL from `portal.unavarra.es/group/estudiantes/servicios-sigma`.
 fn extract_sigma_publi_url(portal_html: &str) -> Option<String> {
     let mut search_from = 0;
@@ -658,24 +716,103 @@ fn extract_sigma_publi_url(portal_html: &str) -> Option<String> {
     None
 }
 
-/// Authenticates against UPNA SAML2 -> Portal -> SIGMA and initializes the
-/// `PubliHoraAlumCalendario` session for all enrolled subjects.
-async fn login_sigma_and_init_calendar(
-    username: &str,
+const SIGMA_DIRECT_LOGIN_URL: &str = "https://academicos.unavarra.es/cosmos/Controlador/?apl=Uninavs&idNav=inicio&NuevaSesionUsuario=true&NombreUsuarioAlumno=ALUMNO&idioma=es&pais=ES&gu=A";
+
+/// Direct SIGMA login on `academicos.unavarra.es` (single-host, avoids `portal.unavarra.es`
+/// `sso-cg` IP validation that fails on 5G CGNAT mobile data).
+async fn acquire_sigma_publi_page_direct(
+    client: &Client,
+    jar: &mut HostCookieJar,
+    clean_user: &str,
     password: &str,
-) -> Result<(HostCookieJar, String), String> {
-    let clean_user = normalize_username(username);
-    if clean_user.is_empty() || password.is_empty() {
-        return Err("Faltan credenciales UPNA para acceder al horario.".to_string());
+) -> Result<(Url, String, Vec<String>), String> {
+    // 1. Load SIGMA direct login page
+    let (u1, _st1, b1) = send_following_redirects(
+        client,
+        jar,
+        Method::GET,
+        SIGMA_DIRECT_LOGIN_URL,
+        None,
+        &[],
+    )
+    .await?;
+    let h1 = decode_bytes_latin1_fallback(&b1);
+
+    let (form_action_raw, form_block) = extract_form_block(&h1, "idUsuario")
+        .ok_or_else(|| "No se encontró el formulario de login directo en SIGMA.".to_string())?;
+    let form_inputs = extract_inputs_map(form_block);
+    let post_url = if form_action_raw.is_empty() {
+        u1.to_string()
+    } else {
+        u1.join(&form_action_raw)
+            .map(|u| u.to_string())
+            .unwrap_or(form_action_raw)
+    };
+
+    let mut login_form: Vec<(String, String)> = Vec::new();
+    for (k, v) in &form_inputs {
+        if k == "idUsuario" || k == "password" {
+            continue;
+        }
+        login_form.push((k.clone(), v.clone()));
     }
+    login_form.push(("idUsuario".to_string(), clean_user.to_string()));
+    login_form.push(("password".to_string(), password.to_string()));
 
-    let client = build_no_redirect_client()?;
-    let mut jar = HostCookieJar::default();
+    // 2. Submit credentials directly to academicos.unavarra.es
+    let (u2, _st2, b2) = send_following_redirects(
+        client,
+        jar,
+        Method::POST,
+        &post_url,
+        Some(&login_form),
+        &[("Referer", u1.as_str())],
+    )
+    .await?;
+    let h2 = decode_bytes_latin1_fallback(&b2);
 
+    // 3. Locate the "Publicación horaria" tile on the NAUS home page
+    let Some(publi_rel) = extract_sigma_publi_naus_url(&h2) else {
+        if h2.contains("name=\"password\"") || h2.contains("name='password'") {
+            return Err("Usuario o contraseña incorrectos en SIGMA.".to_string());
+        }
+        let snippet = html_preview_snippet(&h2, 140);
+        return Err(format!(
+            "No se encontró el acceso a Publicación horaria en SIGMA ({snippet})."
+        ));
+    };
+
+    let publi_url = u2
+        .join(&publi_rel)
+        .map(|u| u.to_string())
+        .unwrap_or(publi_rel);
+
+    // 4. Open "Publicación horaria" (returns the cosmos -> pds JS handoff page)
+    let (u3, _st3, b3) = send_following_redirects(
+        client,
+        jar,
+        Method::GET,
+        &publi_url,
+        None,
+        &[("Referer", u2.as_str())],
+    )
+    .await?;
+    let h3 = decode_bytes_latin1_fallback(&b3);
+    let trace = vec![format!("direct={}", u3.path())];
+    Ok((u3, h3, trace))
+}
+
+/// Fallback SAML2 login via `portal.unavarra.es` -> `sso.unavarra.es` -> `servicios-sigma`.
+async fn acquire_sigma_publi_page_saml(
+    client: &Client,
+    jar: &mut HostCookieJar,
+    clean_user: &str,
+    password: &str,
+) -> Result<(Url, String, Vec<String>), String> {
     // 1. Start SAML2 login on portal.unavarra.es
     let saml_init_url = "https://portal.unavarra.es/c/portal/login?saveLastPath=false&redirect=%2Fgroup%2Festudiantes%2Fservicios-sigma&idpEntityId=https%3A%2F%2Fsso.unavarra.es%2FSAML2%2F";
     let (u1, _st1, b1) =
-        send_following_redirects(&client, &mut jar, Method::GET, saml_init_url, None, &[]).await?;
+        send_following_redirects(client, jar, Method::GET, saml_init_url, None, &[]).await?;
     let h1 = decode_bytes_latin1_fallback(&b1);
 
     let (sso_action_raw, form1_block) = extract_form_block(&h1, "SAMLRequest")
@@ -700,8 +837,8 @@ async fn login_sigma_and_init_calendar(
         ("SAMLRequest".to_string(), saml_request),
     ];
     let (u2, _st2, b2) = send_following_redirects(
-        &client,
-        &mut jar,
+        client,
+        jar,
         Method::POST,
         &sso_url,
         Some(&form_to_sso),
@@ -729,13 +866,13 @@ async fn login_sigma_and_init_calendar(
         }
         login_form.push((k.clone(), v.clone()));
     }
-    login_form.push(("adAS_username".to_string(), clean_user.clone()));
+    login_form.push(("adAS_username".to_string(), clean_user.to_string()));
     login_form.push(("adAS_password".to_string(), password.to_string()));
     login_form.push(("adAS_submit".to_string(), "Aceptar".to_string()));
 
     let (u3, _st3, b3) = send_following_redirects(
-        &client,
-        &mut jar,
+        client,
+        jar,
         Method::POST,
         &adas_url,
         Some(&login_form),
@@ -770,8 +907,8 @@ async fn login_sigma_and_init_calendar(
         ("RelayState".to_string(), acs_relay),
     ];
     let (_u4, _st4, b4) = send_following_redirects(
-        &client,
-        &mut jar,
+        client,
+        jar,
         Method::POST,
         &acs_url,
         Some(&acs_form),
@@ -785,8 +922,8 @@ async fn login_sigma_and_init_calendar(
         Some(url) => url,
         None => {
             let (_u5, _st5, b5) = send_following_redirects(
-                &client,
-                &mut jar,
+                client,
+                jar,
                 Method::GET,
                 "https://portal.unavarra.es/group/estudiantes/servicios-sigma",
                 None,
@@ -803,10 +940,39 @@ async fn login_sigma_and_init_calendar(
 
     // 5. Follow the one-time sso-cg link into academicos.unavarra.es
     let (u6, _st6, b6) =
-        send_following_redirects(&client, &mut jar, Method::GET, &publi_url, None, &[]).await?;
-    let mut sigma_html = decode_bytes_latin1_fallback(&b6);
-    let mut sigma_url = u6;
-    let mut trace: Vec<String> = vec![format!("u6={}", sigma_url.path())];
+        send_following_redirects(client, jar, Method::GET, &publi_url, None, &[]).await?;
+    let sigma_html = decode_bytes_latin1_fallback(&b6);
+    let trace = vec![format!("saml={}", u6.path())];
+    Ok((u6, sigma_html, trace))
+}
+
+/// Authenticates against SIGMA (direct login on `academicos.unavarra.es`, with SAML2 fallback)
+/// and initializes the `PubliHoraAlumCalendario` session for all enrolled subjects.
+async fn login_sigma_and_init_calendar(
+    username: &str,
+    password: &str,
+) -> Result<(HostCookieJar, String), String> {
+    let clean_user = normalize_username(username);
+    if clean_user.is_empty() || password.is_empty() {
+        return Err("Faltan credenciales UPNA para acceder al horario.".to_string());
+    }
+
+    let client = build_no_redirect_client()?;
+    let mut jar = HostCookieJar::default();
+
+    let (mut sigma_url, mut sigma_html, mut trace) =
+        match acquire_sigma_publi_page_direct(&client, &mut jar, &clean_user, password).await {
+            Ok(res) => res,
+            Err(direct_err) => {
+                if direct_err.contains("Usuario o contraseña incorrectos") {
+                    return Err(direct_err);
+                }
+                jar = HostCookieJar::default();
+                acquire_sigma_publi_page_saml(&client, &mut jar, &clean_user, password)
+                    .await
+                    .map_err(|_| direct_err)?
+            }
+        };
 
     // Follow any intermediate SIGMA bridge pages (auto-submit forms, JS/meta redirects, or PubliHoraAlum link)
     for _bridge_hop in 0..6 {
@@ -1369,5 +1535,34 @@ mod tests {
             extracted,
             "https://academicos.unavarra.es/pds/control/PubliHoraAlum?idusuario=00000000A&USESCargarNavegacion=true&idUsuario=00000000A&token=abcdef0123456789&protocol=https&hostname=academicos.unavarra.es&port="
         );
+    }
+
+    #[test]
+    fn test_extract_direct_login_form_and_naus_publi_tile() {
+        let login_html = r#"
+        <form method="post" action="/cosmos/Controlador/?@aaaa=@bbbb&@cccc=@dddd" class="form-horizontal" name="formu">
+            <input type="text" id="idUsuario" name="idUsuario" value="">
+            <input type="password" id="password" name="password" value="">
+        </form>
+        "#;
+        let (action, block) = extract_form_block(login_html, "idUsuario").expect("formu");
+        assert_eq!(action, "/cosmos/Controlador/?@aaaa=@bbbb&@cccc=@dddd");
+        let inputs = extract_inputs_map(block);
+        assert!(inputs.contains_key("idUsuario"));
+        assert!(inputs.contains_key("password"));
+
+        let naus_html = r#"
+        <div class="col-md-3">
+            <a class="shortcut-tiles tiles-info" href="javascript:lanzarUrlNaus('?@1111=@2222')">
+                <div class="tiles-footer">Expediente</div>
+            </a>
+            <a class="shortcut-tiles tiles-green" href="javascript:lanzarUrlNaus('?@3333=@4444&@5555=@6666')">
+                <div class="tiles-body"><i class="fa fa-calendar"></i></div>
+                <div class="tiles-footer">Publicaci&oacute;n horaria</div>
+            </a>
+        </div>
+        "#;
+        let publi_rel = extract_sigma_publi_naus_url(naus_html).expect("publi tile");
+        assert_eq!(publi_rel, "?@3333=@4444&@5555=@6666");
     }
 }
