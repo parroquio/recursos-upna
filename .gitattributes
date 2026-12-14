@@ -1,0 +1,9 @@
+# Exclude generated/boilerplate platform files from GitHub Linguist language stats
+mobile/android/** linguist-generated=true
+mobile/ios/** linguist-generated=true
+mobile/macos/** linguist-generated=true
+mobile/linux/** linguist-generated=true
+mobile/windows/** linguist-generated=true
+src-tauri/gen/** linguist-generated=true
+src-tauri/windows/** linguist-generated=true
+*.lock linguist-generated=true
