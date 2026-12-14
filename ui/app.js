@@ -892,6 +892,9 @@ async function initUpdaterUi() {
       await window.__TAURI__.event.listen("notification-action", (event) => {
         handleNotificationAction(event.payload).catch(() => {});
       });
+      await window.__TAURI__.event.listen("download-progress", (event) => {
+        handleDownloadProgressEvent(event.payload);
+      });
       await window.__TAURI__.event.listen("assignment-open-attachment", (event) => {
         const p = event.payload || {};
         if (p.url) {
@@ -1824,8 +1827,7 @@ async function downloadSelectedFiles() {
   const selected = state.currentItems.filter((it) => state.selectedFiles.has(it.rel_path));
   if (selected.length === 0) return;
   try {
-    showToast(t("files.bulkDownloading", { count: selected.length }));
-    const summary = await invoke("download_webdav_batch", {
+    await invoke("download_webdav_batch", {
       subjectId: state.activeSubject.id,
       items: selected.map((it) => ({
         rel_path: it.rel_path,
@@ -1833,7 +1835,6 @@ async function downloadSelectedFiles() {
         is_dir: it.is_dir,
       })),
     });
-    showToast(t("files.bulkDownloaded", { files: summary.files_downloaded }), "success");
   } catch (err) {
     if (!String(err).includes("cancelada")) {
       showToast(t("files.toastDownloadError", { err }), "error");
@@ -2146,14 +2147,12 @@ async function openExternalFile(item) {
 async function downloadFile(relPath, fileName, askLocation = true) {
   if (!state.activeSubject) return;
   try {
-    showToast(t("files.toastDownloadingFile", { name: fileName }));
-    const dest = await invoke("download_webdav_file", {
+    await invoke("download_webdav_file", {
       subjectId: state.activeSubject.id,
       relPath,
       fileName,
       askLocation,
     });
-    showToast(t("files.toastSavedTo", { dest }), "success");
   } catch (err) {
     if (!String(err).includes("cancelada")) {
       showToast(t("files.toastDownloadError", { err }), "error");
@@ -2164,16 +2163,11 @@ async function downloadFile(relPath, fileName, askLocation = true) {
 async function downloadFolder(relPath, folderName) {
   if (!state.activeSubject) return;
   try {
-    showToast(t("files.toastDownloadingFolder", { name: folderName || state.activeSubject.name }));
-    const summary = await invoke("download_webdav_folder", {
+    await invoke("download_webdav_folder", {
       subjectId: state.activeSubject.id,
       relPath,
       folderName,
     });
-    showToast(
-      t("files.toastFolderDownloaded", { count: summary.files_downloaded }),
-      "success"
-    );
   } catch (err) {
     if (!String(err).includes("cancelada")) {
       showToast(t("files.toastFolderDownloadError", { err }), "error");
@@ -3631,15 +3625,13 @@ async function downloadSelectedMisitio() {
   const selected = state.misitio.items.filter((it) => state.misitio.selectedPaths.has(it.rel_path));
   if (selected.length === 0) return;
   try {
-    showToast(t("files.bulkDownloading", { count: selected.length }));
-    const summary = await invoke("misitio_download_batch", {
+    await invoke("misitio_download_batch", {
       items: selected.map((it) => ({
         rel_path: it.rel_path,
         name: it.name,
         is_dir: it.is_dir,
       })),
     });
-    showToast(t("files.bulkDownloaded", { files: summary.files_downloaded }), "success");
   } catch (err) {
     if (!String(err).includes("cancelada")) {
       showToast(t("files.toastDownloadError", { err }), "error");
@@ -3920,9 +3912,7 @@ async function openMisitioPreview(item) {
 
 async function downloadMisitioFile(relPath, fileName, askLocation = true) {
   try {
-    showToast(t("files.toastDownloadingFile", { name: fileName }));
-    const dest = await invoke("misitio_download_file", { relPath, fileName, askLocation });
-    showToast(t("files.toastSavedTo", { dest }), "success");
+    await invoke("misitio_download_file", { relPath, fileName, askLocation });
   } catch (err) {
     if (!String(err).includes("cancelada")) {
       showToast(t("files.toastDownloadError", { err }), "error");
@@ -3932,9 +3922,7 @@ async function downloadMisitioFile(relPath, fileName, askLocation = true) {
 
 async function downloadMisitioFolder(relPath, folderName) {
   try {
-    showToast(t("files.toastDownloadingFolder", { name: folderName || "MiSitio" }));
-    const summary = await invoke("misitio_download_folder", { relPath, folderName });
-    showToast(t("files.toastFolderDownloaded", { count: summary.files_downloaded }), "success");
+    await invoke("misitio_download_folder", { relPath, folderName });
   } catch (err) {
     if (!String(err).includes("cancelada")) {
       showToast(t("files.toastFolderDownloadError", { err }), "error");
@@ -5193,13 +5181,11 @@ async function openSakaiAttachmentPreview(url, name = "") {
 
 async function downloadSakaiAttachment(url, fileName, askLocation = true) {
   try {
-    showToast(t("files.toastDownloadingFile", { name: fileName }));
-    const dest = await invoke("download_sakai_attachment", {
+    await invoke("download_sakai_attachment", {
       url,
       fileName: fileName || "adjunto",
       askLocation,
     });
-    showToast(t("files.toastSavedTo", { dest }), "success");
   } catch (err) {
     if (!String(err).includes("cancelada")) {
       showToast(t("files.toastDownloadError", { err }), "error");
@@ -6482,14 +6468,12 @@ function renderMailDetail(detail) {
       btn.innerHTML = `${svgIcon("paperclip", 13)}<span>${escapeHtml(att.filename)}</span><span class="muted">(${formatSize(att.size)})</span>`;
       btn.addEventListener("click", async () => {
         try {
-          showToast(t("mail.toastDownloadingAttachment", { name: att.filename }));
-          const savedPath = await invoke("mail_download_attachment", {
+          await invoke("mail_download_attachment", {
             folder: detail.folder,
             uid: detail.uid,
             attachmentIndex: att.index,
             saveAs: false,
           });
-          showToast(t("mail.toastAttachmentSaved", { path: savedPath }), "success");
         } catch (err) {
           showToast(String(err), "error");
         }
@@ -7613,6 +7597,197 @@ function bindScheduleEvents() {
   });
   $("btn-schedule-hide-single")?.addEventListener("click", () => applyHideScheduleClass("single"));
   $("btn-schedule-hide-recurring")?.addEventListener("click", () => applyHideScheduleClass("recurring"));
+}
+
+// ============================================================================
+// DOWNLOAD PROGRESS BAR (BOTTOM-RIGHT, EXPONENTIALLY DAMPED)
+// ============================================================================
+const activeDownloads = new Map();
+let downloadAnimRaf = null;
+let downloadAnimLastTs = 0;
+
+function formatDownloadBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let val = bytes;
+  let u = 0;
+  while (val >= 1024 && u < units.length - 1) {
+    val /= 1024;
+    u++;
+  }
+  return u === 0 ? `${Math.round(val)} B` : `${val.toFixed(val >= 10 ? 1 : 2)} ${units[u]}`;
+}
+
+function removeDownloadCard(id) {
+  const entry = activeDownloads.get(id);
+  if (!entry || entry.removing) return;
+  entry.removing = true;
+  entry.el.classList.add("leaving");
+  setTimeout(() => {
+    entry.el.remove();
+    activeDownloads.delete(id);
+  }, 240);
+}
+
+function handleDownloadProgressEvent(payload) {
+  if (!payload || !payload.id) return;
+  const container = $("download-progress-container");
+  if (!container) return;
+
+  const id = String(payload.id);
+  let entry = activeDownloads.get(id);
+
+  if (!entry) {
+    const el = document.createElement("div");
+    el.className = "download-card";
+    el.innerHTML = `
+      <div class="download-card-top">
+        <span class="download-card-name"></span>
+        <span class="download-card-pct"></span>
+      </div>
+      <div class="download-card-track">
+        <div class="download-card-fill indeterminate"></div>
+      </div>
+      <div class="download-card-meta"></div>
+    `;
+    container.appendChild(el);
+    requestAnimationFrame(() => el.classList.add("visible"));
+
+    entry = {
+      id,
+      el,
+      nameEl: el.querySelector(".download-card-name"),
+      pctEl: el.querySelector(".download-card-pct"),
+      fillEl: el.querySelector(".download-card-fill"),
+      metaEl: el.querySelector(".download-card-meta"),
+      displayPct: 0,
+      targetPct: 0,
+      indeterminate: true,
+      status: "starting",
+      doneAt: 0,
+      removing: false,
+    };
+    activeDownloads.set(id, entry);
+  }
+
+  const name = payload.name || "Descarga";
+  entry.nameEl.textContent = name;
+  entry.nameEl.title = name;
+  entry.status = payload.status || "downloading";
+
+  const doneBytes = Number(payload.downloaded_bytes || 0);
+  const totalBytes = payload.total_bytes != null ? Number(payload.total_bytes) : null;
+  const filesDone = payload.files_done != null ? Number(payload.files_done) : null;
+  const totalFiles = payload.total_files != null ? Number(payload.total_files) : null;
+
+  if (entry.status === "completed") {
+    entry.indeterminate = false;
+    entry.targetPct = 100;
+    entry.fillEl.classList.remove("indeterminate");
+    entry.el.classList.remove("error");
+    entry.el.classList.add("completed");
+    if (!entry.doneAt) {
+      entry.doneAt = performance.now();
+    }
+    const sizeTxt = doneBytes > 0 ? formatDownloadBytes(doneBytes) : "";
+    if (totalFiles != null && totalFiles > 1) {
+      entry.metaEl.textContent = `${totalFiles}/${totalFiles}${sizeTxt ? " · " + sizeTxt : ""}`;
+    } else {
+      entry.metaEl.textContent = sizeTxt;
+    }
+  } else if (entry.status === "error") {
+    entry.indeterminate = false;
+    entry.fillEl.classList.remove("indeterminate");
+    entry.el.classList.remove("completed");
+    entry.el.classList.add("error");
+    entry.pctEl.textContent = "!";
+    entry.metaEl.textContent = payload.error || "Error";
+    if (!entry.doneAt) {
+      entry.doneAt = performance.now();
+    }
+  } else {
+    // Compute deterministic target percentage from bytes or file count
+    let computedPct = null;
+    if (totalBytes != null && totalBytes > 0) {
+      computedPct = Math.max(0, Math.min(99.5, (doneBytes / totalBytes) * 100));
+    } else if (totalFiles != null && totalFiles > 0 && filesDone != null) {
+      computedPct = Math.max(0, Math.min(99.5, (filesDone / totalFiles) * 100));
+    }
+
+    if (computedPct !== null) {
+      entry.indeterminate = false;
+      entry.fillEl.classList.remove("indeterminate");
+      entry.targetPct = Math.max(entry.targetPct, computedPct);
+    } else {
+      entry.indeterminate = true;
+      entry.fillEl.classList.add("indeterminate");
+      entry.pctEl.textContent = "…";
+    }
+
+    const parts = [];
+    if (totalFiles != null && totalFiles > 1 && filesDone != null) {
+      parts.push(`${filesDone}/${totalFiles}`);
+    }
+    if (totalBytes != null && totalBytes > 0) {
+      parts.push(`${formatDownloadBytes(doneBytes)} / ${formatDownloadBytes(totalBytes)}`);
+    } else if (doneBytes > 0) {
+      parts.push(formatDownloadBytes(doneBytes));
+    }
+    entry.metaEl.textContent = parts.join(" · ");
+  }
+
+  ensureDownloadAnimLoop();
+}
+
+function ensureDownloadAnimLoop() {
+  if (downloadAnimRaf !== null) return;
+  downloadAnimLastTs = performance.now();
+  downloadAnimRaf = requestAnimationFrame(stepDownloadAnimations);
+}
+
+function stepDownloadAnimations(now) {
+  const dt = Math.min(0.05, Math.max(0.001, (now - downloadAnimLastTs) / 1000));
+  downloadAnimLastTs = now;
+
+  // Frame-rate independent exponential damping (smooth glide, zero overshoot)
+  const dampingK = 7.5;
+  const alpha = 1 - Math.exp(-dampingK * dt);
+
+  let anyActive = false;
+
+  for (const [id, entry] of activeDownloads.entries()) {
+    if (entry.removing) continue;
+    anyActive = true;
+
+    if (!entry.indeterminate) {
+      const diff = entry.targetPct - entry.displayPct;
+      if (Math.abs(diff) < 0.08) {
+        entry.displayPct = entry.targetPct;
+      } else {
+        entry.displayPct += diff * alpha;
+      }
+      const clamped = Math.max(0, Math.min(100, entry.displayPct));
+      entry.fillEl.style.transform = `scaleX(${(clamped / 100).toFixed(4)})`;
+
+      if (entry.status === "completed") {
+        entry.pctEl.textContent = clamped >= 99.5 ? "✓ 100%" : `${Math.round(clamped)}%`;
+      } else if (entry.status !== "error") {
+        entry.pctEl.textContent = `${Math.round(clamped)}%`;
+      }
+    }
+
+    if (entry.status === "completed" && entry.displayPct >= 99.5 && now - entry.doneAt >= 2200) {
+      removeDownloadCard(id);
+    } else if (entry.status === "error" && now - entry.doneAt >= 4000) {
+      removeDownloadCard(id);
+    }
+  }
+
+  if (anyActive) {
+    downloadAnimRaf = requestAnimationFrame(stepDownloadAnimations);
+  } else {
+    downloadAnimRaf = null;
+  }
 }
 
 window.addEventListener("DOMContentLoaded", init);

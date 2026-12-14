@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt;
 
 const BASE_DAV_URL: &str = "https://miaulario.unavarra.es/dav";
 
@@ -273,6 +274,72 @@ pub async fn download_file_bytes(
     download_file_bytes_for_root(username, password, &root_seg, rel_path).await
 }
 
+/// Streams a single file for any WebDAV root segment directly to `dest_path`,
+/// invoking `on_progress(downloaded_bytes, total_bytes)` as chunks arrive.
+pub async fn download_file_to_path_for_root_with_progress<F>(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    rel_path: &str,
+    dest_path: &Path,
+    mut on_progress: F,
+) -> Result<u64, String>
+where
+    F: FnMut(u64, Option<u64>) + Send,
+{
+    let client = build_client()?;
+    let url = build_webdav_url_for_root(root_seg, rel_path);
+
+    let mut resp = client
+        .get(&url)
+        .basic_auth(username, Some(password))
+        .send()
+        .await
+        .map_err(|e| format!("Error descargando archivo: {e}"))?;
+
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(format!("Error descargando archivo: HTTP {status}"));
+    }
+
+    let total = resp.content_length();
+    on_progress(0, total);
+
+    if let Some(parent) = dest_path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| format!("Error creando carpeta destino: {e}"))?;
+    }
+
+    let mut file = tokio::fs::File::create(dest_path)
+        .await
+        .map_err(|e| format!("Error creando archivo local: {e}"))?;
+
+    let mut downloaded: u64 = 0;
+    let mut last_emit = Instant::now();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Error leyendo bytes del archivo: {e}"))?
+    {
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("Error escribiendo archivo local: {e}"))?;
+        downloaded += chunk.len() as u64;
+        if last_emit.elapsed() >= Duration::from_millis(35) {
+            on_progress(downloaded, total);
+            last_emit = Instant::now();
+        }
+    }
+
+    file.flush()
+        .await
+        .map_err(|e| format!("Error guardando archivo local: {e}"))?;
+    on_progress(downloaded, total.or(Some(downloaded)));
+
+    Ok(downloaded)
+}
+
 /// Downloads a single file for any WebDAV root segment directly to `dest_path`.
 pub async fn download_file_to_path_for_root(
     username: &str,
@@ -281,19 +348,15 @@ pub async fn download_file_to_path_for_root(
     rel_path: &str,
     dest_path: &Path,
 ) -> Result<u64, String> {
-    let bytes = download_file_bytes_for_root(username, password, root_seg, rel_path).await?;
-
-    if let Some(parent) = dest_path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|e| format!("Error creando carpeta destino: {e}"))?;
-    }
-
-    tokio::fs::write(dest_path, &bytes)
-        .await
-        .map_err(|e| format!("Error escribiendo archivo local: {e}"))?;
-
-    Ok(bytes.len() as u64)
+    download_file_to_path_for_root_with_progress(
+        username,
+        password,
+        root_seg,
+        rel_path,
+        dest_path,
+        |_, _| {},
+    )
+    .await
 }
 
 /// Downloads a single file directly to `dest_path`.
@@ -308,6 +371,139 @@ pub async fn download_file_to_path(
 ) -> Result<u64, String> {
     let root_seg = subject_root_segment(year, subject_code, language_code);
     download_file_to_path_for_root(username, password, &root_seg, rel_path, dest_path).await
+}
+
+#[derive(Debug, Clone)]
+pub struct PlannedWebDavFile {
+    pub rel_path: String,
+    pub name: String,
+    pub dest_path: PathBuf,
+    pub size: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PlannedWebDavPlan {
+    pub dirs: Vec<PathBuf>,
+    pub files: Vec<PlannedWebDavFile>,
+    pub total_bytes: u64,
+}
+
+/// Recursively collects all directories and files under `rel_path` so folder/batch downloads
+/// can report accurate total file count and byte progress.
+pub fn plan_folder_download_for_root<'a>(
+    username: &'a str,
+    password: &'a str,
+    root_seg: &'a str,
+    rel_path: &'a str,
+    dest_dir: &'a Path,
+) -> Pin<Box<dyn Future<Output = Result<PlannedWebDavPlan, String>> + Send + 'a>> {
+    Box::pin(async move {
+        let mut plan = PlannedWebDavPlan::default();
+        plan.dirs.push(dest_dir.to_path_buf());
+        let items = list_directory_for_root(username, password, root_seg, rel_path).await?;
+        for item in items {
+            let safe_name = sanitize_filename(&item.name);
+            let child_dest = dest_dir.join(&safe_name);
+            if item.is_dir {
+                let sub = plan_folder_download_for_root(
+                    username,
+                    password,
+                    root_seg,
+                    &item.rel_path,
+                    &child_dest,
+                )
+                .await?;
+                plan.dirs.extend(sub.dirs);
+                plan.files.extend(sub.files);
+                plan.total_bytes += sub.total_bytes;
+            } else {
+                let sz = item.size;
+                plan.total_bytes += sz;
+                plan.files.push(PlannedWebDavFile {
+                    rel_path: item.rel_path,
+                    name: item.name,
+                    dest_path: child_dest,
+                    size: sz,
+                });
+            }
+        }
+        Ok(plan)
+    })
+}
+
+/// Executes a pre-planned folder/batch download with cumulative byte & file progress.
+pub async fn execute_planned_download_for_root<F>(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    plan: &PlannedWebDavPlan,
+    target_path: String,
+    mut on_progress: F,
+) -> Result<FolderDownloadSummary, String>
+where
+    F: FnMut(u64, Option<u64>, usize, usize, &str) + Send,
+{
+    for dir in &plan.dirs {
+        tokio::fs::create_dir_all(dir)
+            .await
+            .map_err(|e| format!("Error creando carpeta local: {e}"))?;
+    }
+
+    let total_files = plan.files.len();
+    let total_bytes_opt = if plan.total_bytes > 0 {
+        Some(plan.total_bytes)
+    } else {
+        None
+    };
+
+    let mut completed_bytes: u64 = 0;
+    let mut files_downloaded: usize = 0;
+
+    on_progress(0, total_bytes_opt, 0, total_files, "");
+
+    for planned in &plan.files {
+        let base_bytes = completed_bytes;
+        let current_name = planned.name.as_str();
+        let written = download_file_to_path_for_root_with_progress(
+            username,
+            password,
+            root_seg,
+            &planned.rel_path,
+            &planned.dest_path,
+            |file_done, file_total| {
+                let est_total = total_bytes_opt.map(|tb| {
+                    if let Some(ft) = file_total {
+                        tb.saturating_sub(planned.size).saturating_add(ft)
+                    } else {
+                        tb
+                    }
+                });
+                on_progress(
+                    base_bytes.saturating_add(file_done),
+                    est_total,
+                    files_downloaded,
+                    total_files,
+                    current_name,
+                );
+            },
+        )
+        .await?;
+        completed_bytes = completed_bytes.saturating_add(written);
+        files_downloaded += 1;
+        on_progress(
+            completed_bytes,
+            total_bytes_opt.map(|tb| tb.max(completed_bytes)),
+            files_downloaded,
+            total_files,
+            current_name,
+        );
+    }
+
+    Ok(FolderDownloadSummary {
+        files_downloaded,
+        folders_created: plan.dirs.len(),
+        target_path,
+    })
 }
 
 /// Recursively downloads a WebDAV folder for any root segment into `dest_dir`.

@@ -31,8 +31,11 @@
     </button>
   </div>
 
-  <!-- Toast notifications inside app -->
-  <div id="toast-container" class="toast-container"></div>
+  <!-- Bottom-right overlay stack (toasts + damped download progress bars) -->
+  <div class="bottom-right-stack">
+    <div id="toast-container" class="toast-container"></div>
+    <div id="download-progress-container" class="download-progress-container" aria-live="polite"></div>
+  </div>
 
   <!-- LOGIN SCREEN -->
   <section id="login-screen" class="login-screen hidden">

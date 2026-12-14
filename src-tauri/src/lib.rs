@@ -1021,6 +1021,357 @@ fn open_local_file(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| format!("No se pudo abrir con la aplicación del sistema: {e}"))
 }
 
+static NEXT_DOWNLOAD_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn next_download_id() -> String {
+    let n = NEXT_DOWNLOAD_ID.fetch_add(1, Ordering::Relaxed);
+    format!("dl-{n}")
+}
+
+#[derive(Clone, Serialize)]
+struct DownloadProgressEvent {
+    id: String,
+    name: String,
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    files_done: Option<usize>,
+    total_files: Option<usize>,
+    status: String, // "starting" | "downloading" | "completed" | "error"
+    error: Option<String>,
+}
+
+fn emit_download_progress(app: &AppHandle, ev: DownloadProgressEvent) {
+    let _ = app.emit("download-progress", ev);
+}
+
+async fn run_tracked_file_download(
+    app: &AppHandle,
+    user: &str,
+    pass: &str,
+    root: &str,
+    rel_path: &str,
+    dest_path: &Path,
+    display_name: &str,
+) -> Result<u64, String> {
+    let dl_id = next_download_id();
+    emit_download_progress(
+        app,
+        DownloadProgressEvent {
+            id: dl_id.clone(),
+            name: display_name.to_string(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            files_done: None,
+            total_files: None,
+            status: "starting".to_string(),
+            error: None,
+        },
+    );
+    let app_prog = app.clone();
+    let id_prog = dl_id.clone();
+    let name_prog = display_name.to_string();
+    let res = webdav::download_file_to_path_for_root_with_progress(
+        user,
+        pass,
+        root,
+        rel_path,
+        dest_path,
+        move |done, total| {
+            emit_download_progress(
+                &app_prog,
+                DownloadProgressEvent {
+                    id: id_prog.clone(),
+                    name: name_prog.clone(),
+                    downloaded_bytes: done,
+                    total_bytes: total,
+                    files_done: None,
+                    total_files: None,
+                    status: "downloading".to_string(),
+                    error: None,
+                },
+            );
+        },
+    )
+    .await;
+
+    match res {
+        Ok(written) => {
+            emit_download_progress(
+                app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: display_name.to_string(),
+                    downloaded_bytes: written,
+                    total_bytes: Some(written),
+                    files_done: Some(1),
+                    total_files: Some(1),
+                    status: "completed".to_string(),
+                    error: None,
+                },
+            );
+            Ok(written)
+        }
+        Err(e) => {
+            emit_download_progress(
+                app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: display_name.to_string(),
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    files_done: None,
+                    total_files: None,
+                    status: "error".to_string(),
+                    error: Some(e.clone()),
+                },
+            );
+            Err(e)
+        }
+    }
+}
+
+async fn run_tracked_folder_download(
+    app: &AppHandle,
+    user: &str,
+    pass: &str,
+    root: &str,
+    rel_path: &str,
+    dest_dir: &Path,
+    display_name: &str,
+) -> Result<FolderDownloadSummary, String> {
+    let dl_id = next_download_id();
+    emit_download_progress(
+        app,
+        DownloadProgressEvent {
+            id: dl_id.clone(),
+            name: display_name.to_string(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            files_done: Some(0),
+            total_files: None,
+            status: "starting".to_string(),
+            error: None,
+        },
+    );
+
+    let plan = match webdav::plan_folder_download_for_root(user, pass, root, rel_path, dest_dir).await {
+        Ok(p) => p,
+        Err(e) => {
+            emit_download_progress(
+                app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: display_name.to_string(),
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    files_done: None,
+                    total_files: None,
+                    status: "error".to_string(),
+                    error: Some(e.clone()),
+                },
+            );
+            return Err(e);
+        }
+    };
+
+    let app_prog = app.clone();
+    let id_prog = dl_id.clone();
+    let folder_label = display_name.to_string();
+    let res = webdav::execute_planned_download_for_root(
+        user,
+        pass,
+        root,
+        &plan,
+        dest_dir.to_string_lossy().to_string(),
+        move |done, total, f_done, f_total, current_file| {
+            let label = if current_file.is_empty() {
+                folder_label.clone()
+            } else {
+                format!("{folder_label} · {current_file}")
+            };
+            emit_download_progress(
+                &app_prog,
+                DownloadProgressEvent {
+                    id: id_prog.clone(),
+                    name: label,
+                    downloaded_bytes: done,
+                    total_bytes: total,
+                    files_done: Some(f_done),
+                    total_files: Some(f_total),
+                    status: "downloading".to_string(),
+                    error: None,
+                },
+            );
+        },
+    )
+    .await;
+
+    match res {
+        Ok(summary) => {
+            emit_download_progress(
+                app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: display_name.to_string(),
+                    downloaded_bytes: plan.total_bytes.max(1),
+                    total_bytes: Some(plan.total_bytes.max(1)),
+                    files_done: Some(summary.files_downloaded),
+                    total_files: Some(summary.files_downloaded),
+                    status: "completed".to_string(),
+                    error: None,
+                },
+            );
+            Ok(summary)
+        }
+        Err(e) => {
+            emit_download_progress(
+                app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: display_name.to_string(),
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    files_done: None,
+                    total_files: None,
+                    status: "error".to_string(),
+                    error: Some(e.clone()),
+                },
+            );
+            Err(e)
+        }
+    }
+}
+
+async fn run_tracked_batch_download(
+    app: &AppHandle,
+    user: &str,
+    pass: &str,
+    root: &str,
+    items: &[BatchWebDavItem],
+    base_dir: &Path,
+    display_name: &str,
+) -> Result<FolderDownloadSummary, String> {
+    let dl_id = next_download_id();
+    emit_download_progress(
+        app,
+        DownloadProgressEvent {
+            id: dl_id.clone(),
+            name: display_name.to_string(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            files_done: Some(0),
+            total_files: None,
+            status: "starting".to_string(),
+            error: None,
+        },
+    );
+
+    let mut plan = webdav::PlannedWebDavPlan::default();
+    for item in items {
+        let safe_name = webdav::sanitize_filename(&item.name);
+        let target = base_dir.join(&safe_name);
+        if item.is_dir {
+            match webdav::plan_folder_download_for_root(user, pass, root, &item.rel_path, &target).await {
+                Ok(sub) => {
+                    plan.dirs.extend(sub.dirs);
+                    plan.files.extend(sub.files);
+                    plan.total_bytes += sub.total_bytes;
+                }
+                Err(e) => {
+                    emit_download_progress(
+                        app,
+                        DownloadProgressEvent {
+                            id: dl_id,
+                            name: display_name.to_string(),
+                            downloaded_bytes: 0,
+                            total_bytes: None,
+                            files_done: None,
+                            total_files: None,
+                            status: "error".to_string(),
+                            error: Some(e.clone()),
+                        },
+                    );
+                    return Err(e);
+                }
+            }
+        } else {
+            plan.files.push(webdav::PlannedWebDavFile {
+                rel_path: item.rel_path.clone(),
+                name: item.name.clone(),
+                dest_path: target,
+                size: 0,
+            });
+        }
+    }
+
+    let app_prog = app.clone();
+    let id_prog = dl_id.clone();
+    let batch_label = display_name.to_string();
+    let res = webdav::execute_planned_download_for_root(
+        user,
+        pass,
+        root,
+        &plan,
+        base_dir.to_string_lossy().to_string(),
+        move |done, total, f_done, f_total, current_file| {
+            let label = if current_file.is_empty() {
+                batch_label.clone()
+            } else {
+                current_file.to_string()
+            };
+            emit_download_progress(
+                &app_prog,
+                DownloadProgressEvent {
+                    id: id_prog.clone(),
+                    name: label,
+                    downloaded_bytes: done,
+                    total_bytes: total,
+                    files_done: Some(f_done),
+                    total_files: Some(f_total),
+                    status: "downloading".to_string(),
+                    error: None,
+                },
+            );
+        },
+    )
+    .await;
+
+    match res {
+        Ok(summary) => {
+            emit_download_progress(
+                app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: display_name.to_string(),
+                    downloaded_bytes: plan.total_bytes.max(1),
+                    total_bytes: Some(plan.total_bytes.max(1)),
+                    files_done: Some(summary.files_downloaded),
+                    total_files: Some(summary.files_downloaded),
+                    status: "completed".to_string(),
+                    error: None,
+                },
+            );
+            Ok(summary)
+        }
+        Err(e) => {
+            emit_download_progress(
+                app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: display_name.to_string(),
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    files_done: None,
+                    total_files: None,
+                    status: "error".to_string(),
+                    error: Some(e.clone()),
+                },
+            );
+            Err(e)
+        }
+    }
+}
+
 #[tauri::command]
 async fn download_webdav_file(
     app: AppHandle,
@@ -1065,7 +1416,7 @@ async fn download_webdav_file(
             .join(&safe_name)
     };
 
-    webdav::download_file_to_path_for_root(&user, &pass, &root, &rel_path, &dest_path).await?;
+    run_tracked_file_download(&app, &user, &pass, &root, &rel_path, &dest_path, &file_name).await?;
 
     let dest_str = dest_path.to_string_lossy().to_string();
     let (title, body) = match get_ui_lang(&state) {
@@ -1123,14 +1474,16 @@ async fn download_webdav_folder(
     } else {
         webdav::sanitize_filename(&folder_name)
     };
-    let dest_dir = base_dir.join(target_name);
+    let dest_dir = base_dir.join(&target_name);
 
-    let summary = webdav::download_folder_recursive_for_root(
+    let summary = run_tracked_folder_download(
+        &app,
         &user,
         &pass,
         &root,
         &rel_path,
         &dest_dir,
+        &target_name,
     )
     .await?;
 
@@ -1301,7 +1654,7 @@ async fn misitio_download_file(
         base_dir.join("MiSitio").join(&safe_name)
     };
 
-    webdav::download_file_to_path_for_root(&user, &pass, &root, &rel_path, &dest_path).await?;
+    run_tracked_file_download(&app, &user, &pass, &root, &rel_path, &dest_path, &file_name).await?;
 
     let dest_str = dest_path.to_string_lossy().to_string();
     let (title, body) = match get_ui_lang(&state) {
@@ -1342,10 +1695,17 @@ async fn misitio_download_folder(
     } else {
         webdav::sanitize_filename(&folder_name)
     };
-    let dest_dir = base_dir.join(target_name);
-    let summary =
-        webdav::download_folder_recursive_for_root(&user, &pass, &root, &rel_path, &dest_dir)
-            .await?;
+    let dest_dir = base_dir.join(&target_name);
+    let summary = run_tracked_folder_download(
+        &app,
+        &user,
+        &pass,
+        &root,
+        &rel_path,
+        &dest_dir,
+        &target_name,
+    )
+    .await?;
 
     let (title, body) = match get_ui_lang(&state) {
         "eu" => (
@@ -1487,40 +1847,16 @@ async fn download_webdav_batch(
         None => return Err("Descarga cancelada".to_string()),
     };
 
-    let mut files_downloaded = 0usize;
-    let mut folders_created = 0usize;
-    for item in &items {
-        let safe_name = webdav::sanitize_filename(&item.name);
-        let target = base_dir.join(&safe_name);
-        if item.is_dir {
-            let sub = webdav::download_folder_recursive_for_root(
-                &user,
-                &pass,
-                &root,
-                &item.rel_path,
-                &target,
-            )
-            .await?;
-            files_downloaded += sub.files_downloaded;
-            folders_created += sub.folders_created;
-        } else {
-            webdav::download_file_to_path_for_root(
-                &user,
-                &pass,
-                &root,
-                &item.rel_path,
-                &target,
-            )
-            .await?;
-            files_downloaded += 1;
-        }
-    }
-
-    let summary = FolderDownloadSummary {
-        files_downloaded,
-        folders_created,
-        target_path: base_dir.to_string_lossy().to_string(),
-    };
+    let summary = run_tracked_batch_download(
+        &app,
+        &user,
+        &pass,
+        &root,
+        &items,
+        &base_dir,
+        &subject.name,
+    )
+    .await?;
     let (title, body) = match get_ui_lang(&state) {
         "eu" => (
             "Deskarga osatuta",
@@ -1565,34 +1901,16 @@ async fn misitio_download_batch(
         None => return Err("Descarga cancelada".to_string()),
     };
 
-    let mut files_downloaded = 0usize;
-    let mut folders_created = 0usize;
-    for item in &items {
-        let safe_name = webdav::sanitize_filename(&item.name);
-        let target = base_dir.join(&safe_name);
-        if item.is_dir {
-            let sub = webdav::download_folder_recursive_for_root(
-                &user,
-                &pass,
-                &root,
-                &item.rel_path,
-                &target,
-            )
-            .await?;
-            files_downloaded += sub.files_downloaded;
-            folders_created += sub.folders_created;
-        } else {
-            webdav::download_file_to_path_for_root(&user, &pass, &root, &item.rel_path, &target)
-                .await?;
-            files_downloaded += 1;
-        }
-    }
-
-    let summary = FolderDownloadSummary {
-        files_downloaded,
-        folders_created,
-        target_path: base_dir.to_string_lossy().to_string(),
-    };
+    let summary = run_tracked_batch_download(
+        &app,
+        &user,
+        &pass,
+        &root,
+        &items,
+        &base_dir,
+        "MiSitio",
+    )
+    .await?;
     let (title, body) = match get_ui_lang(&state) {
         "eu" => (
             "Deskarga osatuta",
@@ -2341,8 +2659,39 @@ async fn mail_download_attachment(
     save_as: bool,
 ) -> Result<String, String> {
     let (user, pass) = get_active_credentials(&state)?;
-    let (filename, bytes) =
-        mail::fetch_attachment_bytes(&user, &pass, &folder, uid, attachment_index).await?;
+    let dl_id = next_download_id();
+    emit_download_progress(
+        &app,
+        DownloadProgressEvent {
+            id: dl_id.clone(),
+            name: "Adjunto".to_string(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            files_done: None,
+            total_files: None,
+            status: "starting".to_string(),
+            error: None,
+        },
+    );
+    let (filename, bytes) = match mail::fetch_attachment_bytes(&user, &pass, &folder, uid, attachment_index).await {
+        Ok(v) => v,
+        Err(e) => {
+            emit_download_progress(
+                &app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: "Adjunto".to_string(),
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    files_done: None,
+                    total_files: None,
+                    status: "error".to_string(),
+                    error: Some(e.clone()),
+                },
+            );
+            return Err(e);
+        }
+    };
 
     let safe_name = filename
         .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
@@ -2354,6 +2703,19 @@ async fn mail_download_attachment(
             .set_file_name(&safe_name)
             .blocking_save_file();
         let Some(fp) = picked else {
+            emit_download_progress(
+                &app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: safe_name,
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    files_done: None,
+                    total_files: None,
+                    status: "error".to_string(),
+                    error: Some("Descarga cancelada".to_string()),
+                },
+            );
             return Err("Descarga cancelada por el usuario.".to_string());
         };
         fp.into_path()
@@ -2373,6 +2735,19 @@ async fn mail_download_attachment(
 
     std::fs::write(&dest_path, &bytes)
         .map_err(|e| format!("Error guardando adjunto '{}': {e}", dest_path.display()))?;
+    emit_download_progress(
+        &app,
+        DownloadProgressEvent {
+            id: dl_id,
+            name: safe_name.clone(),
+            downloaded_bytes: bytes.len() as u64,
+            total_bytes: Some(bytes.len() as u64),
+            files_done: Some(1),
+            total_files: Some(1),
+            status: "completed".to_string(),
+            error: None,
+        },
+    );
 
     let (title, body) = match get_ui_lang(&state) {
         "eu" => (
@@ -3083,8 +3458,39 @@ async fn download_sakai_attachment(
     ask_location: bool,
 ) -> Result<String, String> {
     let (user, pass) = get_active_credentials(&state)?;
-    let (bytes, resolved_name, _) =
-        announcements::download_sakai_url_bytes(&user, &pass, &url, &file_name).await?;
+    let dl_id = next_download_id();
+    emit_download_progress(
+        &app,
+        DownloadProgressEvent {
+            id: dl_id.clone(),
+            name: file_name.clone(),
+            downloaded_bytes: 0,
+            total_bytes: None,
+            files_done: None,
+            total_files: None,
+            status: "starting".to_string(),
+            error: None,
+        },
+    );
+    let (bytes, resolved_name, _) = match announcements::download_sakai_url_bytes(&user, &pass, &url, &file_name).await {
+        Ok(v) => v,
+        Err(e) => {
+            emit_download_progress(
+                &app,
+                DownloadProgressEvent {
+                    id: dl_id,
+                    name: file_name,
+                    downloaded_bytes: 0,
+                    total_bytes: None,
+                    files_done: None,
+                    total_files: None,
+                    status: "error".to_string(),
+                    error: Some(e.clone()),
+                },
+            );
+            return Err(e);
+        }
+    };
 
     let safe_name = webdav::sanitize_filename(&resolved_name);
     let dest_path: PathBuf = if ask_location {
@@ -3097,7 +3503,22 @@ async fn download_sakai_attachment(
             Some(fp) => fp
                 .into_path()
                 .map_err(|e| format!("Ruta no válida: {e}"))?,
-            None => return Err("Descarga cancelada".to_string()),
+            None => {
+                emit_download_progress(
+                    &app,
+                    DownloadProgressEvent {
+                        id: dl_id,
+                        name: resolved_name,
+                        downloaded_bytes: 0,
+                        total_bytes: None,
+                        files_done: None,
+                        total_files: None,
+                        status: "error".to_string(),
+                        error: Some("Descarga cancelada".to_string()),
+                    },
+                );
+                return Err("Descarga cancelada".to_string());
+            }
         }
     } else {
         let base_dir = state
@@ -3119,6 +3540,19 @@ async fn download_sakai_attachment(
     tokio::fs::write(&dest_path, &bytes)
         .await
         .map_err(|e| format!("Error guardando archivo: {e}"))?;
+    emit_download_progress(
+        &app,
+        DownloadProgressEvent {
+            id: dl_id,
+            name: resolved_name.clone(),
+            downloaded_bytes: bytes.len() as u64,
+            total_bytes: Some(bytes.len() as u64),
+            files_done: Some(1),
+            total_files: Some(1),
+            status: "completed".to_string(),
+            error: None,
+        },
+    );
 
     let dest_str = dest_path.to_string_lossy().to_string();
     let (title, body) = match get_ui_lang(&state) {
