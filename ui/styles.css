@@ -1390,6 +1390,14 @@ input:focus, select:focus, textarea:focus {
   text-overflow: ellipsis;
 }
 
+.preview-meta-muted {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
 .preview-actions {
   display: flex;
   align-items: center;

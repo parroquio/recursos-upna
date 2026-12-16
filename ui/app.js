@@ -2165,12 +2165,147 @@ async function downloadFolder(relPath, folderName) {
 }
 
 // --- Integrated File Previewer ---
+function setPreviewMeta({ extension = "", size = null, pageCount = null, isLoading = false, fileName = "" }) {
+  const metaEl = $("preview-meta");
+  if (!metaEl) return;
+  const ext = (extension || "").toLowerCase();
+  const isPdf = ext === "pdf" || (isLoading && fileName.toLowerCase().endsWith(".pdf"));
+
+  if (isPdf) {
+    metaEl.className = "preview-meta-muted";
+    if (isLoading && size == null) {
+      metaEl.textContent = t("preview.loading");
+      return;
+    }
+    const sizeText = size != null ? formatSize(size) : "";
+    if (pageCount != null && pageCount > 0) {
+      const pagesText = t(pageCount === 1 ? "preview.pagesOne" : "preview.pagesMany", { count: pageCount });
+      metaEl.textContent = sizeText ? `${pagesText} · ${sizeText}` : pagesText;
+    } else {
+      metaEl.textContent = sizeText;
+    }
+    return;
+  }
+
+  metaEl.className = "badge";
+  if (isLoading) {
+    metaEl.textContent = t("preview.loading");
+    return;
+  }
+  metaEl.textContent = `${(extension || t("files.typeFile")).toUpperCase()} · ${formatSize(size)}`;
+}
+
+async function decompressFlateBytes(compressedBytes) {
+  if (typeof DecompressionStream === "undefined") return null;
+  try {
+    const ds = new DecompressionStream("deflate");
+    const writer = ds.writable.getWriter();
+    writer.write(compressedBytes);
+    writer.close();
+    const reader = ds.readable.getReader();
+    const chunks = [];
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.byteLength;
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return new TextDecoder("latin1").decode(out);
+  } catch {
+    return null;
+  }
+}
+
+function findPdfPagesCountInText(text, rootPagesObjNum = null) {
+  if (rootPagesObjNum) {
+    const objRe = new RegExp(`\\b${rootPagesObjNum}\\s+\\d+\\s+obj\\b([\\s\\S]{0,4000}?)\\bendobj\\b`, "g");
+    let lastCount = null;
+    let m;
+    while ((m = objRe.exec(text)) !== null) {
+      const countMatch = m[1].match(/\/Count\s+(\d+)/);
+      if (countMatch) lastCount = parseInt(countMatch[1], 10);
+    }
+    if (lastCount != null && lastCount > 0) return lastCount;
+  }
+
+  // Look for /Type /Pages dictionaries without /Parent (root of page tree)
+  const dictRe = /<<(?:[^<>]|<<[^>]*>>)*?\/Type\s*\/Pages\b(?:[^<>]|<<[^>]*>>)*?>>/g;
+  let lastRootCount = null;
+  let maxCount = null;
+  let dm;
+  while ((dm = dictRe.exec(text)) !== null) {
+    const dict = dm[0];
+    const countMatch = dict.match(/\/Count\s+(\d+)/);
+    if (!countMatch) continue;
+    const count = parseInt(countMatch[1], 10);
+    if (!/\/Parent\b/.test(dict)) {
+      lastRootCount = count;
+    }
+    if (maxCount == null || count > maxCount) {
+      maxCount = count;
+    }
+  }
+  if (lastRootCount != null && lastRootCount > 0) return lastRootCount;
+  if (maxCount != null && maxCount > 0) return maxCount;
+  return null;
+}
+
+async function getPdfPageCount(bytes) {
+  try {
+    const text = new TextDecoder("latin1").decode(bytes);
+
+    // 1. Try finding /Catalog -> /Pages <obj> <gen> R
+    const catalogRe = /<<(?:[^<>]|<<[^>]*>>)*?\/Type\s*\/Catalog\b(?:[^<>]|<<[^>]*>>)*?>>/g;
+    let rootPagesObjNum = null;
+    let cm;
+    while ((cm = catalogRe.exec(text)) !== null) {
+      const pagesRef = cm[0].match(/\/Pages\s+(\d+)\s+\d+\s+R/);
+      if (pagesRef) rootPagesObjNum = pagesRef[1];
+    }
+
+    const directCount = findPdfPagesCountInText(text, rootPagesObjNum);
+    if (directCount != null) return directCount;
+
+    // 2. Check compressed object streams (/Type /ObjStm with /FlateDecode)
+    const objStmRe = /<<(?:[^<>]|<<[^>]*>>)*?\/Type\s*\/ObjStm\b(?:[^<>]|<<[^>]*>>)*?>>\s*stream\r?\n/g;
+    const decompressedTexts = [];
+    let sm;
+    while ((sm = objStmRe.exec(text)) !== null) {
+      if (!/\/FlateDecode\b/.test(sm[0])) continue;
+      const start = sm.index + sm[0].length;
+      const end = text.indexOf("endstream", start);
+      if (end === -1) continue;
+      const decompressed = await decompressFlateBytes(bytes.subarray(start, end));
+      if (decompressed) {
+        decompressedTexts.push(decompressed);
+        const stmCount = findPdfPagesCountInText(decompressed, null);
+        if (stmCount != null) return stmCount;
+      }
+    }
+
+    // 3. Fallback: count /Type /Page (not /Pages)
+    const combined = [text, ...decompressedTexts].join("\n");
+    const pageMatches = combined.match(/\/Type\s*\/Page(?![s\w])/g);
+    if (pageMatches && pageMatches.length > 0) return pageMatches.length;
+  } catch {
+    // Ignore parse errors and omit page count
+  }
+  return null;
+}
+
 async function openPreview(item) {
   if (!state.activeSubject) return;
   revokePreviewBlobs();
 
   $("preview-filename").textContent = item.name;
-  $("preview-meta").textContent = `${(item.extension || t("files.typeFile")).toUpperCase()} · ${formatSize(item.size)}`;
+  setPreviewMeta({ extension: item.extension, size: item.size, fileName: item.name });
   $("preview-body").innerHTML = `<div class="empty-state"><p>${escapeHtml(t("preview.loading"))}</p></div>`;
   openModalAnimated($("preview-modal"));
 
@@ -2211,6 +2346,8 @@ async function renderPreviewContent(payload) {
 
   // 1. PDF
   if (ext === "pdf") {
+    const pageCount = await getPdfPageCount(bytes);
+    setPreviewMeta({ extension: ext, size: payload.size, pageCount, fileName: payload.file_name });
     const iframe = document.createElement("iframe");
     iframe.className = "preview-iframe";
     iframe.src = `${blobUrl}#toolbar=0&navpanes=0`;
@@ -3875,7 +4012,7 @@ async function openMisitioExternalFile(item) {
 async function openMisitioPreview(item) {
   revokePreviewBlobs();
   $("preview-filename").textContent = item.name;
-  $("preview-meta").textContent = `${(item.extension || t("files.typeFile")).toUpperCase()} · ${formatSize(item.size)}`;
+  setPreviewMeta({ extension: item.extension, size: item.size, fileName: item.name });
   $("preview-body").innerHTML = `<div class="empty-state"><p>${escapeHtml(t("preview.loading"))}</p></div>`;
   openModalAnimated($("preview-modal"));
 
@@ -5202,7 +5339,7 @@ async function openSakaiAttachmentPreview(url, name = "") {
 
   revokePreviewBlobs();
   $("preview-filename").textContent = displayName;
-  $("preview-meta").textContent = t("preview.loading");
+  setPreviewMeta({ isLoading: true, fileName: displayName });
   $("preview-body").innerHTML = `<div class="empty-state"><p>${escapeHtml(t("preview.loading"))}</p></div>`;
   openModalAnimated($("preview-modal"));
 
@@ -5222,7 +5359,7 @@ async function openSakaiAttachmentPreview(url, name = "") {
     }
     state.activePreview = { ...payload, url, isSakaiAttachment: true };
     $("preview-filename").textContent = payload.file_name || displayName;
-    $("preview-meta").textContent = `${(payload.extension || t("files.typeFile")).toUpperCase()} · ${formatSize(payload.size)}`;
+    setPreviewMeta({ extension: payload.extension, size: payload.size, fileName: payload.file_name || displayName });
     await renderPreviewContent(payload);
   } catch (err) {
     // Fallback: open in an authenticated MiAulario window so the user can view/download it directly
