@@ -26,6 +26,7 @@ const state = {
   activePreview: null,
   activeBlobUrls: [],
   imageZoomCleanup: null,
+  pdfViewerCleanup: null,
   navHistory: {
     entries: [],
     index: -1,
@@ -288,6 +289,13 @@ const SVG_ICONS = {
   zoomIn: `<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/>`,
   zoomOut: `<circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/>`,
   rotateCcw: `<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>`,
+  rotateCw: `<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>`,
+  chevronLeft: `<polyline points="15 18 9 12 15 6"/>`,
+  chevronRight: `<polyline points="9 18 15 12 9 6"/>`,
+  fitWidth: `<path d="M3 5v14"/><path d="M21 5v14"/><path d="m10 9-3 3 3 3"/><path d="m14 9 3 3-3 3"/><path d="M7 12h10"/>`,
+  fitHeight: `<path d="M5 3h14"/><path d="M5 21h14"/><path d="m9 10 3-3 3 3"/><path d="m9 14 3 3 3-3"/><path d="M12 7v10"/>`,
+  maximize: `<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>`,
+  minimize: `<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>`,
 };
 
 function svgIcon(name, size = 16, cls = "") {
@@ -2326,6 +2334,14 @@ async function openPreview(item) {
 }
 
 async function renderPreviewContent(payload) {
+  if (state.pdfViewerCleanup) {
+    state.pdfViewerCleanup();
+    state.pdfViewerCleanup = null;
+  }
+  if (state.imageZoomCleanup) {
+    state.imageZoomCleanup();
+    state.imageZoomCleanup = null;
+  }
   const body = $("preview-body");
   body.innerHTML = "";
   const ext = (payload.extension || "").toLowerCase();
@@ -2344,14 +2360,9 @@ async function renderPreviewContent(payload) {
   const blobUrl = URL.createObjectURL(blob);
   state.activeBlobUrls.push(blobUrl);
 
-  // 1. PDF
+  // 1. PDF (integrated PDF.js viewer)
   if (ext === "pdf") {
-    const pageCount = await getPdfPageCount(bytes);
-    setPreviewMeta({ extension: ext, size: payload.size, pageCount, fileName: payload.file_name });
-    const iframe = document.createElement("iframe");
-    iframe.className = "preview-iframe";
-    iframe.src = `${blobUrl}#toolbar=0&navpanes=0`;
-    body.appendChild(iframe);
+    await renderPdfPreview(body, bytes, blobUrl, payload);
     return;
   }
 
@@ -2399,6 +2410,630 @@ async function renderPreviewContent(payload) {
     <h3>${escapeHtml(t("preview.unsupportedTitle", { ext: ext || t("preview.unsupportedUnknown") }))}</h3>
     <p>${escapeHtml(t("preview.unsupportedDesc"))}</p>
   </div>`;
+}
+
+function ensurePdfJs() {
+  const lib = window.pdfjsLib;
+  if (!lib) return null;
+  if (!lib.GlobalWorkerOptions.workerSrc) {
+    lib.GlobalWorkerOptions.workerSrc = "vendor/pdfjs/pdf.worker.min.js";
+  }
+  return lib;
+}
+
+async function renderPdfPreview(body, bytes, blobUrl, payload) {
+  if (state.pdfViewerCleanup) {
+    state.pdfViewerCleanup();
+    state.pdfViewerCleanup = null;
+  }
+
+  const pdfjsLib = ensurePdfJs();
+  if (!pdfjsLib) {
+    // Fallback to native iframe if PDF.js is unavailable
+    const pageCount = await getPdfPageCount(bytes);
+    setPreviewMeta({ extension: "pdf", size: payload.size, pageCount, fileName: payload.file_name });
+    const iframe = document.createElement("iframe");
+    iframe.className = "preview-iframe";
+    iframe.src = `${blobUrl}#toolbar=0&navpanes=0`;
+    body.appendChild(iframe);
+    return;
+  }
+
+  const modal = $("preview-modal");
+  const dialog = modal?.querySelector(".preview-dialog");
+
+  const viewer = document.createElement("div");
+  viewer.className = "pdf-viewer";
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "pdf-toolbar";
+  toolbar.innerHTML = `
+    <div class="pdf-toolbar-group pdf-toolbar-nav">
+      <button type="button" class="pdf-tool-btn" data-pdf-action="prev" title="${escapeHtml(t("preview.pdfPrevPage"))}" aria-label="${escapeHtml(t("preview.pdfPrevPage"))}">
+        ${svgIcon("chevronLeft", 15)}
+      </button>
+      <div class="pdf-page-jump">
+        <input type="text" inputmode="numeric" class="pdf-page-input" value="1" title="${escapeHtml(t("preview.pdfPageInputTitle"))}" aria-label="${escapeHtml(t("preview.pdfPageInputTitle"))}" />
+        <span class="pdf-page-total">/ —</span>
+      </div>
+      <button type="button" class="pdf-tool-btn" data-pdf-action="next" title="${escapeHtml(t("preview.pdfNextPage"))}" aria-label="${escapeHtml(t("preview.pdfNextPage"))}">
+        ${svgIcon("chevronRight", 15)}
+      </button>
+    </div>
+
+    <div class="pdf-toolbar-group pdf-toolbar-zoom">
+      <button type="button" class="pdf-tool-btn" data-pdf-action="zoom-out" title="${escapeHtml(t("preview.zoomOutTitle"))}" aria-label="${escapeHtml(t("preview.zoomOutTitle"))}">
+        ${svgIcon("zoomOut", 15)}
+      </button>
+      <button type="button" class="pdf-zoom-level-btn" data-pdf-action="actual-size" title="${escapeHtml(t("preview.pdfActualSize"))}">100%</button>
+      <button type="button" class="pdf-tool-btn" data-pdf-action="zoom-in" title="${escapeHtml(t("preview.zoomInTitle"))}" aria-label="${escapeHtml(t("preview.zoomInTitle"))}">
+        ${svgIcon("zoomIn", 15)}
+      </button>
+    </div>
+
+    <div class="pdf-toolbar-group pdf-toolbar-modes">
+      <button type="button" class="pdf-tool-btn is-active" data-pdf-action="fit-width" title="${escapeHtml(t("preview.pdfFitWidth"))}" aria-label="${escapeHtml(t("preview.pdfFitWidth"))}">
+        ${svgIcon("fitWidth", 15)}
+      </button>
+      <button type="button" class="pdf-tool-btn" data-pdf-action="fit-height" title="${escapeHtml(t("preview.pdfFitHeight"))}" aria-label="${escapeHtml(t("preview.pdfFitHeight"))}">
+        ${svgIcon("fitHeight", 15)}
+      </button>
+      <span class="pdf-toolbar-sep" aria-hidden="true"></span>
+      <button type="button" class="pdf-tool-btn" data-pdf-action="rotate" title="${escapeHtml(t("preview.pdfRotate"))}" aria-label="${escapeHtml(t("preview.pdfRotate"))}">
+        ${svgIcon("rotateCw", 15)}
+      </button>
+      <button type="button" class="pdf-tool-btn" data-pdf-action="fullscreen" title="${escapeHtml(t("preview.pdfFullscreen"))}" aria-label="${escapeHtml(t("preview.pdfFullscreen"))}">
+        ${svgIcon("maximize", 15)}
+      </button>
+    </div>
+  `;
+
+  const viewport = document.createElement("div");
+  viewport.className = "pdf-viewport";
+  viewport.innerHTML = `<div class="pdf-pages-container"><div class="empty-state"><p>${escapeHtml(t("preview.pdfRendering"))}</p></div></div>`;
+
+  viewer.append(toolbar, viewport);
+  body.appendChild(viewer);
+
+  const pagesContainer = viewport.querySelector(".pdf-pages-container");
+  const prevBtn = toolbar.querySelector('[data-pdf-action="prev"]');
+  const nextBtn = toolbar.querySelector('[data-pdf-action="next"]');
+  const pageInput = toolbar.querySelector(".pdf-page-input");
+  const pageTotalEl = toolbar.querySelector(".pdf-page-total");
+  const zoomLevelBtn = toolbar.querySelector(".pdf-zoom-level-btn");
+  const fitWidthBtn = toolbar.querySelector('[data-pdf-action="fit-width"]');
+  const fitHeightBtn = toolbar.querySelector('[data-pdf-action="fit-height"]');
+  const fullscreenBtn = toolbar.querySelector('[data-pdf-action="fullscreen"]');
+
+  const MIN_SCALE = 0.25;
+  const MAX_SCALE = 4.0;
+
+  let destroyed = false;
+  let pdfDoc = null;
+  let numPages = 0;
+  let currentPage = 1;
+  let scale = 1.0;
+  let fitMode = "width"; // "width" | "height" | "custom"
+  let rotation = 0; // 0 | 90 | 180 | 270
+  let renderGeneration = 0;
+  let pageSlots = [];
+  let pageMeta = []; // { baseWidth, baseHeight } per page index (0-based)
+  let activeRenderTasks = new Map(); // pageNum -> RenderTask
+  let renderedGeneration = new Map(); // pageNum -> generation
+  let io = null;
+  let ro = null;
+  let scrollRaf = null;
+  let resizeTimer = null;
+  let ignoreScrollUntil = 0;
+
+  const clampScale = (s) => Math.min(MAX_SCALE, Math.max(MIN_SCALE, s));
+
+  const isFullscreenActive = () =>
+    Boolean(
+      (dialog && document.fullscreenElement === dialog) ||
+      (modal && modal.classList.contains("is-fullscreen"))
+    );
+
+  const syncFullscreenBtn = () => {
+    const active = isFullscreenActive();
+    const label = t(active ? "preview.pdfExitFullscreen" : "preview.pdfFullscreen");
+    fullscreenBtn.innerHTML = svgIcon(active ? "minimize" : "maximize", 15);
+    fullscreenBtn.title = label;
+    fullscreenBtn.setAttribute("aria-label", label);
+    fullscreenBtn.classList.toggle("is-active", active);
+  };
+
+  const toggleFullscreen = async () => {
+    if (!dialog || !modal) return;
+    if (document.fullscreenElement === dialog) {
+      try {
+        await document.exitFullscreen();
+      } catch {
+        modal.classList.remove("is-fullscreen");
+      }
+      syncFullscreenBtn();
+      return;
+    }
+    if (modal.classList.contains("is-fullscreen")) {
+      modal.classList.remove("is-fullscreen");
+      syncFullscreenBtn();
+      if (fitMode !== "custom") applyFitMode(fitMode);
+      return;
+    }
+    if (typeof dialog.requestFullscreen === "function") {
+      try {
+        await dialog.requestFullscreen();
+        syncFullscreenBtn();
+        return;
+      } catch {
+        // Fallback to full-viewport CSS mode
+      }
+    }
+    modal.classList.add("is-fullscreen");
+    syncFullscreenBtn();
+    if (fitMode !== "custom") applyFitMode(fitMode);
+  };
+
+  const updateToolbarUI = () => {
+    if (document.activeElement !== pageInput) {
+      pageInput.value = String(currentPage);
+    }
+    pageTotalEl.textContent = numPages > 0 ? `/ ${numPages}` : "/ —";
+    prevBtn.disabled = currentPage <= 1;
+    nextBtn.disabled = numPages <= 0 || currentPage >= numPages;
+    zoomLevelBtn.textContent = `${Math.round(scale * 100)}%`;
+    fitWidthBtn.classList.toggle("is-active", fitMode === "width");
+    fitHeightBtn.classList.toggle("is-active", fitMode === "height");
+    syncFullscreenBtn();
+  };
+
+  const getEffectiveBaseSize = (pageNum) => {
+    const meta = pageMeta[pageNum - 1] || pageMeta[0] || { baseWidth: 612, baseHeight: 792 };
+    if (rotation % 180 === 90) {
+      return { width: meta.baseHeight, height: meta.baseWidth };
+    }
+    return { width: meta.baseWidth, height: meta.baseHeight };
+  };
+
+  const computeFitScale = (mode) => {
+    const availW = Math.max(240, viewport.clientWidth - 48);
+    const availH = Math.max(240, viewport.clientHeight - 32);
+    const base = getEffectiveBaseSize(currentPage);
+    if (mode === "width") {
+      return clampScale(availW / base.width);
+    }
+    if (mode === "height") {
+      return clampScale(availH / base.height);
+    }
+    return scale;
+  };
+
+  const cancelAllRenders = () => {
+    for (const task of activeRenderTasks.values()) {
+      try {
+        task.cancel();
+      } catch {
+        // ignore cancel errors
+      }
+    }
+    activeRenderTasks.clear();
+  };
+
+  const updateAllSlotDimensions = () => {
+    for (let i = 0; i < pageSlots.length; i++) {
+      const base = getEffectiveBaseSize(i + 1);
+      const slot = pageSlots[i];
+      slot.style.width = `${Math.round(base.width * scale)}px`;
+      slot.style.height = `${Math.round(base.height * scale)}px`;
+    }
+  };
+
+  const evictDistantPages = () => {
+    const keepRadius = 10;
+    for (let i = 0; i < pageSlots.length; i++) {
+      const pageNum = i + 1;
+      if (Math.abs(pageNum - currentPage) > keepRadius) {
+        const slot = pageSlots[i];
+        const canvas = slot.querySelector("canvas");
+        if (canvas && !activeRenderTasks.has(pageNum)) {
+          canvas.width = 0;
+          canvas.height = 0;
+          canvas.remove();
+          renderedGeneration.delete(pageNum);
+        }
+      }
+    }
+  };
+
+  const renderPage = async (pageNum) => {
+    if (destroyed || !pdfDoc || pageNum < 1 || pageNum > numPages) return;
+    const gen = renderGeneration;
+    if (renderedGeneration.get(pageNum) === gen) return;
+
+    const existing = activeRenderTasks.get(pageNum);
+    if (existing) {
+      try {
+        existing.cancel();
+      } catch {
+        // ignore
+      }
+      activeRenderTasks.delete(pageNum);
+    }
+
+    try {
+      const page = await pdfDoc.getPage(pageNum);
+      if (destroyed || gen !== renderGeneration) return;
+
+      const unscaled = page.getViewport({ scale: 1, rotation: 0 });
+      pageMeta[pageNum - 1] = { baseWidth: unscaled.width, baseHeight: unscaled.height };
+
+      const vp = page.getViewport({ scale, rotation });
+      const slot = pageSlots[pageNum - 1];
+      if (!slot) return;
+
+      const cssW = Math.round(vp.width);
+      const cssH = Math.round(vp.height);
+      slot.style.width = `${cssW}px`;
+      slot.style.height = `${cssH}px`;
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const canvas = document.createElement("canvas");
+      canvas.className = "pdf-page-canvas";
+      canvas.width = Math.max(1, Math.floor(vp.width * dpr));
+      canvas.height = Math.max(1, Math.floor(vp.height * dpr));
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const renderTask = page.render({
+        canvasContext: ctx,
+        viewport: vp,
+        transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null,
+      });
+      activeRenderTasks.set(pageNum, renderTask);
+
+      await renderTask.promise;
+      activeRenderTasks.delete(pageNum);
+
+      if (destroyed || gen !== renderGeneration) return;
+
+      const oldCanvas = slot.querySelector("canvas");
+      if (oldCanvas) {
+        oldCanvas.width = 0;
+        oldCanvas.height = 0;
+        oldCanvas.remove();
+      }
+      slot.appendChild(canvas);
+      slot.classList.add("is-rendered");
+      renderedGeneration.set(pageNum, gen);
+    } catch (err) {
+      activeRenderTasks.delete(pageNum);
+      if (err && err.name === "RenderingCancelledException") return;
+    }
+  };
+
+  const renderVisiblePages = () => {
+    if (destroyed || !pageSlots.length) return;
+    const viewTop = viewport.scrollTop - 600;
+    const viewBottom = viewport.scrollTop + viewport.clientHeight + 600;
+    for (let i = 0; i < pageSlots.length; i++) {
+      const slot = pageSlots[i];
+      const top = slot.offsetTop;
+      const bottom = top + slot.offsetHeight;
+      if (bottom >= viewTop && top <= viewBottom) {
+        renderPage(i + 1);
+      }
+    }
+  };
+
+  const applyScaleAndRerender = (nextScale, nextFitMode = "custom") => {
+    const clamped = clampScale(nextScale);
+    const prevSlot = pageSlots[currentPage - 1];
+    let relOffset = 0;
+    if (prevSlot && prevSlot.offsetHeight > 0) {
+      relOffset = (viewport.scrollTop - prevSlot.offsetTop) / prevSlot.offsetHeight;
+    }
+
+    scale = clamped;
+    fitMode = nextFitMode;
+    renderGeneration += 1;
+    cancelAllRenders();
+    renderedGeneration.clear();
+
+    updateAllSlotDimensions();
+    updateToolbarUI();
+
+    if (prevSlot) {
+      const targetTop = Math.max(0, prevSlot.offsetTop + relOffset * prevSlot.offsetHeight);
+      viewport.scrollTop = targetTop;
+    }
+    renderVisiblePages();
+  };
+
+  const applyFitMode = (mode) => {
+    if (!pdfDoc) return;
+    const nextScale = computeFitScale(mode);
+    applyScaleAndRerender(nextScale, mode);
+  };
+
+  const goToPage = (pageNum, { behavior = "smooth" } = {}) => {
+    if (!numPages) return;
+    const clamped = Math.min(numPages, Math.max(1, pageNum));
+    currentPage = clamped;
+    updateToolbarUI();
+    const slot = pageSlots[clamped - 1];
+    if (slot) {
+      const topMargin =
+        slot.offsetHeight <= viewport.clientHeight
+          ? Math.floor((viewport.clientHeight - slot.offsetHeight) / 2)
+          : 16;
+      const targetTop = Math.max(0, slot.offsetTop - topMargin);
+      ignoreScrollUntil = performance.now() + (behavior === "smooth" ? 450 : 100);
+      viewport.scrollTo({
+        top: targetTop,
+        behavior,
+      });
+    }
+    renderVisiblePages();
+    evictDistantPages();
+  };
+
+  const zoomIn = () => applyScaleAndRerender(scale * 1.2, "custom");
+  const zoomOut = () => applyScaleAndRerender(scale / 1.2, "custom");
+  const setActualSize = () => applyScaleAndRerender(1.0, "custom");
+  const rotateClockwise = () => {
+    rotation = (rotation + 90) % 360;
+    if (fitMode === "width" || fitMode === "height") {
+      applyFitMode(fitMode);
+    } else {
+      applyScaleAndRerender(scale, "custom");
+    }
+  };
+
+  const updateCurrentPageFromScroll = () => {
+    if (!pageSlots.length) return;
+    if (performance.now() < ignoreScrollUntil) return;
+    const anchorY = viewport.scrollTop + viewport.clientHeight * 0.3;
+    let bestPage = currentPage;
+    let bestDist = Infinity;
+    for (let i = 0; i < pageSlots.length; i++) {
+      const slot = pageSlots[i];
+      const top = slot.offsetTop;
+      const bottom = top + slot.offsetHeight;
+      if (anchorY >= top && anchorY <= bottom) {
+        bestPage = i + 1;
+        break;
+      }
+      const center = top + slot.offsetHeight / 2;
+      const dist = Math.abs(center - anchorY);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestPage = i + 1;
+      }
+    }
+    if (bestPage !== currentPage) {
+      currentPage = bestPage;
+      updateToolbarUI();
+      evictDistantPages();
+    }
+  };
+
+  const onViewportScroll = () => {
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+      scrollRaf = null;
+      updateCurrentPageFromScroll();
+    });
+  };
+
+  const onViewportWheel = (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+    applyScaleAndRerender(scale * factor, "custom");
+  };
+
+  const onToolbarClick = (e) => {
+    const btn = e.target.closest("[data-pdf-action]");
+    if (!btn) return;
+    const action = btn.dataset.pdfAction;
+    if (action === "prev") goToPage(currentPage - 1);
+    else if (action === "next") goToPage(currentPage + 1);
+    else if (action === "zoom-in") zoomIn();
+    else if (action === "zoom-out") zoomOut();
+    else if (action === "actual-size") setActualSize();
+    else if (action === "fit-width") applyFitMode("width");
+    else if (action === "fit-height") applyFitMode("height");
+    else if (action === "rotate") rotateClockwise();
+    else if (action === "fullscreen") toggleFullscreen();
+  };
+
+  const commitPageInput = () => {
+    const parsed = parseInt(pageInput.value.trim(), 10);
+    if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= numPages) {
+      goToPage(parsed, { behavior: "auto" });
+    } else {
+      pageInput.value = String(currentPage);
+    }
+  };
+
+  pageInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      commitPageInput();
+      pageInput.blur();
+    } else if (e.key === "Escape") {
+      e.stopPropagation();
+      pageInput.value = String(currentPage);
+      pageInput.blur();
+    }
+  });
+  pageInput.addEventListener("blur", commitPageInput);
+  pageInput.addEventListener("focus", () => pageInput.select());
+
+  const onKeyDown = (e) => {
+    if (!isModalVisible(modal)) return;
+    const tag = (document.activeElement?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea") return;
+
+    if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      zoomIn();
+    } else if (e.key === "-" || e.key === "_") {
+      e.preventDefault();
+      zoomOut();
+    } else if (e.key === "0") {
+      e.preventDefault();
+      applyFitMode("width");
+    } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      e.preventDefault();
+      goToPage(currentPage - 1);
+    } else if (e.key === "ArrowRight" || e.key === "PageDown") {
+      e.preventDefault();
+      goToPage(currentPage + 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      goToPage(1);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      goToPage(numPages);
+    } else if ((e.key === "r" || e.key === "R") && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      rotateClockwise();
+    } else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      toggleFullscreen();
+    }
+  };
+
+  const onFullscreenChange = () => {
+    syncFullscreenBtn();
+    if (fitMode === "width" || fitMode === "height") {
+      requestAnimationFrame(() => applyFitMode(fitMode));
+    }
+  };
+
+  toolbar.addEventListener("click", onToolbarClick);
+  viewport.addEventListener("scroll", onViewportScroll, { passive: true });
+  viewport.addEventListener("wheel", onViewportWheel, { passive: false });
+  window.addEventListener("keydown", onKeyDown);
+  document.addEventListener("fullscreenchange", onFullscreenChange);
+
+  if (typeof ResizeObserver !== "undefined") {
+    ro = new ResizeObserver(() => {
+      if (destroyed || !pdfDoc || fitMode === "custom") return;
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (!destroyed && pdfDoc && (fitMode === "width" || fitMode === "height")) {
+          applyFitMode(fitMode);
+        }
+      }, 90);
+    });
+    ro.observe(viewport);
+  }
+
+  state.pdfViewerCleanup = () => {
+    destroyed = true;
+    clearTimeout(resizeTimer);
+    if (scrollRaf) {
+      cancelAnimationFrame(scrollRaf);
+      scrollRaf = null;
+    }
+    cancelAllRenders();
+    if (io) {
+      io.disconnect();
+      io = null;
+    }
+    if (ro) {
+      ro.disconnect();
+      ro = null;
+    }
+    toolbar.removeEventListener("click", onToolbarClick);
+    viewport.removeEventListener("scroll", onViewportScroll);
+    viewport.removeEventListener("wheel", onViewportWheel);
+    window.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("fullscreenchange", onFullscreenChange);
+    if (modal) modal.classList.remove("is-fullscreen");
+    if (dialog && document.fullscreenElement === dialog) {
+      document.exitFullscreen().catch(() => {});
+    }
+    if (pdfDoc) {
+      pdfDoc.destroy().catch(() => {});
+      pdfDoc = null;
+    }
+  };
+
+  try {
+    const loadingTask = pdfjsLib.getDocument({ data: bytes.slice() });
+    pdfDoc = await loadingTask.promise;
+    if (destroyed) {
+      pdfDoc.destroy().catch(() => {});
+      return;
+    }
+
+    numPages = pdfDoc.numPages;
+    setPreviewMeta({ extension: "pdf", size: payload.size, pageCount: numPages, fileName: payload.file_name });
+
+    const firstPage = await pdfDoc.getPage(1);
+    if (destroyed) return;
+    const firstVp = firstPage.getViewport({ scale: 1, rotation: 0 });
+    pageMeta = Array.from({ length: numPages }, () => ({
+      baseWidth: firstVp.width,
+      baseHeight: firstVp.height,
+    }));
+
+    scale = computeFitScale("width");
+    pagesContainer.innerHTML = "";
+    pageSlots = [];
+
+    const frag = document.createDocumentFragment();
+    for (let p = 1; p <= numPages; p++) {
+      const slot = document.createElement("div");
+      slot.className = "pdf-page-slot";
+      slot.dataset.page = String(p);
+      slot.style.width = `${Math.round(firstVp.width * scale)}px`;
+      slot.style.height = `${Math.round(firstVp.height * scale)}px`;
+      frag.appendChild(slot);
+      pageSlots.push(slot);
+    }
+    pagesContainer.appendChild(frag);
+    updateToolbarUI();
+
+    if (typeof IntersectionObserver !== "undefined") {
+      io = new IntersectionObserver(
+        (entries) => {
+          if (destroyed) return;
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              const pNum = parseInt(entry.target.dataset.page, 10);
+              if (pNum) renderPage(pNum);
+            }
+          }
+        },
+        { root: viewport, rootMargin: "600px 0px" }
+      );
+      pageSlots.forEach((slot) => io.observe(slot));
+    }
+
+    renderVisiblePages();
+  } catch (err) {
+    if (destroyed) return;
+    // Fallback to native iframe if PDF.js cannot parse this PDF
+    if (state.pdfViewerCleanup) {
+      state.pdfViewerCleanup();
+      state.pdfViewerCleanup = null;
+    }
+    body.innerHTML = "";
+    const pageCount = await getPdfPageCount(bytes);
+    setPreviewMeta({ extension: "pdf", size: payload.size, pageCount, fileName: payload.file_name });
+    const iframe = document.createElement("iframe");
+    iframe.className = "preview-iframe";
+    iframe.src = `${blobUrl}#toolbar=0&navpanes=0`;
+    body.appendChild(iframe);
+  }
 }
 
 function renderZoomableImagePreview(body, blobUrl, payload) {
@@ -2582,6 +3217,10 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
 }
 
 function closePreview() {
+  if (state.pdfViewerCleanup) {
+    state.pdfViewerCleanup();
+    state.pdfViewerCleanup = null;
+  }
   if (state.imageZoomCleanup) {
     state.imageZoomCleanup();
     state.imageZoomCleanup = null;
@@ -3280,7 +3919,14 @@ async function saveSubjectsEditModal() {
       } else if (isModalVisible($("external-open-modal"))) {
         closeExternalOpenModal();
       } else if (isModalVisible($("preview-modal"))) {
-        closePreview();
+        if (document.fullscreenElement) {
+          document.exitFullscreen().catch(() => {});
+        } else if ($("preview-modal").classList.contains("is-fullscreen")) {
+          $("preview-modal").classList.remove("is-fullscreen");
+          document.dispatchEvent(new Event("fullscreenchange"));
+        } else {
+          closePreview();
+        }
       } else if (isModalVisible($("mail-compose-modal"))) {
         closeComposeModal();
       } else if ($("view-files").classList.contains("active") && state.selectedFiles.size > 0) {
