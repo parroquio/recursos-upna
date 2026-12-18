@@ -506,6 +506,10 @@
       "preview.pdfResumeTitle": "¿Continuar donde lo dejaste?",
       "preview.pdfResumeSubtitle": "Ir a la página {page} de {total}",
       "preview.pdfResumeDismiss": "Descartar",
+      "preview.pdfOutline": "Índice (O)",
+      "preview.pdfOutlineUnavailable": "Este PDF no tiene índice",
+      "preview.pdfOutlineTitle": "Índice",
+      "preview.pdfOutlineClose": "Cerrar índice",
 
       // App updated modal
       "updated.title": "Se ha actualizado la app",
@@ -1034,6 +1038,10 @@
       "preview.pdfResumeTitle": "Utzi zenuen lekuan jarraitu?",
       "preview.pdfResumeSubtitle": "Joan {page}. orrialdera ({total}(e)tik)",
       "preview.pdfResumeDismiss": "Baztertu",
+      "preview.pdfOutline": "Aurkibidea (O)",
+      "preview.pdfOutlineUnavailable": "PDF honek ez du aurkibiderik",
+      "preview.pdfOutlineTitle": "Aurkibidea",
+      "preview.pdfOutlineClose": "Itxi aurkibidea",
 
       // App updated modal
       "updated.title": "Aplikazioa eguneratu da",
@@ -1562,6 +1570,10 @@
       "preview.pdfResumeTitle": "Pick up where you left off?",
       "preview.pdfResumeSubtitle": "Go to page {page} of {total}",
       "preview.pdfResumeDismiss": "Dismiss",
+      "preview.pdfOutline": "Outline (O)",
+      "preview.pdfOutlineUnavailable": "This PDF has no outline",
+      "preview.pdfOutlineTitle": "Outline",
+      "preview.pdfOutlineClose": "Close outline",
 
       // App updated modal
       "updated.title": "App updated",

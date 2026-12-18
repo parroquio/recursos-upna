@@ -309,6 +309,7 @@ const SVG_ICONS = {
   maximize: `<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>`,
   minimize: `<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>`,
   bookmark: `<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>`,
+  listTree: `<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>`,
 };
 
 function svgIcon(name, size = 16, cls = "") {
@@ -2506,6 +2507,10 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   toolbar.className = "pdf-toolbar";
   toolbar.innerHTML = `
     <div class="pdf-toolbar-group pdf-toolbar-nav">
+      <button type="button" class="pdf-tool-btn" data-pdf-action="outline" disabled title="${escapeHtml(t("preview.pdfOutlineUnavailable"))}" aria-label="${escapeHtml(t("preview.pdfOutlineUnavailable"))}">
+        ${svgIcon("listTree", 15)}
+      </button>
+      <span class="pdf-toolbar-sep" aria-hidden="true"></span>
       <button type="button" class="pdf-tool-btn" data-pdf-action="prev" title="${escapeHtml(t("preview.pdfPrevPage"))}" aria-label="${escapeHtml(t("preview.pdfPrevPage"))}">
         ${svgIcon("chevronLeft", 15)}
       </button>
@@ -2545,14 +2550,34 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     </div>
   `;
 
+  const pdfBody = document.createElement("div");
+  pdfBody.className = "pdf-body";
+
+  const outlineSidebar = document.createElement("aside");
+  outlineSidebar.className = "pdf-outline-sidebar hidden";
+  outlineSidebar.setAttribute("aria-label", t("preview.pdfOutlineTitle"));
+  outlineSidebar.innerHTML = `
+    <div class="pdf-outline-header">
+      <span class="pdf-outline-title">${escapeHtml(t("preview.pdfOutlineTitle"))}</span>
+      <button type="button" class="pdf-tool-btn pdf-outline-close" title="${escapeHtml(t("preview.pdfOutlineClose"))}" aria-label="${escapeHtml(t("preview.pdfOutlineClose"))}">
+        ${svgIcon("x", 14)}
+      </button>
+    </div>
+    <div class="pdf-outline-tree" role="tree"></div>
+  `;
+  const outlineTreeEl = outlineSidebar.querySelector(".pdf-outline-tree");
+  const outlineCloseBtn = outlineSidebar.querySelector(".pdf-outline-close");
+
   const viewport = document.createElement("div");
   viewport.className = "pdf-viewport";
   viewport.innerHTML = `<div class="pdf-pages-container"><div class="empty-state"><p>${escapeHtml(t("preview.pdfRendering"))}</p></div></div>`;
 
-  viewer.append(toolbar, viewport);
+  pdfBody.append(outlineSidebar, viewport);
+  viewer.append(toolbar, pdfBody);
   body.appendChild(viewer);
 
   const pagesContainer = viewport.querySelector(".pdf-pages-container");
+  const outlineBtn = toolbar.querySelector('[data-pdf-action="outline"]');
   const prevBtn = toolbar.querySelector('[data-pdf-action="prev"]');
   const nextBtn = toolbar.querySelector('[data-pdf-action="next"]');
   const pageInput = toolbar.querySelector(".pdf-page-input");
@@ -2589,6 +2614,9 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   let resumeCalloutEl = null;
   let resumeAutoHideTimer = null;
   let resumeSavedPage = null;
+  let hasOutline = false;
+  let outlineOpen = false;
+  let outlineEntries = []; // { rowEl, pageEl, dest, pageNum }
   let maximizedByFullscreen = false;
   const appWindow = window.__TAURI__?.window?.getCurrentWindow?.();
 
@@ -2811,11 +2839,11 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     scheduleAutoHide();
   };
 
-  const resolveAndGoToDest = async (dest) => {
-    if (destroyed || !pdfDoc || !dest) return;
+  const resolveDestPageNumber = async (dest) => {
+    if (destroyed || !pdfDoc || !dest) return null;
     try {
       const explicitDest = typeof dest === "string" ? await pdfDoc.getDestination(dest) : dest;
-      if (!Array.isArray(explicitDest) || !explicitDest.length) return;
+      if (!Array.isArray(explicitDest) || !explicitDest.length) return null;
       const destRef = explicitDest[0];
       let pageIndex = null;
       if (typeof destRef === "number") {
@@ -2824,10 +2852,161 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
         pageIndex = await pdfDoc.getPageIndex(destRef);
       }
       if (typeof pageIndex === "number" && pageIndex >= 0 && pageIndex < numPages) {
-        goToPage(pageIndex + 1);
+        return pageIndex + 1;
       }
     } catch {
       // ignore unresolvable destinations
+    }
+    return null;
+  };
+
+  const resolveAndGoToDest = async (dest) => {
+    const targetPage = await resolveDestPageNumber(dest);
+    if (targetPage) {
+      goToPage(targetPage);
+    }
+  };
+
+  const syncActiveOutlineItem = () => {
+    if (!outlineEntries.length) return;
+    let activeEntry = null;
+    for (const entry of outlineEntries) {
+      if (entry.pageNum !== null && entry.pageNum <= currentPage) {
+        activeEntry = entry;
+      }
+    }
+    for (const entry of outlineEntries) {
+      entry.rowEl.classList.toggle("is-active", entry === activeEntry);
+    }
+    if (outlineOpen && activeEntry) {
+      activeEntry.rowEl.scrollIntoView({ block: "nearest" });
+    }
+  };
+
+  const setOutlineOpen = (open) => {
+    if (!hasOutline) return;
+    outlineOpen = Boolean(open);
+    outlineSidebar.classList.toggle("hidden", !outlineOpen);
+    outlineBtn.classList.toggle("is-active", outlineOpen);
+    outlineBtn.setAttribute("aria-expanded", String(outlineOpen));
+    if (outlineOpen) {
+      syncActiveOutlineItem();
+    }
+    if (fitMode === "width" || fitMode === "height") {
+      requestAnimationFrame(() => applyFitMode(fitMode));
+    }
+    requestAnimationFrame(() => positionResumeCallout());
+  };
+
+  const toggleOutline = () => {
+    if (!hasOutline) return;
+    setOutlineOpen(!outlineOpen);
+  };
+
+  const buildOutlineNodes = (items, depth = 0) => {
+    const frag = document.createDocumentFragment();
+    for (const item of items) {
+      const nodeEl = document.createElement("div");
+      nodeEl.className = "pdf-outline-node";
+      nodeEl.setAttribute("role", "treeitem");
+
+      const children = Array.isArray(item.items) && item.items.length > 0 ? item.items : null;
+      if (children && depth >= 1) {
+        nodeEl.classList.add("is-collapsed");
+      }
+
+      const rowEl = document.createElement("div");
+      rowEl.className = "pdf-outline-row";
+      rowEl.style.setProperty("--outline-depth", String(Math.min(depth, 6)));
+
+      if (children) {
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "pdf-outline-toggle";
+        toggleBtn.innerHTML = svgIcon("chevronRight", 12);
+        toggleBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          nodeEl.classList.toggle("is-collapsed");
+        });
+        rowEl.appendChild(toggleBtn);
+      } else {
+        const spacer = document.createElement("span");
+        spacer.className = "pdf-outline-spacer";
+        rowEl.appendChild(spacer);
+      }
+
+      const labelEl = document.createElement("span");
+      labelEl.className = "pdf-outline-label";
+      const titleText = (item.title || "").trim() || "—";
+      labelEl.textContent = titleText;
+      labelEl.title = titleText;
+      rowEl.appendChild(labelEl);
+
+      const pageEl = document.createElement("span");
+      pageEl.className = "pdf-outline-page";
+      rowEl.appendChild(pageEl);
+
+      const entry = { rowEl, pageEl, dest: item.dest || null, pageNum: null };
+      outlineEntries.push(entry);
+
+      rowEl.addEventListener("click", () => {
+        if (entry.pageNum) {
+          goToPage(entry.pageNum);
+        } else if (item.dest) {
+          resolveAndGoToDest(item.dest);
+        } else if (item.url && /^(https?:|mailto:)/i.test(item.url)) {
+          invoke("open_external_url", { url: item.url }).catch((err) =>
+            showToast(String(err), "error")
+          );
+        }
+      });
+
+      nodeEl.appendChild(rowEl);
+
+      if (children) {
+        const childrenEl = document.createElement("div");
+        childrenEl.className = "pdf-outline-children";
+        childrenEl.setAttribute("role", "group");
+        childrenEl.appendChild(buildOutlineNodes(children, depth + 1));
+        nodeEl.appendChild(childrenEl);
+      }
+
+      frag.appendChild(nodeEl);
+    }
+    return frag;
+  };
+
+  const loadOutline = async () => {
+    if (destroyed || !pdfDoc || typeof pdfDoc.getOutline !== "function") return;
+    try {
+      const outline = await pdfDoc.getOutline();
+      if (destroyed || !Array.isArray(outline) || outline.length === 0) return;
+
+      hasOutline = true;
+      outlineEntries = [];
+      outlineTreeEl.innerHTML = "";
+      outlineTreeEl.appendChild(buildOutlineNodes(outline, 0));
+
+      const label = t("preview.pdfOutline");
+      outlineBtn.disabled = false;
+      outlineBtn.title = label;
+      outlineBtn.setAttribute("aria-label", label);
+      outlineBtn.setAttribute("aria-expanded", "false");
+
+      // Resolve page numbers in background so jumping and active highlight stay accurate
+      for (const entry of outlineEntries) {
+        if (destroyed) return;
+        if (!entry.dest) continue;
+        const pNum = await resolveDestPageNumber(entry.dest);
+        if (destroyed) return;
+        if (pNum) {
+          entry.pageNum = pNum;
+          entry.pageEl.textContent = String(pNum);
+        }
+      }
+      syncActiveOutlineItem();
+    } catch {
+      // ignore outline parsing errors
     }
   };
 
@@ -3085,6 +3264,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     if (resumeCalloutEl) dismissResumeCallout();
     if (docKey && numPages > 1) savePdfPage(docKey, currentPage);
     updateToolbarUI();
+    syncActiveOutlineItem();
     const slot = pageSlots[clamped - 1];
     if (slot) {
       const topMargin =
@@ -3141,6 +3321,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       if (resumeCalloutEl) dismissResumeCallout();
       if (docKey && numPages > 1) savePdfPage(docKey, currentPage);
       updateToolbarUI();
+      syncActiveOutlineItem();
       evictDistantPages();
     }
   };
@@ -3164,7 +3345,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     const btn = e.target.closest("[data-pdf-action]");
     if (!btn) return;
     const action = btn.dataset.pdfAction;
-    if (action === "prev") goToPage(currentPage - 1);
+    if (action === "outline") toggleOutline();
+    else if (action === "prev") goToPage(currentPage - 1);
     else if (action === "next") goToPage(currentPage + 1);
     else if (action === "zoom-in") zoomIn();
     else if (action === "zoom-out") zoomOut();
@@ -3230,6 +3412,11 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     } else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       toggleFullscreen();
+    } else if ((e.key === "o" || e.key === "O") && !e.ctrlKey && !e.metaKey) {
+      if (hasOutline) {
+        e.preventDefault();
+        toggleOutline();
+      }
     }
   };
 
@@ -3244,6 +3431,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     requestAnimationFrame(() => positionResumeCallout());
   };
 
+  const onOutlineCloseClick = () => setOutlineOpen(false);
+  outlineCloseBtn.addEventListener("click", onOutlineCloseClick);
   toolbar.addEventListener("click", onToolbarClick);
   viewport.addEventListener("scroll", onViewportScroll, { passive: true });
   viewport.addEventListener("wheel", onViewportWheel, { passive: false });
@@ -3285,6 +3474,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       ro.disconnect();
       ro = null;
     }
+    outlineCloseBtn.removeEventListener("click", onOutlineCloseClick);
     toolbar.removeEventListener("click", onToolbarClick);
     viewport.removeEventListener("scroll", onViewportScroll);
     viewport.removeEventListener("wheel", onViewportWheel);
@@ -3359,6 +3549,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
 
     renderVisiblePages();
+    loadOutline();
 
     if (savedPage && savedPage > 1 && savedPage <= numPages) {
       showResumeCallout(savedPage);

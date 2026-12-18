@@ -59,6 +59,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          clean: ${{ matrix.platform != 'self-hosted' }}
 
       - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
@@ -120,6 +122,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          clean: false
 
       - name: Build Rust Android shared libraries
         working-directory: mobile/rust
@@ -181,6 +185,7 @@ jobs:
           }
           flutter build apk --release --dart-define="APP_VERSION=$version" --android-skip-build-dependency-validation
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Force -ErrorAction SilentlyContinue "Recursos-UPNA_*_android.apk"
           $apkName = "Recursos-UPNA_${version}_android.apk"
           Copy-Item -Force "build\app\outputs\flutter-apk\app-release.apk" $apkName
           [IO.File]::AppendAllText($env:GITHUB_ENV, "APK_PATH=mobile/$apkName`n", [Text.UTF8Encoding]::new($false))
