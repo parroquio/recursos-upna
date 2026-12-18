@@ -11,7 +11,7 @@ Reúne tu **horario de clases, asignaturas, apuntes, MiSitio, anuncios, tareas, 
 ## ¿Qué puedes hacer con Recursos UPNA?
 
 * **Tu horario y aulas al instante (SIGMA):** consulta tus clases en **vista diaria** (saltando automáticamente los fines de semana de viernes a lunes) o **semanal**, con un **desplegable de calendario mensual** para moverte rápidamente a cualquier semana o día. Muestra de forma limpia únicamente la asignatura y el aula, funciona con caché offline y te permite **ocultar clases** pulsando sobre ellas (solo la de ese día o todas las de esa asignatura en ese día y franja horaria, con opción de restaurarlas cuando quieras). En **Android** es la pestaña inicial por defecto al abrir la app.
-* **Tus apuntes siempre a mano:** accede a los archivos de todas tus asignaturas del curso actual y a tu espacio personal **MiSitio**. Puedes ver PDFs, imágenes, vídeos, audios o código sin salir de la app, abrir archivos de Word, Excel o PowerPoint directamente en tu equipo y descargar archivos sueltos o carpetas completas.
+* **Tus apuntes siempre a mano:** accede a los archivos de todas tus asignaturas del curso actual y a tu espacio personal **MiSitio**. Puedes ver PDFs (con visor integrado que permite seleccionar texto y recordar la última página leída), imágenes, vídeos, audios o código sin salir de la app, abrir archivos de Word, Excel o PowerPoint directamente en tu equipo y descargar archivos sueltos o carpetas completas.
 * **Organízalo a tu gusto:** reordena tus asignaturas arrastrándolas, oculta las que no necesites ver y elige en escritorio qué sección quieres abrir por defecto.
 * **Anuncios, tareas, correo interno y citas:** consulta los avisos, entregas y mensajes internos de todas tus asignaturas en un único sitio, recibe **recordatorios automáticos cuando queden menos de 24 horas** para entregar una tarea y accede a las citas de tus asignaturas.
 * **Correo universitario integrado:** lee, responde, organiza y envía correos de tu cuenta de la UPNA sin configurar nada; funciona automáticamente con el mismo usuario y contraseña de MiAulario.
@@ -123,6 +123,7 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
 │       └── crypto.rs            # Cifrado AES-256-GCM (keyring en escritorio / clave en Android)
 ├── ui/                          # Frontend de escritorio (sin Node.js)
 │   ├── assets/                  # Logotipos claro/oscuro
+│   ├── vendor/pdfjs/            # Visor PDF integrado (PDF.js)
 │   ├── index.html
 │   ├── styles.css
 │   ├── i18n.js                  # Traducciones ES / EU / EN
@@ -176,7 +177,7 @@ Esta sección describe en detalle la arquitectura, protocolos, esquema de base d
   * Descarga individual de archivos y descarga recursiva de carpetas completas.
   * Gestión completa en **MiSitio**: subida de archivos y carpetas, creación de directorios (`MKCOL`), renombrado (`MOVE`) y eliminación (`DELETE`).
 * **Visor integrado y caché de apertura nativa:**
-  * Previsualización integrada para **PDF, imágenes (con zoom y pan), vídeo, audio y archivos de texto/código**.
+  * Previsualización integrada para **PDF (motor PDF.js embebido con zoom, pantalla completa, selección de texto y memoria de última página leída en `localStorage`), imágenes (con zoom y pan), vídeo, audio y archivos de texto/código**.
   * Apertura de documentos de **Microsoft Office** (`.docx`, `.xlsx`, `.pptx`, etc.) con la aplicación predeterminada del sistema operativo a través de una caché temporal con límite automático de **500 MB** (política de desalojo por antigüedad).
 
 ### 3. Correo Universitario (IMAP / SMTP)
@@ -261,7 +262,7 @@ Todos los cambios de preferencias se persisten de forma inmediata (guardado auto
 | Capa | Tecnologías y librerías principales |
 | :--- | :--- |
 | **Motor compartido (`core/`)** | Rust (edition 2021), `tokio`, `reqwest` (`rustls-tls`), `quick-xml`, `async-imap`, `tokio-rustls`, `rustls`, `webpki-roots`, `lettre`, `mail-parser`, `rusqlite` (`bundled`), `aes-gcm`, `serde`, `chrono`, `mime_guess`, `percent-encoding` |
-| **Escritorio (`src-tauri/` + `ui/`)** | Tauri v2 (`tray-icon`, `autostart`, `notification`, `opener`, `dialog`, `single-instance`), `keyring`, `windows` (WinRT en Windows), `notify-rust` (macOS/Linux), HTML5, CSS3, JavaScript vanilla |
+| **Escritorio (`src-tauri/` + `ui/`)** | Tauri v2 (`tray-icon`, `autostart`, `notification`, `opener`, `dialog`, `single-instance`), `keyring`, `windows` (WinRT en Windows), `notify-rust` (macOS/Linux), HTML5, CSS3, JavaScript vanilla, PDF.js |
 | **Móvil (`mobile/`)** | Flutter (Dart >= 3.4), `dart:ffi`, `ffi`, `webview_flutter`, `workmanager`, `flutter_local_notifications`, `path_provider`, `shared_preferences`, `open_filex`, `file_picker`, `url_launcher`, `http`, `intl` |
 
 ---
