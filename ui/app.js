@@ -1972,7 +1972,7 @@ function renderFilesTable() {
       dlBtn.textContent = t("files.actionSave");
       dlBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        downloadFile(item.rel_path, item.name, true);
+        downloadFile(item.rel_path, item.name);
       });
 
       acts.appendChild(prevBtn);
@@ -2155,7 +2155,11 @@ async function openExternalFile(item) {
 }
 
 // --- Downloads ---
-async function downloadFile(relPath, fileName, askLocation = true) {
+function shouldAskDownloadLocation() {
+  return Boolean(state.settings?.ask_download_location);
+}
+
+async function downloadFile(relPath, fileName, askLocation = shouldAskDownloadLocation()) {
   if (!state.activeSubject) return;
   try {
     await invoke("download_webdav_file", {
@@ -2171,13 +2175,14 @@ async function downloadFile(relPath, fileName, askLocation = true) {
   }
 }
 
-async function downloadFolder(relPath, folderName) {
+async function downloadFolder(relPath, folderName, askLocation = shouldAskDownloadLocation()) {
   if (!state.activeSubject) return;
   try {
     await invoke("download_webdav_folder", {
       subjectId: state.activeSubject.id,
       relPath,
       folderName,
+      askLocation,
     });
   } catch (err) {
     if (!String(err).includes("cancelada")) {
@@ -3212,10 +3217,11 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
   };
 
-  const renderVisiblePages = () => {
+  const renderVisiblePages = (scrollTopOverride = null) => {
     if (destroyed || !pageSlots.length) return;
-    const viewTop = viewport.scrollTop - 600;
-    const viewBottom = viewport.scrollTop + viewport.clientHeight + 600;
+    const baseTop = scrollTopOverride !== null ? scrollTopOverride : viewport.scrollTop;
+    const viewTop = baseTop - 600;
+    const viewBottom = baseTop + viewport.clientHeight + 600;
     for (let i = 0; i < pageSlots.length; i++) {
       const slot = pageSlots[i];
       const top = slot.offsetTop;
@@ -3256,30 +3262,97 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     applyScaleAndRerender(nextScale, mode);
   };
 
-  const goToPage = (pageNum, { behavior = "smooth" } = {}) => {
+  let lastPageJumpAt = 0;
+  let keyHoldKey = null;
+  let keyHoldDir = 0;
+  let keyHoldDelayTimer = null;
+  let keyHoldInterval = null;
+  const KEY_HOLD_INITIAL_DELAY_MS = 230;
+  const KEY_HOLD_STEP_MS = 140;
+
+  const stopKeyHoldNav = () => {
+    keyHoldKey = null;
+    keyHoldDir = 0;
+    if (keyHoldDelayTimer) {
+      clearTimeout(keyHoldDelayTimer);
+      keyHoldDelayTimer = null;
+    }
+    if (keyHoldInterval) {
+      clearInterval(keyHoldInterval);
+      keyHoldInterval = null;
+    }
+  };
+
+  const goToPage = (pageNum, { behavior = "smooth", preloadDir = 0 } = {}) => {
     if (!numPages) return;
     const clamped = Math.min(numPages, Math.max(1, pageNum));
+    const prevPage = currentPage;
+    const dir = preloadDir || (clamped > prevPage ? 1 : clamped < prevPage ? -1 : 0);
     currentPage = clamped;
     hasUserNavigated = true;
     if (resumeCalloutEl) dismissResumeCallout();
     if (docKey && numPages > 1) savePdfPage(docKey, currentPage);
     updateToolbarUI();
     syncActiveOutlineItem();
+
+    const now = performance.now();
+    const effectiveBehavior = behavior === "smooth" && now - lastPageJumpAt < 220 ? "auto" : behavior;
+    lastPageJumpAt = now;
+
     const slot = pageSlots[clamped - 1];
+    let targetTop = viewport.scrollTop;
     if (slot) {
       const topMargin =
         slot.offsetHeight <= viewport.clientHeight
           ? Math.floor((viewport.clientHeight - slot.offsetHeight) / 2)
           : 16;
-      const targetTop = Math.max(0, slot.offsetTop - topMargin);
-      ignoreScrollUntil = performance.now() + (behavior === "smooth" ? 450 : 100);
-      viewport.scrollTo({
-        top: targetTop,
-        behavior,
-      });
+      targetTop = Math.max(0, slot.offsetTop - topMargin);
+      ignoreScrollUntil = now + (effectiveBehavior === "smooth" ? 380 : 120);
+      if (effectiveBehavior === "auto") {
+        viewport.scrollTop = targetTop;
+      } else {
+        viewport.scrollTo({
+          top: targetTop,
+          behavior: "smooth",
+        });
+      }
     }
-    renderVisiblePages();
+    renderPage(clamped);
+    if (dir !== 0) {
+      const next1 = clamped + dir;
+      const next2 = clamped + dir * 2;
+      if (next1 >= 1 && next1 <= numPages) renderPage(next1);
+      if (next2 >= 1 && next2 <= numPages) renderPage(next2);
+    }
+    renderVisiblePages(targetTop);
     evictDistantPages();
+  };
+
+  const startKeyHoldNav = (key, dir) => {
+    stopKeyHoldNav();
+    keyHoldKey = key;
+    keyHoldDir = dir;
+    goToPage(currentPage + dir, { preloadDir: dir });
+    keyHoldDelayTimer = setTimeout(() => {
+      keyHoldDelayTimer = null;
+      if (destroyed || !isModalVisible(modal) || keyHoldDir === 0) {
+        stopKeyHoldNav();
+        return;
+      }
+      goToPage(currentPage + keyHoldDir, { behavior: "auto", preloadDir: keyHoldDir });
+      keyHoldInterval = setInterval(() => {
+        if (destroyed || !isModalVisible(modal) || keyHoldDir === 0) {
+          stopKeyHoldNav();
+          return;
+        }
+        const next = currentPage + keyHoldDir;
+        if (next < 1 || next > numPages) {
+          stopKeyHoldNav();
+          return;
+        }
+        goToPage(next, { behavior: "auto", preloadDir: keyHoldDir });
+      }, KEY_HOLD_STEP_MS);
+    }, KEY_HOLD_INITIAL_DELAY_MS);
   };
 
   const zoomIn = () => applyScaleAndRerender(scale * 1.2, "custom");
@@ -3396,10 +3469,12 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       applyFitMode(defaultFitMode);
     } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
       e.preventDefault();
-      goToPage(currentPage - 1);
+      if (e.repeat) return;
+      startKeyHoldNav(e.key, -1);
     } else if (e.key === "ArrowRight" || e.key === "PageDown") {
       e.preventDefault();
-      goToPage(currentPage + 1);
+      if (e.repeat) return;
+      startKeyHoldNav(e.key, 1);
     } else if (e.key === "Home") {
       e.preventDefault();
       goToPage(1);
@@ -3431,12 +3506,22 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     requestAnimationFrame(() => positionResumeCallout());
   };
 
+  const onKeyUp = (e) => {
+    if (keyHoldKey && e.key === keyHoldKey) {
+      stopKeyHoldNav();
+    }
+  };
+
+  const onWindowBlur = () => stopKeyHoldNav();
+
   const onOutlineCloseClick = () => setOutlineOpen(false);
   outlineCloseBtn.addEventListener("click", onOutlineCloseClick);
   toolbar.addEventListener("click", onToolbarClick);
   viewport.addEventListener("scroll", onViewportScroll, { passive: true });
   viewport.addEventListener("wheel", onViewportWheel, { passive: false });
   window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", onWindowBlur);
   document.addEventListener("fullscreenchange", onFullscreenChange);
 
   if (typeof ResizeObserver !== "undefined") {
@@ -3459,6 +3544,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       savePdfPage(docKey, currentPage);
     }
     destroyed = true;
+    stopKeyHoldNav();
     dismissResumeCallout(true);
     clearTimeout(resizeTimer);
     if (scrollRaf) {
@@ -3479,6 +3565,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     viewport.removeEventListener("scroll", onViewportScroll);
     viewport.removeEventListener("wheel", onViewportWheel);
     window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", onWindowBlur);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     if (modal) modal.classList.remove("is-fullscreen");
     restoreWindowFromFullscreen();
@@ -3953,6 +4041,7 @@ function buildSettingsPayloadFromForm() {
     ui_language: $("set-language").value,
     default_view: $("set-default-view").value || "files",
     download_dir: $("set-download-dir").value.trim() || null,
+    ask_download_location: $("set-ask-download-location")?.checked ?? false,
     mail_first_name: $("set-mail-first-name").value.trim(),
     mail_last_name: $("set-mail-last-name").value.trim(),
     mail_domain: detectMailDomain(username),
@@ -4001,6 +4090,9 @@ function populateSettingsForm() {
   $("set-username").value = s.username || "";
   $("set-new-password").value = "";
   $("set-download-dir").value = s.download_dir || "";
+  if ($("set-ask-download-location")) {
+    $("set-ask-download-location").checked = Boolean(s.ask_download_location);
+  }
   $("set-mail-first-name").value = s.mail_first_name || "";
   $("set-mail-last-name").value = s.mail_last_name || "";
   $("set-mail-signature-enabled").checked = Boolean(s.mail_signature_enabled);
@@ -4586,11 +4678,11 @@ async function saveSubjectsEditModal() {
   $("btn-preview-download").addEventListener("click", () => {
     if (!state.activePreview) return;
     if (state.activePreview.isSakaiAttachment) {
-      downloadSakaiAttachment(state.activePreview.url, state.activePreview.file_name, true);
+      downloadSakaiAttachment(state.activePreview.url, state.activePreview.file_name);
     } else if (state.activePreview.isMisitio) {
-      downloadMisitioFile(state.activePreview.relPath, state.activePreview.file_name, true);
+      downloadMisitioFile(state.activePreview.relPath, state.activePreview.file_name);
     } else {
-      downloadFile(state.activePreview.relPath, state.activePreview.file_name, true);
+      downloadFile(state.activePreview.relPath, state.activePreview.file_name);
     }
   });
 
@@ -4640,6 +4732,8 @@ async function saveSubjectsEditModal() {
       persistSettings();
     }
   });
+
+  $("set-ask-download-location")?.addEventListener("change", () => persistSettings());
 
   $("set-autostart").addEventListener("change", () => {
     syncAutostartDependentControls();
@@ -5107,7 +5201,7 @@ function renderMisitioTable() {
       dlBtn.textContent = t("files.actionSave");
       dlBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        downloadMisitioFile(item.rel_path, item.name, true);
+        downloadMisitioFile(item.rel_path, item.name);
       });
 
       acts.append(prevBtn, dlBtn);
@@ -5212,7 +5306,7 @@ async function openMisitioPreview(item) {
   }
 }
 
-async function downloadMisitioFile(relPath, fileName, askLocation = true) {
+async function downloadMisitioFile(relPath, fileName, askLocation = shouldAskDownloadLocation()) {
   try {
     await invoke("misitio_download_file", { relPath, fileName, askLocation });
   } catch (err) {
@@ -5222,9 +5316,9 @@ async function downloadMisitioFile(relPath, fileName, askLocation = true) {
   }
 }
 
-async function downloadMisitioFolder(relPath, folderName) {
+async function downloadMisitioFolder(relPath, folderName, askLocation = shouldAskDownloadLocation()) {
   try {
-    await invoke("misitio_download_folder", { relPath, folderName });
+    await invoke("misitio_download_folder", { relPath, folderName, askLocation });
   } catch (err) {
     if (!String(err).includes("cancelada")) {
       showToast(t("files.toastFolderDownloadError", { err }), "error");
@@ -6553,7 +6647,7 @@ async function openSakaiAttachmentPreview(url, name = "") {
   }
 }
 
-async function downloadSakaiAttachment(url, fileName, askLocation = true) {
+async function downloadSakaiAttachment(url, fileName, askLocation = shouldAskDownloadLocation()) {
   try {
     await invoke("download_sakai_attachment", {
       url,
@@ -7846,7 +7940,7 @@ function renderMailDetail(detail) {
             folder: detail.folder,
             uid: detail.uid,
             attachmentIndex: att.index,
-            saveAs: false,
+            saveAs: shouldAskDownloadLocation(),
           });
         } catch (err) {
           showToast(String(err), "error");
