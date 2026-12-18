@@ -1453,6 +1453,7 @@ async fn download_webdav_folder(
     subject_id: i64,
     rel_path: String,
     folder_name: String,
+    ask_location: Option<bool>,
 ) -> Result<FolderDownloadSummary, String> {
     let (user, pass) = get_active_credentials(&state)?;
     let subject = state
@@ -1461,12 +1462,23 @@ async fn download_webdav_folder(
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
     let root = resolve_subject_root(&state, &subject).await;
 
-    let picked = app.dialog().file().blocking_pick_folder();
-    let base_dir: PathBuf = match picked {
-        Some(fp) => fp
-            .into_path()
-            .map_err(|e| format!("Carpeta no válida: {e}"))?,
-        None => return Err("Descarga cancelada".to_string()),
+    let base_dir: PathBuf = if ask_location.unwrap_or(false) {
+        let picked = app.dialog().file().blocking_pick_folder();
+        match picked {
+            Some(fp) => fp
+                .into_path()
+                .map_err(|e| format!("Carpeta no válida: {e}"))?,
+            None => return Err("Descarga cancelada".to_string()),
+        }
+    } else {
+        state
+            .db
+            .get_user_settings()?
+            .and_then(|s| s.download_dir)
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .unwrap_or_else(|| state.db.app_data_dir().join("downloads"))
     };
 
     let target_name = if folder_name.trim().is_empty() {
@@ -1680,14 +1692,26 @@ async fn misitio_download_folder(
     state: State<'_, AppState>,
     rel_path: String,
     folder_name: String,
+    ask_location: Option<bool>,
 ) -> Result<FolderDownloadSummary, String> {
     let (user, pass) = get_active_credentials(&state)?;
     let root = webdav::misitio_root_segment(&user);
 
-    let picked = app.dialog().file().blocking_pick_folder();
-    let base_dir: PathBuf = match picked {
-        Some(fp) => fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?,
-        None => return Err("Descarga cancelada".to_string()),
+    let base_dir: PathBuf = if ask_location.unwrap_or(false) {
+        let picked = app.dialog().file().blocking_pick_folder();
+        match picked {
+            Some(fp) => fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?,
+            None => return Err("Descarga cancelada".to_string()),
+        }
+    } else {
+        state
+            .db
+            .get_user_settings()?
+            .and_then(|s| s.download_dir)
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .unwrap_or_else(|| state.db.app_data_dir().join("downloads"))
     };
 
     let target_name = if folder_name.trim().is_empty() {

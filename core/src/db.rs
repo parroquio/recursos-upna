@@ -37,6 +37,8 @@ pub struct UserSettings {
     pub default_view: String,
     pub download_dir: Option<String>,
     #[serde(default)]
+    pub ask_download_location: bool,
+    #[serde(default)]
     pub mail_first_name: String,
     #[serde(default)]
     pub mail_last_name: String,
@@ -255,6 +257,10 @@ impl Database {
             [],
         );
         let _ = conn.execute(
+            "ALTER TABLE user_config ADD COLUMN ask_download_location INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
             "ALTER TABLE assignments ADD COLUMN due_soon_notified INTEGER NOT NULL DEFAULT 0",
             [],
         );
@@ -304,7 +310,7 @@ impl Database {
                     mail_first_name, mail_last_name, mail_domain,
                     mail_signature_enabled, mail_signature,
                     notif_downloads, notif_mail, notif_announcements, notif_announcements_general,
-                    notif_assignments, notif_due_soon, notif_internal_mail
+                    notif_assignments, notif_due_soon, notif_internal_mail, ask_download_location
              FROM user_config WHERE id = 1",
             [],
             |row| {
@@ -329,6 +335,7 @@ impl Database {
                     ui_language: normalize_ui_language(&row.get::<_, String>(8)?).to_string(),
                     default_view: normalize_default_view(&row.get::<_, String>(9)?).to_string(),
                     download_dir: row.get(10)?,
+                    ask_download_location: row.get::<_, i32>(23)? != 0,
                     mail_first_name: row.get(11)?,
                     mail_last_name: row.get(12)?,
                     mail_domain: detected_domain,
@@ -451,6 +458,7 @@ impl Database {
                 notif_assignments = ?21,
                 notif_due_soon = ?22,
                 notif_internal_mail = ?23,
+                ask_download_location = ?24,
                 updated_at = CURRENT_TIMESTAMP
              WHERE id = 1",
             params![
@@ -477,6 +485,7 @@ impl Database {
                 settings.notif_assignments as i32,
                 settings.notif_due_soon as i32,
                 settings.notif_internal_mail as i32,
+                settings.ask_download_location as i32,
             ],
         )
         .map_err(|e| format!("Error actualizando ajustes: {e}"))?;

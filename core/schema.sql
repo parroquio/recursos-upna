@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS user_config (
     ui_language         TEXT NOT NULL DEFAULT 'es',
     default_view        TEXT NOT NULL DEFAULT 'files',
     download_dir        TEXT,
+    ask_download_location INTEGER NOT NULL DEFAULT 0,
     mail_first_name     TEXT NOT NULL DEFAULT '',
     mail_last_name      TEXT NOT NULL DEFAULT '',
     mail_domain         TEXT NOT NULL DEFAULT 'e.unavarra.es',
