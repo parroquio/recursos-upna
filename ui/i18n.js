@@ -503,6 +503,9 @@
       "preview.pdfFullscreen": "Pantalla completa (F)",
       "preview.pdfExitFullscreen": "Salir de pantalla completa (Esc)",
       "preview.pdfRendering": "Cargando documento PDF...",
+      "preview.pdfResumeTitle": "¿Continuar donde lo dejaste?",
+      "preview.pdfResumeSubtitle": "Ir a la página {page} de {total}",
+      "preview.pdfResumeDismiss": "Descartar",
 
       // App updated modal
       "updated.title": "Se ha actualizado la app",
@@ -1028,6 +1031,9 @@
       "preview.pdfFullscreen": "Pantaila osoa (F)",
       "preview.pdfExitFullscreen": "Irten pantaila osotik (Esc)",
       "preview.pdfRendering": "PDF dokumentua kargatzen...",
+      "preview.pdfResumeTitle": "Utzi zenuen lekuan jarraitu?",
+      "preview.pdfResumeSubtitle": "Joan {page}. orrialdera ({total}(e)tik)",
+      "preview.pdfResumeDismiss": "Baztertu",
 
       // App updated modal
       "updated.title": "Aplikazioa eguneratu da",
@@ -1553,6 +1559,9 @@
       "preview.pdfFullscreen": "Fullscreen (F)",
       "preview.pdfExitFullscreen": "Exit fullscreen (Esc)",
       "preview.pdfRendering": "Loading PDF document...",
+      "preview.pdfResumeTitle": "Pick up where you left off?",
+      "preview.pdfResumeSubtitle": "Go to page {page} of {total}",
+      "preview.pdfResumeDismiss": "Dismiss",
 
       // App updated modal
       "updated.title": "App updated",
