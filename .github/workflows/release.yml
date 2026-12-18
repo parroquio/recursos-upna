@@ -280,6 +280,8 @@ jobs:
               echo "<details>"
               echo "<summary>Changelog</summary>"
               echo ""
+              echo ""
+              echo ""  
               echo "$CHANGELOG"
               echo ""
               echo "</details>"
