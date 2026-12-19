@@ -340,6 +340,7 @@
                   <th class="sortable-th sort-active" data-sort="name"><span data-i18n="files.colName">Nombre</span> <span class="sort-indicator">▲</span></th>
                   <th class="sortable-th" data-sort="type" style="width: 110px;"><span data-i18n="files.colType">Tipo</span> <span class="sort-indicator"></span></th>
                   <th class="sortable-th" data-sort="size" style="width: 110px;"><span data-i18n="files.colSize">Tamaño</span> <span class="sort-indicator"></span></th>
+                  <th class="sortable-th" data-sort="pages" style="width: 96px;"><span data-i18n="files.colPages">Páginas</span> <span class="sort-indicator"></span></th>
                   <th class="sortable-th" data-sort="date" style="width: 170px;"><span data-i18n="files.colModified">Modificado</span> <span class="sort-indicator"></span></th>
                   <th style="width: 150px; text-align: right;" data-i18n="files.colActions">Acciones</th>
                 </tr>
@@ -1062,6 +1063,12 @@
       <header class="preview-header">
         <div class="preview-title-wrap">
           <h3 id="preview-filename" data-i18n="preview.title">Vista previa</h3>
+          <div id="preview-pdf-progress" class="preview-pdf-progress hidden" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="preview-pdf-progress-track">
+              <div id="preview-pdf-progress-fill" class="preview-pdf-progress-fill"></div>
+            </div>
+            <span id="preview-pdf-progress-pct" class="preview-pdf-progress-pct">0%</span>
+          </div>
           <span id="preview-meta" class="badge"></span>
         </div>
         <div class="preview-actions">

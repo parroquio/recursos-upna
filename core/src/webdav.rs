@@ -261,6 +261,50 @@ pub async fn download_file_bytes_for_root(
         .map_err(|e| format!("Error leyendo bytes del archivo: {e}"))
 }
 
+/// Downloads a byte range of a file from WebDAV.
+/// Returns `(bytes, is_partial)` where `is_partial` is true when the server responded with HTTP 206.
+pub async fn download_file_range_for_root(
+    username: &str,
+    password: &str,
+    root_seg: &str,
+    rel_path: &str,
+    range_header: &str,
+) -> Result<(Vec<u8>, bool), String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(20))
+        .user_agent("Recursos-UPNA/0.1")
+        .build()
+        .map_err(|e| format!("Error creando cliente HTTP: {e}"))?;
+    let url = build_webdav_url_for_root(root_seg, rel_path);
+
+    let resp = client
+        .get(&url)
+        .basic_auth(username, Some(password))
+        .header("Range", range_header)
+        .send()
+        .await
+        .map_err(|e| format!("Error descargando rango del archivo: {e}"))?;
+
+    let status = resp.status();
+    if status.as_u16() == 206 {
+        let bytes = resp
+            .bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| format!("Error leyendo rango: {e}"))?;
+        Ok((bytes, true))
+    } else if status.is_success() {
+        let bytes = resp
+            .bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| format!("Error leyendo archivo: {e}"))?;
+        Ok((bytes, false))
+    } else {
+        Err(format!("Error descargando rango: HTTP {status}"))
+    }
+}
+
 /// Downloads a single file and returns its raw bytes.
 pub async fn download_file_bytes(
     username: &str,

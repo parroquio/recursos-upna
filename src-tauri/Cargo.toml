@@ -1,6 +1,6 @@
 [package]
 name = "recursos-upna"
-version = "5.5.1"
+version = "6.0.0"
 description = "Cliente WebDAV multiplataforma para asignaturas universitarias"
 license = "GPL-3.0-or-later"
 authors = ["parroquio"]
@@ -33,6 +33,7 @@ aes-gcm = "0.10"
 rand = "0.8"
 keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service"] }
 base64 = "0.22"
+flate2 = "1"
 percent-encoding = "2"
 mime_guess = "2"
 chrono = { version = "0.4", features = ["serde"] }

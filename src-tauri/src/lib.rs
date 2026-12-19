@@ -974,6 +974,265 @@ async fn preview_webdav_file(
     })
 }
 
+fn pdf_find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn pdf_rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return None;
+    }
+    haystack.windows(needle.len()).rposition(|w| w == needle)
+}
+
+fn pdf_extract_uint_after(dict: &[u8], key: &[u8]) -> Option<u32> {
+    let mut i = 0;
+    while i + key.len() < dict.len() {
+        if &dict[i..i + key.len()] == key {
+            let after = i + key.len();
+            if dict[after].is_ascii_whitespace() {
+                let mut j = after;
+                while j < dict.len() && dict[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                let start = j;
+                while j < dict.len() && dict[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > start {
+                    if let Ok(s) = std::str::from_utf8(&dict[start..j]) {
+                        if let Ok(val) = s.parse::<u32>() {
+                            if val > 0 {
+                                return Some(val);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn pdf_contains_type(dict: &[u8], target: &[u8]) -> bool {
+    let needle = b"/Type";
+    let mut i = 0;
+    while i + needle.len() < dict.len() {
+        if &dict[i..i + needle.len()] == needle {
+            let mut j = i + needle.len();
+            while j < dict.len() && dict[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j + target.len() <= dict.len() && &dict[j..j + target.len()] == target {
+                let after = j + target.len();
+                if after >= dict.len()
+                    || !(dict[after].is_ascii_alphanumeric() || dict[after] == b'_')
+                {
+                    return true;
+                }
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+fn pdf_iter_dicts(bytes: &[u8]) -> Vec<&[u8]> {
+    let mut dicts = Vec::new();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'<' && bytes[i + 1] == b'<' {
+            let start = i;
+            let mut depth = 1usize;
+            i += 2;
+            while i + 1 < bytes.len() && depth > 0 {
+                if bytes[i] == b'<' && bytes[i + 1] == b'<' {
+                    depth += 1;
+                    i += 2;
+                } else if bytes[i] == b'>' && bytes[i + 1] == b'>' {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+                if i - start > 8192 {
+                    break;
+                }
+            }
+            if depth == 0 {
+                dicts.push(&bytes[start..i]);
+            }
+        } else {
+            i += 1;
+        }
+    }
+    dicts
+}
+
+fn pdf_find_pages_count_in_bytes(bytes: &[u8]) -> Option<u32> {
+    // 1. Check linearization dictionary near start of file
+    let head = &bytes[..bytes.len().min(4096)];
+    for dict in pdf_iter_dicts(head) {
+        if pdf_find_bytes(dict, b"/Linearized").is_some() {
+            if let Some(n) = pdf_extract_uint_after(dict, b"/N") {
+                return Some(n);
+            }
+        }
+    }
+
+    // 2. Look for /Type /Pages dictionaries
+    let mut last_root_count: Option<u32> = None;
+    let mut max_count: Option<u32> = None;
+    for dict in pdf_iter_dicts(bytes) {
+        if !pdf_contains_type(dict, b"/Pages") {
+            continue;
+        }
+        if let Some(count) = pdf_extract_uint_after(dict, b"/Count") {
+            if pdf_find_bytes(dict, b"/Parent").is_none() {
+                last_root_count = Some(count);
+            }
+            max_count = Some(max_count.map_or(count, |m| m.max(count)));
+        }
+    }
+    last_root_count.or(max_count)
+}
+
+fn parse_pdf_page_count(bytes: &[u8], allow_fallback_page_scan: bool) -> Option<u32> {
+    use std::io::Read;
+
+    if let Some(count) = pdf_find_pages_count_in_bytes(bytes) {
+        return Some(count);
+    }
+
+    // Check compressed object streams (/Type /ObjStm with /FlateDecode)
+    let mut decompressed_chunks: Vec<Vec<u8>> = Vec::new();
+    let mut search_from = 0usize;
+    let mut streams_checked = 0usize;
+    while search_from < bytes.len() && streams_checked < 40 {
+        let Some(rel_pos) = pdf_find_bytes(&bytes[search_from..], b"/ObjStm") else {
+            break;
+        };
+        let pos = search_from + rel_pos;
+        search_from = pos + 7;
+
+        let dict_start = pdf_rfind_bytes(&bytes[..pos], b"<<").unwrap_or(pos.saturating_sub(256));
+        let stream_window_end = bytes.len().min(pos + 512);
+        let Some(stream_rel) = pdf_find_bytes(&bytes[pos..stream_window_end], b"stream") else {
+            continue;
+        };
+        let header = &bytes[dict_start..pos + stream_rel];
+        if pdf_find_bytes(header, b"/FlateDecode").is_none() {
+            continue;
+        }
+        let mut data_start = pos + stream_rel + 6;
+        if bytes.get(data_start) == Some(&b'\r') {
+            data_start += 1;
+        }
+        if bytes.get(data_start) == Some(&b'\n') {
+            data_start += 1;
+        }
+        if data_start >= bytes.len() {
+            continue;
+        }
+        let Some(end_rel) = pdf_find_bytes(&bytes[data_start..], b"endstream") else {
+            continue;
+        };
+        let compressed = &bytes[data_start..data_start + end_rel];
+        streams_checked += 1;
+
+        let mut decoder = flate2::read::ZlibDecoder::new(compressed);
+        let mut out = Vec::new();
+        if decoder.read_to_end(&mut out).is_ok() && !out.is_empty() {
+            if let Some(count) = pdf_find_pages_count_in_bytes(&out) {
+                return Some(count);
+            }
+            if allow_fallback_page_scan {
+                decompressed_chunks.push(out);
+            }
+        }
+    }
+
+    if allow_fallback_page_scan {
+        let mut page_count = 0u32;
+        for src in std::iter::once(bytes).chain(decompressed_chunks.iter().map(|v| v.as_slice())) {
+            for dict in pdf_iter_dicts(src) {
+                if pdf_contains_type(dict, b"/Page") {
+                    page_count = page_count.saturating_add(1);
+                }
+            }
+        }
+        if page_count > 0 {
+            return Some(page_count);
+        }
+    }
+
+    None
+}
+
+#[tauri::command]
+async fn get_webdav_pdf_page_count(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    subject_id: i64,
+    rel_path: String,
+    file_name: String,
+    file_size: Option<u64>,
+) -> Result<Option<u32>, String> {
+    let (user, pass) = get_active_credentials(&state)?;
+    let subject = state
+        .db
+        .get_subject(subject_id)?
+        .ok_or_else(|| "Asignatura no encontrada".to_string())?;
+
+    // 1. Check temp preview cache first (instant, zero network)
+    let cache_root = get_temp_cache_root(&app, &state);
+    let cache_path = cache_root
+        .join(webdav::sanitize_filename(&subject.code))
+        .join(webdav::sanitize_filename(&file_name));
+    if let Ok(cached_bytes) = tokio::fs::read(&cache_path).await {
+        if let Some(count) = parse_pdf_page_count(&cached_bytes, true) {
+            return Ok(Some(count));
+        }
+    }
+
+    let root = resolve_subject_root(&state, &subject).await;
+
+    // 2. Fetch first 64 KB (linearized PDFs and small PDFs)
+    let (head_bytes, is_partial) =
+        webdav::download_file_range_for_root(&user, &pass, &root, &rel_path, "bytes=0-65535").await?;
+    if let Some(count) = parse_pdf_page_count(&head_bytes, !is_partial) {
+        return Ok(Some(count));
+    }
+    if !is_partial {
+        return Ok(None);
+    }
+
+    // 3. Fetch last 131 KB (standard PDFs store root /Pages and xref near EOF)
+    if let Ok((tail_bytes, _)) =
+        webdav::download_file_range_for_root(&user, &pass, &root, &rel_path, "bytes=-131072").await
+    {
+        if let Some(count) = parse_pdf_page_count(&tail_bytes, false) {
+            return Ok(Some(count));
+        }
+    }
+
+    // 4. Fallback: full download for reasonably sized PDFs (<= 12 MB) when page tree is in middle
+    let known_size = file_size.unwrap_or(0);
+    if known_size == 0 || known_size <= 12 * 1024 * 1024 {
+        if let Ok(full_bytes) =
+            webdav::download_file_bytes_for_root(&user, &pass, &root, &rel_path).await
+        {
+            return Ok(parse_pdf_page_count(&full_bytes, true));
+        }
+    }
+
+    Ok(None)
+}
+
 #[tauri::command]
 async fn open_webdav_file_external(
     app: AppHandle,
@@ -1854,6 +2113,7 @@ async fn download_webdav_batch(
     state: State<'_, AppState>,
     subject_id: i64,
     items: Vec<BatchWebDavItem>,
+    ask_location: Option<bool>,
 ) -> Result<FolderDownloadSummary, String> {
     if items.is_empty() {
         return Err("No hay elementos seleccionados.".to_string());
@@ -1865,10 +2125,21 @@ async fn download_webdav_batch(
         .ok_or_else(|| "Asignatura no encontrada".to_string())?;
     let root = resolve_subject_root(&state, &subject).await;
 
-    let picked = app.dialog().file().blocking_pick_folder();
-    let base_dir: PathBuf = match picked {
-        Some(fp) => fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?,
-        None => return Err("Descarga cancelada".to_string()),
+    let base_dir: PathBuf = if ask_location.unwrap_or(false) {
+        let picked = app.dialog().file().blocking_pick_folder();
+        match picked {
+            Some(fp) => fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?,
+            None => return Err("Descarga cancelada".to_string()),
+        }
+    } else {
+        state
+            .db
+            .get_user_settings()?
+            .and_then(|s| s.download_dir)
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .unwrap_or_else(|| state.db.app_data_dir().join("downloads"))
     };
 
     let summary = run_tracked_batch_download(
@@ -1912,6 +2183,7 @@ async fn misitio_download_batch(
     app: AppHandle,
     state: State<'_, AppState>,
     items: Vec<BatchWebDavItem>,
+    ask_location: Option<bool>,
 ) -> Result<FolderDownloadSummary, String> {
     if items.is_empty() {
         return Err("No hay elementos seleccionados.".to_string());
@@ -1919,10 +2191,21 @@ async fn misitio_download_batch(
     let (user, pass) = get_active_credentials(&state)?;
     let root = webdav::misitio_root_segment(&user);
 
-    let picked = app.dialog().file().blocking_pick_folder();
-    let base_dir: PathBuf = match picked {
-        Some(fp) => fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?,
-        None => return Err("Descarga cancelada".to_string()),
+    let base_dir: PathBuf = if ask_location.unwrap_or(false) {
+        let picked = app.dialog().file().blocking_pick_folder();
+        match picked {
+            Some(fp) => fp.into_path().map_err(|e| format!("Carpeta no válida: {e}"))?,
+            None => return Err("Descarga cancelada".to_string()),
+        }
+    } else {
+        state
+            .db
+            .get_user_settings()?
+            .and_then(|s| s.download_dir)
+            .filter(|d| !d.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| app.path().download_dir().ok())
+            .unwrap_or_else(|| state.db.app_data_dir().join("downloads"))
     };
 
     let summary = run_tracked_batch_download(
@@ -4789,6 +5072,7 @@ pub fn run() {
             get_subject_webdav_url,
             list_webdav_dir,
             preview_webdav_file,
+            get_webdav_pdf_page_count,
             open_webdav_file_external,
             open_local_file,
             download_webdav_file,
