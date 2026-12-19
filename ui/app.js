@@ -2851,8 +2851,12 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   let activeTextTasks = new Map(); // pageNum -> TextLayerRenderTask
   let renderedGeneration = new Map(); // pageNum -> generation (canvas rendered)
   let renderedHeavyGeneration = new Map(); // pageNum -> generation (text + links rendered)
+  let inFlightCanvasGen = new Map(); // pageNum -> generation currently rendering canvas
+  let inFlightHeavyGen = new Map(); // pageNum -> generation currently rendering text/links
   let isFastKeyScrolling = false;
   let hydrateHeavyTimer = null;
+  let bgPrerenderTimer = null;
+  let bgPrerenderToken = 0;
   let io = null;
   let ro = null;
   let scrollRaf = null;
@@ -3470,6 +3474,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       }
     }
     activeTextTasks.clear();
+    inFlightCanvasGen.clear();
+    inFlightHeavyGen.clear();
   };
 
   const getPdfDocKey = () => {
@@ -3765,13 +3771,15 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   };
 
   const evictDistantPages = () => {
-    const keepRadius = 10;
+    // Keep the entire PDF cached in memory for typical documents (<= 80 pages)
+    if (numPages <= 80) return;
+    const keepRadius = 35;
     for (let i = 0; i < pageSlots.length; i++) {
       const pageNum = i + 1;
       if (Math.abs(pageNum - currentPage) > keepRadius) {
         const slot = pageSlots[i];
         const canvas = slot.querySelector("canvas");
-        if (canvas && !activeRenderTasks.has(pageNum)) {
+        if (canvas && !activeRenderTasks.has(pageNum) && !inFlightCanvasGen.has(pageNum)) {
           canvas.width = 0;
           canvas.height = 0;
           canvas.remove();
@@ -3784,32 +3792,22 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
   };
 
-  const renderPage = async (pageNum, { forceHeavyLayers = false } = {}) => {
+  const renderPage = async (pageNum, { forceHeavyLayers = false, canvasOnly = false } = {}) => {
     if (destroyed || !pdfDoc || pageNum < 1 || pageNum > numPages) return;
     const gen = renderGeneration;
-    const wantHeavy = forceHeavyLayers || !isFastKeyScrolling;
+    const wantHeavy = !canvasOnly && (forceHeavyLayers || !isFastKeyScrolling);
     const canvasDone = renderedGeneration.get(pageNum) === gen;
     const heavyDone = renderedHeavyGeneration.get(pageNum) === gen;
     if (canvasDone && (!wantHeavy || heavyDone)) return;
 
-    const existing = !canvasDone ? activeRenderTasks.get(pageNum) : null;
-    if (existing) {
-      try {
-        existing.cancel();
-      } catch {
-        // ignore
-      }
-      activeRenderTasks.delete(pageNum);
-    }
+    // Never cancel an already in-flight render of the same generation!
+    if (!canvasDone && inFlightCanvasGen.get(pageNum) === gen) return;
+    if (canvasDone && wantHeavy && !heavyDone && inFlightHeavyGen.get(pageNum) === gen) return;
 
-    const existingText = wantHeavy && !heavyDone ? activeTextTasks.get(pageNum) : null;
-    if (existingText) {
-      try {
-        existingText.cancel();
-      } catch {
-        // ignore
-      }
-      activeTextTasks.delete(pageNum);
+    if (!canvasDone) {
+      inFlightCanvasGen.set(pageNum, gen);
+    } else if (wantHeavy) {
+      inFlightHeavyGen.set(pageNum, gen);
     }
 
     try {
@@ -3829,7 +3827,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       slot.style.height = `${cssH}px`;
 
       if (!canvasDone) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+        const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
         const canvas = document.createElement("canvas");
         canvas.className = "pdf-page-canvas";
         canvas.width = Math.max(1, Math.floor(vp.width * dpr));
@@ -3850,6 +3848,9 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
 
         await renderTask.promise;
         activeRenderTasks.delete(pageNum);
+        if (inFlightCanvasGen.get(pageNum) === gen) {
+          inFlightCanvasGen.delete(pageNum);
+        }
 
         if (destroyed || gen !== renderGeneration) return;
 
@@ -3872,6 +3873,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       }
 
       if (renderedHeavyGeneration.get(pageNum) === gen) return;
+      inFlightHeavyGen.set(pageNum, gen);
 
       // Text selection layer
       if (typeof pdfjsLib.renderTextLayer === "function") {
@@ -3964,17 +3966,69 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       }
 
       renderedHeavyGeneration.set(pageNum, gen);
+      if (inFlightHeavyGen.get(pageNum) === gen) {
+        inFlightHeavyGen.delete(pageNum);
+      }
     } catch (err) {
       activeRenderTasks.delete(pageNum);
+      if (inFlightCanvasGen.get(pageNum) === gen) inFlightCanvasGen.delete(pageNum);
+      if (inFlightHeavyGen.get(pageNum) === gen) inFlightHeavyGen.delete(pageNum);
       if (err && err.name === "RenderingCancelledException") return;
+    } finally {
+      if (inFlightCanvasGen.get(pageNum) === gen) inFlightCanvasGen.delete(pageNum);
+      if (inFlightHeavyGen.get(pageNum) === gen) inFlightHeavyGen.delete(pageNum);
     }
+  };
+
+  const stopBackgroundPrerender = () => {
+    bgPrerenderToken += 1;
+    clearTimeout(bgPrerenderTimer);
+    bgPrerenderTimer = null;
+  };
+
+  const startBackgroundPrerender = () => {
+    stopBackgroundPrerender();
+    if (destroyed || !pdfDoc || numPages <= 1) return;
+    const token = bgPrerenderToken;
+    const gen = renderGeneration;
+    const maxRadius = numPages <= 80 ? numPages : 35;
+
+    const pickNextPageToCache = () => {
+      for (let dist = 1; dist <= maxRadius; dist++) {
+        const forward = currentPage + dist;
+        if (forward <= numPages && renderedGeneration.get(forward) !== gen && inFlightCanvasGen.get(forward) !== gen) {
+          return forward;
+        }
+        const backward = currentPage - dist;
+        if (backward >= 1 && renderedGeneration.get(backward) !== gen && inFlightCanvasGen.get(backward) !== gen) {
+          return backward;
+        }
+      }
+      return null;
+    };
+
+    const pump = async () => {
+      bgPrerenderTimer = null;
+      if (destroyed || token !== bgPrerenderToken || gen !== renderGeneration) return;
+      if (isFastKeyScrolling || isPrinting || isCapturing) {
+        bgPrerenderTimer = setTimeout(pump, 120);
+        return;
+      }
+      const nextPage = pickNextPageToCache();
+      if (!nextPage) return;
+      await renderPage(nextPage, { canvasOnly: true });
+      if (destroyed || token !== bgPrerenderToken || gen !== renderGeneration) return;
+      bgPrerenderTimer = setTimeout(pump, 16);
+    };
+
+    bgPrerenderTimer = setTimeout(pump, 120);
   };
 
   const renderVisiblePages = (scrollTopOverride = null, lookaheadDir = 0) => {
     if (destroyed || !pageSlots.length) return;
     const baseTop = scrollTopOverride !== null ? scrollTopOverride : viewport.scrollTop;
-    const padTop = lookaheadDir < 0 ? 1800 : 600;
-    const padBottom = lookaheadDir > 0 ? 1800 : 600;
+    const padTop = lookaheadDir < 0 ? 3600 : 800;
+    const padBottom = lookaheadDir > 0 ? 3600 : 800;
     const viewTop = baseTop - padTop;
     const viewBottom = baseTop + viewport.clientHeight + padBottom;
     for (let i = 0; i < pageSlots.length; i++) {
@@ -3998,6 +4052,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     scale = clamped;
     fitMode = nextFitMode;
     renderGeneration += 1;
+    stopBackgroundPrerender();
     cancelAllRenders();
     renderedGeneration.clear();
     renderedHeavyGeneration.clear();
@@ -4011,6 +4066,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
     renderVisiblePages();
     syncScrollProgress(true);
+    startBackgroundPrerender();
   };
 
   const applyFitMode = (mode) => {
@@ -4035,6 +4091,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       if (destroyed || isFastKeyScrolling) return;
       renderVisiblePages();
       evictDistantPages();
+      startBackgroundPrerender();
     }, 120);
   };
 
@@ -4118,11 +4175,11 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
 
     const slot = pageSlots[currentPage - 1] || pageSlots[0];
     const slotH = Math.max(300, slot?.offsetHeight || viewport.clientHeight || 800);
-    // ~2.0 pages/sec for Left/Right/PageUp/PageDown (fast yet clearly readable), ~1.4 pages/sec for Up/Down
+    // ~4.0 pages/sec for Left/Right/PageUp/PageDown (2x faster), ~2.8 pages/sec for Up/Down
     const pxPerSec =
       keyHoldMode === "page"
-        ? Math.max(850, Math.min(2300, slotH * 2.0))
-        : Math.max(650, Math.min(1700, slotH * 1.4));
+        ? Math.max(1700, Math.min(4600, slotH * 4.0))
+        : Math.max(1300, Math.min(3400, slotH * 2.8));
 
     const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
     const nextTop = Math.max(0, Math.min(maxScroll, viewport.scrollTop + keyHoldDir * pxPerSec * dt));
@@ -4428,6 +4485,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     destroyed = true;
     state.pdfViewerActions = null;
     stopKeyHoldNav();
+    stopBackgroundPrerender();
     dismissResumeCallout(true);
     cleanupPrintContainer();
     setPreviewPdfProgressVisible(false);
@@ -4545,6 +4603,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
 
     renderVisiblePages();
+    startBackgroundPrerender();
     loadOutline();
 
     if (savedPage && savedPage > 1 && savedPage < numPages) {
