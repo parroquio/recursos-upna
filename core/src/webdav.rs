@@ -379,9 +379,29 @@ where
     file.flush()
         .await
         .map_err(|e| format!("Error guardando archivo local: {e}"))?;
+    drop(file);
+    touch_file_timestamps_now(dest_path);
     on_progress(downloaded, total.or(Some(downloaded)));
 
     Ok(downloaded)
+}
+
+/// Updates a file's creation (on Windows), modification, and access timestamps to the current time
+/// so downloaded or re-downloaded files always appear at the top of the folder when sorted by date.
+pub fn touch_file_timestamps_now(path: &Path) {
+    let now = std::time::SystemTime::now();
+    let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) else {
+        return;
+    };
+    let mut times = std::fs::FileTimes::new()
+        .set_accessed(now)
+        .set_modified(now);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::FileTimesExt;
+        times = times.set_created(now);
+    }
+    let _ = file.set_times(times);
 }
 
 /// Downloads a single file for any WebDAV root segment directly to `dest_path`.
@@ -1020,4 +1040,49 @@ fn parse_propfind_xml(
     });
 
     Ok(items)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_touch_file_timestamps_now_updates_created_and_modified() {
+        let tmp_path = std::env::temp_dir().join(format!(
+            "recursos_upna_touch_test_{}.txt",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&tmp_path);
+        std::fs::write(&tmp_path, b"old content").expect("write should succeed");
+
+        // Backdate created & modified by 1 hour
+        let old_time = std::time::SystemTime::now() - Duration::from_secs(3600);
+        {
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&tmp_path)
+                .expect("open should succeed");
+            let mut times = std::fs::FileTimes::new().set_modified(old_time);
+            #[cfg(target_os = "windows")]
+            {
+                use std::os::windows::fs::FileTimesExt;
+                times = times.set_created(old_time);
+            }
+            file.set_times(times).expect("backdate should succeed");
+        }
+
+        let before_touch = std::time::SystemTime::now() - Duration::from_secs(2);
+        touch_file_timestamps_now(&tmp_path);
+
+        let meta = std::fs::metadata(&tmp_path).expect("metadata should succeed");
+        let modified = meta.modified().expect("modified should exist");
+        assert!(modified >= before_touch, "modified time should be updated to now");
+        #[cfg(target_os = "windows")]
+        {
+            let created = meta.created().expect("created should exist");
+            assert!(created >= before_touch, "created time should be updated to now on Windows");
+        }
+
+        let _ = std::fs::remove_file(&tmp_path);
+    }
 }

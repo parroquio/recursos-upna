@@ -127,6 +127,28 @@ pub struct Subject {
     pub is_hidden: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SubjectLastOpened {
+    pub subject_key: String,
+    pub rel_path: String,
+    pub file_name: String,
+    pub opened_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfReadingPosition {
+    pub doc_key: String,
+    pub page: i32,
+    pub total_pages: i32,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DocumentState {
+    pub last_opened: std::collections::HashMap<String, SubjectLastOpened>,
+    pub pdf_positions: std::collections::HashMap<String, PdfReadingPosition>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct SubjectPreference {
     pub id: i64,
@@ -2264,6 +2286,132 @@ impl Database {
         let _ = conn.execute("DELETE FROM schedule_events", []);
         Ok(())
     }
+
+    pub fn get_document_state(&self) -> Result<DocumentState, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut last_opened = std::collections::HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT subject_key, rel_path, file_name, opened_at_ms FROM subject_last_opened",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(SubjectLastOpened {
+                        subject_key: r.get(0)?,
+                        rel_path: r.get(1)?,
+                        file_name: r.get(2)?,
+                        opened_at_ms: r.get(3)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows.flatten() {
+                last_opened.insert(row.subject_key.clone(), row);
+            }
+        }
+
+        let mut pdf_positions = std::collections::HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT doc_key, page, total_pages, updated_at_ms FROM pdf_reading_positions",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |r| {
+                    Ok(PdfReadingPosition {
+                        doc_key: r.get(0)?,
+                        page: r.get(1)?,
+                        total_pages: r.get(2)?,
+                        updated_at_ms: r.get(3)?,
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for row in rows.flatten() {
+                pdf_positions.insert(row.doc_key.clone(), row);
+            }
+        }
+
+        Ok(DocumentState {
+            last_opened,
+            pdf_positions,
+        })
+    }
+
+    pub fn set_subject_last_opened(
+        &self,
+        subject_key: &str,
+        rel_path: &str,
+        file_name: &str,
+        opened_at_ms: i64,
+    ) -> Result<(), String> {
+        let key = subject_key.trim();
+        if key.is_empty() || rel_path.trim().is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO subject_last_opened (subject_key, rel_path, file_name, opened_at_ms)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(subject_key) DO UPDATE SET
+                rel_path = excluded.rel_path,
+                file_name = excluded.file_name,
+                opened_at_ms = excluded.opened_at_ms",
+            params![key, rel_path, file_name, opened_at_ms],
+        )
+        .map_err(|e| format!("Error guardando último documento abierto: {e}"))?;
+        Ok(())
+    }
+
+    pub fn set_pdf_reading_position(
+        &self,
+        doc_key: &str,
+        page: i32,
+        total_pages: i32,
+        updated_at_ms: i64,
+    ) -> Result<(), String> {
+        let key = doc_key.trim();
+        if key.is_empty() || page < 1 {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO pdf_reading_positions (doc_key, page, total_pages, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(doc_key) DO UPDATE SET
+                page = excluded.page,
+                total_pages = excluded.total_pages,
+                updated_at_ms = excluded.updated_at_ms",
+            params![key, page, total_pages, updated_at_ms],
+        )
+        .map_err(|e| format!("Error guardando posición de PDF: {e}"))?;
+        // Keep the table bounded to the 500 most recently updated entries
+        let _ = conn.execute(
+            "DELETE FROM pdf_reading_positions
+             WHERE doc_key NOT IN (
+                 SELECT doc_key FROM pdf_reading_positions
+                 ORDER BY updated_at_ms DESC
+                 LIMIT 500
+             )",
+            [],
+        );
+        Ok(())
+    }
+
+    pub fn delete_pdf_reading_position(&self, doc_key: &str) -> Result<(), String> {
+        let key = doc_key.trim();
+        if key.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM pdf_reading_positions WHERE doc_key = ?1",
+            params![key],
+        )
+        .map_err(|e| format!("Error eliminando posición de PDF: {e}"))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2318,5 +2466,66 @@ mod tests {
         assert_eq!(detect_mail_domain("garcia.12345"), "unavarra.es");
         assert_eq!(detect_mail_domain("garcia.1234567"), "unavarra.es");
         assert_eq!(detect_mail_domain(".123456"), "unavarra.es");
+    }
+
+    #[test]
+    fn test_document_state_persists_across_reopen_and_subject_resync() {
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "recursos_upna_docstate_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        let raw_json = r#"{
+            "site_collection": [
+                {
+                    "id": "2026_0_240106_1",
+                    "type": "course_asig",
+                    "shortDescription": "Estructura de Computadores",
+                    "title": "2026_0_240106_1"
+                }
+            ]
+        }"#;
+        let parsed = crate::sites::parse_course_sites_json(raw_json).expect("parse should succeed");
+
+        {
+            let db = Database::open(&tmp_dir).expect("Database::open should succeed");
+            let synced1 = db.sync_sakai_sites(&parsed).expect("first sync should succeed");
+            let first_id = synced1[0].id;
+
+            db.set_subject_last_opened("2026_0_240106_1", "Tema1/apuntes.pdf", "apuntes.pdf", 1700000000000)
+                .expect("set_subject_last_opened should succeed");
+            db.set_pdf_reading_position("subj:2026_0_240106_1:Tema1/apuntes.pdf", 14, 30, 1700000001000)
+                .expect("set_pdf_reading_position should succeed");
+
+            // Simulate restart + subject resync (which changes subjects.id)
+            let synced2 = db.sync_sakai_sites(&parsed).expect("second sync should succeed");
+            assert_ne!(synced2[0].id, first_id);
+        }
+
+        // Reopen database from disk (simulates app restart / PC reboot)
+        let db = Database::open(&tmp_dir).expect("Database::open reopen should succeed");
+        let doc_state = db.get_document_state().expect("get_document_state should succeed");
+
+        let last = doc_state
+            .last_opened
+            .get("2026_0_240106_1")
+            .expect("last opened entry should persist");
+        assert_eq!(last.rel_path, "Tema1/apuntes.pdf");
+        assert_eq!(last.file_name, "apuntes.pdf");
+
+        let pos = doc_state
+            .pdf_positions
+            .get("subj:2026_0_240106_1:Tema1/apuntes.pdf")
+            .expect("pdf position should persist");
+        assert_eq!(pos.page, 14);
+        assert_eq!(pos.total_pages, 30);
+
+        db.delete_pdf_reading_position("subj:2026_0_240106_1:Tema1/apuntes.pdf")
+            .expect("delete should succeed");
+        let after_del = db.get_document_state().expect("get_document_state should succeed");
+        assert!(!after_del.pdf_positions.contains_key("subj:2026_0_240106_1:Tema1/apuntes.pdf"));
+
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

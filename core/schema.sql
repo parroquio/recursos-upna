@@ -209,3 +209,19 @@ CREATE TABLE IF NOT EXISTS schedule_hidden_rules (
     date                TEXT NOT NULL DEFAULT '',
     aula                TEXT NOT NULL DEFAULT ''
 );
+
+-- Último documento abierto por asignatura (clave estable por site_id o código)
+CREATE TABLE IF NOT EXISTS subject_last_opened (
+    subject_key         TEXT PRIMARY KEY,
+    rel_path            TEXT NOT NULL,
+    file_name           TEXT NOT NULL DEFAULT '',
+    opened_at_ms        INTEGER NOT NULL DEFAULT 0
+);
+
+-- Progreso de lectura de PDFs (página actual por documento)
+CREATE TABLE IF NOT EXISTS pdf_reading_positions (
+    doc_key             TEXT PRIMARY KEY,
+    page                INTEGER NOT NULL,
+    total_pages         INTEGER NOT NULL DEFAULT 0,
+    updated_at_ms       INTEGER NOT NULL DEFAULT 0
+);

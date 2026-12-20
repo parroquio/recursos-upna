@@ -25,6 +25,8 @@ const state = {
   },
   activePreview: null,
   activeBlobUrls: [],
+  lastOpenedBySubject: {},
+  pdfPositions: {},
   imageZoomCleanup: null,
   pdfViewerCleanup: null,
   navHistory: {
@@ -1258,11 +1260,16 @@ async function enterApp({ verifyAuth = false } = {}) {
 }
 
 async function refreshAllData() {
-  const [session, langs, allSubs] = await Promise.all([
+  const [session, langs, allSubs, docState] = await Promise.all([
     invoke("get_session_state"),
     invoke("list_languages"),
     invoke("list_subjects", { onlyEnrolled: false }),
+    invoke("get_document_state").catch(() => null),
   ]);
+
+  if (docState && typeof docState === "object") {
+    hydrateDocumentStateFromDb(docState);
+  }
 
   state.settings = session.settings;
   state.languages = langs;
@@ -1678,6 +1685,60 @@ const SUBJECT_PDF_PAGES_STORAGE_KEY = "recursos_upna_pdf_pages_v1";
 const SUBJECT_PDF_PAGES_MAX_ENTRIES = 1000;
 let pdfPageCountFetchToken = 0;
 
+function getStableSubjectKey(subjectOrId) {
+  if (!subjectOrId) return "";
+  let subj = null;
+  if (typeof subjectOrId === "object") {
+    subj = subjectOrId;
+  } else {
+    if (state.activeSubject && state.activeSubject.id === subjectOrId) {
+      subj = state.activeSubject;
+    } else {
+      subj =
+        state.allSubjects.find((s) => s.id === subjectOrId) ||
+        state.enrolledSubjects.find((s) => s.id === subjectOrId) ||
+        null;
+    }
+  }
+  if (subj) {
+    const siteId = (subj.site_id || "").trim();
+    if (siteId) return siteId;
+    if (subj.code) return `${subj.degree || ""}:${subj.code}:${subj.language_code ?? 0}`;
+    if (subj.id != null) return String(subj.id);
+  }
+  return String(subjectOrId);
+}
+
+function hydrateDocumentStateFromDb(docState) {
+  const nextLastOpened = {};
+  if (docState?.last_opened && typeof docState.last_opened === "object") {
+    for (const [key, entry] of Object.entries(docState.last_opened)) {
+      if (entry && entry.rel_path) {
+        nextLastOpened[key] = {
+          relPath: entry.rel_path,
+          name: entry.file_name || "",
+          openedAt: entry.opened_at_ms || 0,
+        };
+      }
+    }
+  }
+  state.lastOpenedBySubject = nextLastOpened;
+
+  const nextPositions = {};
+  if (docState?.pdf_positions && typeof docState.pdf_positions === "object") {
+    for (const [key, entry] of Object.entries(docState.pdf_positions)) {
+      if (entry && Number.isInteger(entry.page) && entry.page >= 1) {
+        nextPositions[key] = {
+          page: entry.page,
+          totalPages: entry.total_pages || 0,
+          updatedAt: entry.updated_at_ms || 0,
+        };
+      }
+    }
+  }
+  state.pdfPositions = nextPositions;
+}
+
 function readLastOpenedMap() {
   try {
     const raw = localStorage.getItem(SUBJECT_LAST_OPENED_STORAGE_KEY);
@@ -1691,24 +1752,39 @@ function readLastOpenedMap() {
 
 function getLastOpenedFile(subjectId) {
   if (!subjectId) return null;
+  const stableKey = getStableSubjectKey(subjectId);
+  if (stableKey && state.lastOpenedBySubject[stableKey]) {
+    return state.lastOpenedBySubject[stableKey];
+  }
   const map = readLastOpenedMap();
-  return map[String(subjectId)] || null;
+  return (stableKey && map[stableKey]) || map[String(subjectId)] || null;
 }
 
 function recordLastOpenedFile(subjectId, item) {
   if (!subjectId || !item || item.is_dir || !item.rel_path) return;
+  const stableKey = getStableSubjectKey(subjectId);
+  if (!stableKey) return;
+  const openedAt = Date.now();
+  const entry = {
+    relPath: item.rel_path,
+    name: item.name || "",
+    openedAt,
+  };
+  state.lastOpenedBySubject[stableKey] = entry;
   try {
     const map = readLastOpenedMap();
-    map[String(subjectId)] = {
-      relPath: item.rel_path,
-      name: item.name || "",
-      openedAt: Date.now(),
-    };
+    map[stableKey] = entry;
     localStorage.setItem(SUBJECT_LAST_OPENED_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // ignore storage quota errors
   }
-  if (state.activeSubject?.id === subjectId) {
+  invoke("set_subject_last_opened", {
+    subjectKey: stableKey,
+    relPath: entry.relPath,
+    fileName: entry.name,
+    openedAtMs: openedAt,
+  }).catch(() => {});
+  if (state.activeSubject && getStableSubjectKey(state.activeSubject) === stableKey) {
     renderFilesTable();
   }
 }
@@ -1725,7 +1801,8 @@ function readPdfPagesCacheMap() {
 }
 
 function buildPdfPageCacheKey(subjectId, relPath, size, lastModified) {
-  return `subj:${subjectId}:${relPath}:${size || 0}:${lastModified || ""}`;
+  const stableKey = getStableSubjectKey(subjectId);
+  return `subj:${stableKey}:${relPath}:${size || 0}:${lastModified || ""}`;
 }
 
 function getCachedSubjectPdfPageCount(subjectId, relPath, size, lastModified) {
@@ -2636,12 +2713,19 @@ function readPdfPositionsMap() {
   }
 }
 
-function getSavedPdfPage(docKey) {
-  if (!docKey) return null;
-  const map = readPdfPositionsMap();
-  const entry = map[docKey];
-  const page = typeof entry === "number" ? entry : entry?.page;
-  return Number.isInteger(page) && page >= 1 ? page : null;
+function getSavedPdfPage(docKey, fallbackKey = null) {
+  const lookup = (key) => {
+    if (!key) return null;
+    const dbEntry = state.pdfPositions[key];
+    if (dbEntry && Number.isInteger(dbEntry.page) && dbEntry.page >= 1) {
+      return dbEntry.page;
+    }
+    const map = readPdfPositionsMap();
+    const entry = map[key];
+    const page = typeof entry === "number" ? entry : entry?.page;
+    return Number.isInteger(page) && page >= 1 ? page : null;
+  };
+  return lookup(docKey) || (fallbackKey && fallbackKey !== docKey ? lookup(fallbackKey) : null);
 }
 
 function setPreviewPdfProgressVisible(visible) {
@@ -2661,12 +2745,26 @@ function setPreviewPdfProgressVisible(visible) {
 
 function savePdfPage(docKey, page, totalPages = null) {
   if (!docKey || !Number.isInteger(page) || page < 1) return;
+  const now = Date.now();
+  const safeTotal = Number.isInteger(totalPages) && totalPages > 0 ? totalPages : 0;
+  if (page <= 1) {
+    delete state.pdfPositions[docKey];
+    invoke("delete_pdf_reading_position", { docKey }).catch(() => {});
+  } else {
+    state.pdfPositions[docKey] = { page, totalPages: safeTotal, updatedAt: now };
+    invoke("set_pdf_reading_position", {
+      docKey,
+      page,
+      totalPages: safeTotal,
+      updatedAtMs: now,
+    }).catch(() => {});
+  }
   try {
     const map = readPdfPositionsMap();
-    if (page <= 1 || (Number.isInteger(totalPages) && totalPages > 0 && page >= totalPages)) {
+    if (page <= 1) {
       delete map[docKey];
     } else {
-      map[docKey] = { page, updatedAt: Date.now() };
+      map[docKey] = { page, updatedAt: now };
       const keys = Object.keys(map);
       if (keys.length > PDF_POSITIONS_MAX_ENTRIES) {
         keys
@@ -2678,6 +2776,22 @@ function savePdfPage(docKey, page, totalPages = null) {
     localStorage.setItem(PDF_POSITIONS_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+let shutterAudioTemplate = null;
+
+function playShutterSound() {
+  try {
+    if (!shutterAudioTemplate) {
+      shutterAudioTemplate = new Audio("assets/shutter.mp3");
+      shutterAudioTemplate.preload = "auto";
+    }
+    const snd = shutterAudioTemplate.cloneNode(true);
+    snd.volume = 0.85;
+    snd.play().catch(() => {});
+  } catch {
+    // ignore audio playback errors if audio device is unavailable
   }
 }
 
@@ -2862,6 +2976,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   let scrollRaf = null;
   let resizeTimer = null;
   let ignoreScrollUntil = 0;
+  let pendingScrollTargetPage = null;
+  let pendingScrollFinishTimer = null;
   let docKey = null;
   let hasUserNavigated = false;
   let resumeCalloutEl = null;
@@ -3222,6 +3338,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     const capturedPageNum = currentPage;
     captureBtn.disabled = true;
     captureBtn.classList.add("is-capturing");
+    playShutterSound();
     triggerCaptureFlash();
 
     const renderPngBlob = async () => {
@@ -3400,7 +3517,16 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       }
       restoreWindowFromFullscreen();
       syncFullscreenBtn();
-      if (fitMode !== "custom") requestAnimationFrame(() => applyFitMode(fitMode));
+      if (fitMode !== "custom") {
+        requestAnimationFrame(() => applyFitMode(fitMode));
+      } else if (pendingScrollTargetPage) {
+        const resumePage = pendingScrollTargetPage;
+        requestAnimationFrame(() => {
+          if (!destroyed && pendingScrollTargetPage === resumePage) {
+            viewport.scrollTo({ top: computePageTargetTop(resumePage), behavior: "smooth" });
+          }
+        });
+      }
       requestAnimationFrame(() => positionResumeCallout());
       return;
     }
@@ -3419,7 +3545,16 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       }
     }
     syncFullscreenBtn();
-    if (fitMode !== "custom") requestAnimationFrame(() => applyFitMode(fitMode));
+    if (fitMode !== "custom") {
+      requestAnimationFrame(() => applyFitMode(fitMode));
+    } else if (pendingScrollTargetPage) {
+      const resumePage = pendingScrollTargetPage;
+      requestAnimationFrame(() => {
+        if (!destroyed && pendingScrollTargetPage === resumePage) {
+          viewport.scrollTo({ top: computePageTargetTop(resumePage), behavior: "smooth" });
+        }
+      });
+    }
     requestAnimationFrame(() => positionResumeCallout());
   };
 
@@ -3482,9 +3617,19 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     const ap = state.activePreview;
     if (ap?.isSakaiAttachment && ap.url) return `sakai:${ap.url}`;
     if (ap?.isMisitio && ap.relPath) return `misitio:${ap.relPath}`;
-    if (ap?.relPath && state.activeSubject?.id) return `subj:${state.activeSubject.id}:${ap.relPath}`;
+    if (ap?.relPath && state.activeSubject) {
+      return `subj:${getStableSubjectKey(state.activeSubject)}:${ap.relPath}`;
+    }
     if (pdfDoc?.fingerprints?.[0]) return `fp:${pdfDoc.fingerprints[0]}`;
     return `file:${payload?.file_name || ""}:${payload?.size || 0}`;
+  };
+
+  const getLegacyPdfDocKey = () => {
+    const ap = state.activePreview;
+    if (ap?.relPath && state.activeSubject?.id) {
+      return `subj:${state.activeSubject.id}:${ap.relPath}`;
+    }
+    return null;
   };
 
   const positionResumeCallout = () => {
@@ -4041,11 +4186,38 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
   };
 
+  const computePageTargetTop = (pageNum) => {
+    const slot = pageSlots[pageNum - 1];
+    if (!slot) return viewport.scrollTop;
+    const topMargin =
+      slot.offsetHeight <= viewport.clientHeight
+        ? Math.floor((viewport.clientHeight - slot.offsetHeight) / 2)
+        : 16;
+    return Math.max(0, slot.offsetTop - topMargin);
+  };
+
+  const clearPendingScrollTarget = () => {
+    pendingScrollTargetPage = null;
+    clearTimeout(pendingScrollFinishTimer);
+    pendingScrollFinishTimer = null;
+  };
+
+  const armPendingScrollTarget = (targetPage, durationMs = 2400) => {
+    pendingScrollTargetPage = targetPage;
+    ignoreScrollUntil = performance.now() + durationMs;
+    clearTimeout(pendingScrollFinishTimer);
+    pendingScrollFinishTimer = setTimeout(() => {
+      pendingScrollFinishTimer = null;
+      pendingScrollTargetPage = null;
+    }, durationMs);
+  };
+
   const applyScaleAndRerender = (nextScale, nextFitMode = "custom") => {
     const clamped = clampScale(nextScale);
+    const activePendingPage = pendingScrollTargetPage;
     const prevSlot = pageSlots[currentPage - 1];
     let relOffset = 0;
-    if (prevSlot && prevSlot.offsetHeight > 0) {
+    if (!activePendingPage && prevSlot && prevSlot.offsetHeight > 0) {
       relOffset = (viewport.scrollTop - prevSlot.offsetTop) / prevSlot.offsetHeight;
     }
 
@@ -4059,6 +4231,18 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
 
     updateAllSlotDimensions();
     updateToolbarUI();
+
+    if (activePendingPage) {
+      const targetTop = computePageTargetTop(activePendingPage);
+      currentPage = activePendingPage;
+      armPendingScrollTarget(activePendingPage, 2400);
+      viewport.scrollTo({ top: targetTop, behavior: "smooth" });
+      renderPage(activePendingPage);
+      renderVisiblePages(targetTop, targetTop >= viewport.scrollTop ? 1 : -1);
+      syncScrollProgress();
+      startBackgroundPrerender();
+      return;
+    }
 
     if (prevSlot) {
       const targetTop = Math.max(0, prevSlot.offsetTop + relOffset * prevSlot.offsetHeight);
@@ -4135,15 +4319,13 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     const slot = pageSlots[clamped - 1];
     let targetTop = viewport.scrollTop;
     if (slot) {
-      const topMargin =
-        slot.offsetHeight <= viewport.clientHeight
-          ? Math.floor((viewport.clientHeight - slot.offsetHeight) / 2)
-          : 16;
-      targetTop = Math.max(0, slot.offsetTop - topMargin);
-      ignoreScrollUntil = now + (effectiveBehavior === "smooth" ? 380 : 120);
+      targetTop = computePageTargetTop(clamped);
       if (effectiveBehavior === "auto") {
+        clearPendingScrollTarget();
+        ignoreScrollUntil = now + 120;
         viewport.scrollTop = targetTop;
       } else {
+        armPendingScrollTarget(clamped, 2400);
         viewport.scrollTo({
           top: targetTop,
           behavior: "smooth",
@@ -4207,6 +4389,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     if (mode === "page") {
       goToPage(currentPage + dir, { preloadDir: dir });
     } else {
+      clearPendingScrollTarget();
+      ignoreScrollUntil = 0;
       const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
       const nextTop = Math.max(0, Math.min(maxScroll, viewport.scrollTop + dir * 120));
       viewport.scrollTo({ top: nextTop, behavior: "smooth" });
@@ -4220,6 +4404,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       }
       isFastKeyScrolling = true;
       keyHoldLastTs = 0;
+      clearPendingScrollTarget();
       ignoreScrollUntil = 0;
       // Pre-render ahead in scroll direction before starting continuous glide
       renderVisiblePages(viewport.scrollTop, keyHoldDir);
@@ -4275,6 +4460,15 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
 
   const onViewportScroll = () => {
     syncScrollProgress();
+    if (pendingScrollTargetPage !== null) {
+      const targetTop = computePageTargetTop(pendingScrollTargetPage);
+      if (Math.abs(viewport.scrollTop - targetTop) <= 4) {
+        clearPendingScrollTarget();
+        ignoreScrollUntil = 0;
+      } else {
+        return;
+      }
+    }
     if (scrollRaf) return;
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = null;
@@ -4282,8 +4476,18 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     });
   };
 
+  const onViewportManualInteract = () => {
+    if (pendingScrollTargetPage !== null) {
+      clearPendingScrollTarget();
+      ignoreScrollUntil = 0;
+    }
+  };
+
   const onViewportWheel = (e) => {
-    if (!e.ctrlKey && !e.metaKey) return;
+    if (!e.ctrlKey && !e.metaKey) {
+      onViewportManualInteract();
+      return;
+    }
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
     applyScaleAndRerender(scale * factor, "custom");
@@ -4434,8 +4638,21 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     syncFullscreenBtn();
     if (fitMode === "width" || fitMode === "height") {
       requestAnimationFrame(() => applyFitMode(fitMode));
+    } else if (pendingScrollTargetPage) {
+      const resumePage = pendingScrollTargetPage;
+      requestAnimationFrame(() => {
+        if (!destroyed && pendingScrollTargetPage === resumePage) {
+          viewport.scrollTo({ top: computePageTargetTop(resumePage), behavior: "smooth" });
+        }
+      });
     }
     requestAnimationFrame(() => positionResumeCallout());
+  };
+
+  const flushCurrentPdfPosition = () => {
+    if (docKey && numPages > 1 && (hasUserNavigated || currentPage > 1)) {
+      savePdfPage(docKey, currentPage, numPages);
+    }
   };
 
   const onKeyUp = (e) => {
@@ -4451,9 +4668,13 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   toolbar.addEventListener("click", onToolbarClick);
   viewport.addEventListener("scroll", onViewportScroll, { passive: true });
   viewport.addEventListener("wheel", onViewportWheel, { passive: false });
+  viewport.addEventListener("pointerdown", onViewportManualInteract, { passive: true });
+  viewport.addEventListener("touchstart", onViewportManualInteract, { passive: true });
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("beforeunload", flushCurrentPdfPosition);
+  window.addEventListener("pagehide", flushCurrentPdfPosition);
   document.addEventListener("fullscreenchange", onFullscreenChange);
 
   if (typeof ResizeObserver !== "undefined") {
@@ -4461,7 +4682,12 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       if (destroyed || !pdfDoc) return;
       positionResumeCallout();
       syncScrollProgress();
-      if (fitMode === "custom") return;
+      if (fitMode === "custom") {
+        if (pendingScrollTargetPage) {
+          viewport.scrollTo({ top: computePageTargetTop(pendingScrollTargetPage), behavior: "smooth" });
+        }
+        return;
+      }
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(() => {
         if (!destroyed && pdfDoc && (fitMode === "width" || fitMode === "height")) {
@@ -4479,11 +4705,10 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   };
 
   state.pdfViewerCleanup = () => {
-    if (docKey && numPages > 1 && (hasUserNavigated || currentPage > 1)) {
-      savePdfPage(docKey, currentPage, numPages);
-    }
+    flushCurrentPdfPosition();
     destroyed = true;
     state.pdfViewerActions = null;
+    clearPendingScrollTarget();
     stopKeyHoldNav();
     stopBackgroundPrerender();
     dismissResumeCallout(true);
@@ -4513,9 +4738,13 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     toolbar.removeEventListener("click", onToolbarClick);
     viewport.removeEventListener("scroll", onViewportScroll);
     viewport.removeEventListener("wheel", onViewportWheel);
+    viewport.removeEventListener("pointerdown", onViewportManualInteract);
+    viewport.removeEventListener("touchstart", onViewportManualInteract);
     window.removeEventListener("keydown", onKeyDown);
     window.removeEventListener("keyup", onKeyUp);
     window.removeEventListener("blur", onWindowBlur);
+    window.removeEventListener("beforeunload", flushCurrentPdfPosition);
+    window.removeEventListener("pagehide", flushCurrentPdfPosition);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
     if (modal) modal.classList.remove("is-fullscreen");
     restoreWindowFromFullscreen();
@@ -4539,7 +4768,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
 
     numPages = pdfDoc.numPages;
     docKey = getPdfDocKey();
-    const savedPage = numPages > 1 ? getSavedPdfPage(docKey) : null;
+    const savedPage = numPages > 1 ? getSavedPdfPage(docKey, getLegacyPdfDocKey()) : null;
     setPreviewMeta({ extension: "pdf", size: payload.size, pageCount: numPages, fileName: payload.file_name });
     setPreviewPdfProgressVisible(true);
     if (

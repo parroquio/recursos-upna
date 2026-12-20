@@ -5,7 +5,7 @@ use chrono::Datelike;
 use recursos_upna_core::{
     announcements::{self, AnnouncementItem},
     assignments::{self, AssignmentItem},
-    db::{self, Database, Language, MailDetail, MailFolder, MailSummary, Subject, SubjectPreference, UserSettings},
+    db::{self, Database, DocumentState, Language, MailDetail, MailFolder, MailSummary, Subject, SubjectPreference, UserSettings},
     internal_mail::{self, InternalMailFolder, InternalMailMessage},
     mail,
     schedule::{self, HiddenScheduleRule, ScheduleEvent},
@@ -1174,6 +1174,45 @@ fn parse_pdf_page_count(bytes: &[u8], allow_fallback_page_scan: bool) -> Option<
 }
 
 #[tauri::command]
+fn get_document_state(state: State<'_, AppState>) -> Result<DocumentState, String> {
+    state.db.get_document_state()
+}
+
+#[tauri::command]
+fn set_subject_last_opened(
+    state: State<'_, AppState>,
+    subject_key: String,
+    rel_path: String,
+    file_name: String,
+    opened_at_ms: i64,
+) -> Result<(), String> {
+    state
+        .db
+        .set_subject_last_opened(&subject_key, &rel_path, &file_name, opened_at_ms)
+}
+
+#[tauri::command]
+fn set_pdf_reading_position(
+    state: State<'_, AppState>,
+    doc_key: String,
+    page: i32,
+    total_pages: i32,
+    updated_at_ms: i64,
+) -> Result<(), String> {
+    state
+        .db
+        .set_pdf_reading_position(&doc_key, page, total_pages, updated_at_ms)
+}
+
+#[tauri::command]
+fn delete_pdf_reading_position(
+    state: State<'_, AppState>,
+    doc_key: String,
+) -> Result<(), String> {
+    state.db.delete_pdf_reading_position(&doc_key)
+}
+
+#[tauri::command]
 async fn get_webdav_pdf_page_count(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1670,9 +1709,7 @@ async fn download_webdav_file(
             .map(PathBuf::from)
             .or_else(|| app.path().download_dir().ok())
             .unwrap_or_else(|| state.db.app_data_dir().join("downloads"));
-        base_dir
-            .join(webdav::sanitize_filename(&subject.name))
-            .join(&safe_name)
+        base_dir.join(&safe_name)
     };
 
     run_tracked_file_download(&app, &user, &pass, &root, &rel_path, &dest_path, &file_name).await?;
@@ -1922,7 +1959,7 @@ async fn misitio_download_file(
             .map(PathBuf::from)
             .or_else(|| app.path().download_dir().ok())
             .unwrap_or_else(|| state.db.app_data_dir().join("downloads"));
-        base_dir.join("MiSitio").join(&safe_name)
+        base_dir.join(&safe_name)
     };
 
     run_tracked_file_download(&app, &user, &pass, &root, &rel_path, &dest_path, &file_name).await?;
@@ -3042,6 +3079,7 @@ async fn mail_download_attachment(
 
     std::fs::write(&dest_path, &bytes)
         .map_err(|e| format!("Error guardando adjunto '{}': {e}", dest_path.display()))?;
+    webdav::touch_file_timestamps_now(&dest_path);
     emit_download_progress(
         &app,
         DownloadProgressEvent {
@@ -3847,6 +3885,7 @@ async fn download_sakai_attachment(
     tokio::fs::write(&dest_path, &bytes)
         .await
         .map_err(|e| format!("Error guardando archivo: {e}"))?;
+    webdav::touch_file_timestamps_now(&dest_path);
     emit_download_progress(
         &app,
         DownloadProgressEvent {
@@ -5073,6 +5112,10 @@ pub fn run() {
             list_webdav_dir,
             preview_webdav_file,
             get_webdav_pdf_page_count,
+            get_document_state,
+            set_subject_last_opened,
+            set_pdf_reading_position,
+            delete_pdf_reading_position,
             open_webdav_file_external,
             open_local_file,
             download_webdav_file,
