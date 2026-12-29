@@ -1213,6 +1213,97 @@ fn delete_pdf_reading_position(
 }
 
 #[tauri::command]
+fn get_pdf_annotations(
+    state: State<'_, AppState>,
+    doc_key: String,
+) -> Result<Option<String>, String> {
+    state.db.get_pdf_annotations(&doc_key)
+}
+
+#[tauri::command]
+fn set_pdf_annotations(
+    state: State<'_, AppState>,
+    doc_key: String,
+    data_json: String,
+    updated_at_ms: i64,
+) -> Result<(), String> {
+    state
+        .db
+        .set_pdf_annotations(&doc_key, &data_json, updated_at_ms)
+}
+
+#[tauri::command]
+fn list_system_fonts() -> Result<Vec<String>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::collections::BTreeSet;
+        use windows::Win32::Foundation::LPARAM;
+        use windows::Win32::Graphics::Gdi::{
+            EnumFontFamiliesExW, GetDC, ReleaseDC, DEFAULT_CHARSET, LOGFONTW, TEXTMETRICW,
+        };
+
+        unsafe extern "system" fn enum_font_proc(
+            lpelfe: *const LOGFONTW,
+            _lpntme: *const TEXTMETRICW,
+            _font_type: u32,
+            lparam: LPARAM,
+        ) -> i32 {
+            if !lpelfe.is_null() && lparam.0 != 0 {
+                let lf = &*lpelfe;
+                let end = lf
+                    .lfFaceName
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(lf.lfFaceName.len());
+                let name = String::from_utf16_lossy(&lf.lfFaceName[..end]);
+                let trimmed = name.trim();
+                if !trimmed.is_empty() && !trimmed.starts_with('@') {
+                    let set = &mut *(lparam.0 as *mut BTreeSet<String>);
+                    set.insert(trimmed.to_string());
+                }
+            }
+            1
+        }
+
+        let mut fonts = BTreeSet::<String>::new();
+        unsafe {
+            let hdc = GetDC(None);
+            if !hdc.is_invalid() {
+                let mut lf = LOGFONTW::default();
+                lf.lfCharSet = DEFAULT_CHARSET;
+                EnumFontFamiliesExW(
+                    hdc,
+                    &lf,
+                    Some(enum_font_proc),
+                    LPARAM(&mut fonts as *mut BTreeSet<String> as isize),
+                    0,
+                );
+                let _ = ReleaseDC(None, hdc);
+            }
+        }
+        if !fonts.is_empty() {
+            return Ok(fonts.into_iter().collect());
+        }
+    }
+
+    Ok(vec![
+        "Arial".into(),
+        "Calibri".into(),
+        "Cambria".into(),
+        "Comic Sans MS".into(),
+        "Consolas".into(),
+        "Courier New".into(),
+        "Georgia".into(),
+        "Segoe UI".into(),
+        "Segoe UI Variable".into(),
+        "Tahoma".into(),
+        "Times New Roman".into(),
+        "Trebuchet MS".into(),
+        "Verdana".into(),
+    ])
+}
+
+#[tauri::command]
 async fn get_webdav_pdf_page_count(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -5116,6 +5207,9 @@ pub fn run() {
             set_subject_last_opened,
             set_pdf_reading_position,
             delete_pdf_reading_position,
+            get_pdf_annotations,
+            set_pdf_annotations,
+            list_system_fonts,
             open_webdav_file_external,
             open_local_file,
             download_webdav_file,

@@ -1,6 +1,6 @@
 [package]
 name = "recursos-upna"
-version = "6.0.1"
+version = "6.1.0"
 description = "Cliente WebDAV multiplataforma para asignaturas universitarias"
 license = "GPL-3.0-or-later"
 authors = ["parroquio"]
@@ -54,6 +54,8 @@ windows = { version = "0.62", features = [
     "Data_Xml_Dom",
     "Foundation",
     "UI_Notifications",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
 ] }
 windows-core = "0.62"
 

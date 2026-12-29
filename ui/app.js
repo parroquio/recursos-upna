@@ -313,6 +313,15 @@ const SVG_ICONS = {
   maximize: `<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/>`,
   minimize: `<path d="M8 3v3a2 2 0 0 1-2 2H3"/><path d="M21 8h-3a2 2 0 0 1-2-2V3"/><path d="M3 16h3a2 2 0 0 1 2 2v3"/><path d="M16 21v-3a2 2 0 0 1 2-2h3"/>`,
   bookmark: `<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>`,
+  bookmarkFilled: `<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" fill="currentColor"/>`,
+  highlighter: `<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>`,
+  stickyNote: `<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/>`,
+  listUl: `<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="18" r="1" fill="currentColor" stroke="none"/>`,
+  listOl: `<line x1="10" y1="6" x2="21" y2="6"/><line x1="10" y1="12" x2="21" y2="12"/><line x1="10" y1="18" x2="21" y2="18"/><path d="M4 6h1v4"/><path d="M4 10h2"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/>`,
+  check: `<polyline points="20 6 9 17 4 12"/>`,
+  minus: `<line x1="5" y1="12" x2="19" y2="12"/>`,
+  undo: `<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>`,
+  redo: `<path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/>`,
   listTree: `<line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>`,
   camera: `<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>`,
   clock: `<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>`,
@@ -2804,6 +2813,292 @@ function ensurePdfJs() {
   return lib;
 }
 
+const PDF_ANNOTATIONS_STORAGE_KEY = "recursos_upna_pdf_annotations_v1";
+
+const PDF_HIGHLIGHT_COLORS = [
+  { id: "yellow", hex: "#fde047", labelKey: "preview.pdfColorYellow" },
+  { id: "green", hex: "#86efac", labelKey: "preview.pdfColorGreen" },
+  { id: "blue", hex: "#93c5fd", labelKey: "preview.pdfColorBlue" },
+  { id: "pink", hex: "#f9a8d4", labelKey: "preview.pdfColorPink" },
+  { id: "orange", hex: "#fdba74", labelKey: "preview.pdfColorOrange" },
+];
+
+const PDF_NOTE_COLORS = [
+  { id: "yellow", hex: "#fef08a", labelKey: "preview.pdfColorYellow" },
+  { id: "pink", hex: "#fbcfe8", labelKey: "preview.pdfColorPink" },
+  { id: "blue", hex: "#bfdbfe", labelKey: "preview.pdfColorBlue" },
+  { id: "green", hex: "#bbf7d0", labelKey: "preview.pdfColorGreen" },
+  { id: "purple", hex: "#e9d5ff", labelKey: "preview.pdfColorPurple" },
+  { id: "orange", hex: "#fed7aa", labelKey: "preview.pdfColorOrange" },
+];
+
+const PDF_NOTE_FONT_SIZES = [10, 11, 12, 13, 14, 16, 18, 20, 24];
+const PDF_NOTE_DEFAULT_WIDTH = 280;
+const PDF_NOTE_MIN_WIDTH = 140;
+const PDF_NOTE_MAX_WIDTH = 640;
+
+let cachedSystemFonts = null;
+let systemFontsPromise = null;
+
+async function loadSystemFonts() {
+  if (cachedSystemFonts) return cachedSystemFonts;
+  if (!systemFontsPromise) {
+    systemFontsPromise = invoke("list_system_fonts")
+      .then((list) => {
+        const clean = Array.isArray(list)
+          ? Array.from(new Set(list.map((f) => String(f || "").trim()).filter(Boolean)))
+          : [];
+        cachedSystemFonts = clean.length
+          ? clean
+          : ["Segoe UI", "Arial", "Calibri", "Cambria", "Consolas", "Georgia", "Times New Roman", "Verdana"];
+        return cachedSystemFonts;
+      })
+      .catch(() => {
+        cachedSystemFonts = [
+          "Segoe UI",
+          "Arial",
+          "Calibri",
+          "Cambria",
+          "Consolas",
+          "Georgia",
+          "Times New Roman",
+          "Verdana",
+        ];
+        return cachedSystemFonts;
+      });
+  }
+  return systemFontsPromise;
+}
+
+function emptyPdfAnnotations() {
+  return { bookmarks: [], highlights: [], notes: [] };
+}
+
+function normalizePdfAnnotationsData(raw) {
+  const out = emptyPdfAnnotations();
+  if (!raw || typeof raw !== "object") return out;
+  if (Array.isArray(raw.bookmarks)) {
+    const seen = new Set();
+    for (const b of raw.bookmarks) {
+      const page = Number(typeof b === "number" ? b : b?.page);
+      if (Number.isInteger(page) && page >= 1 && !seen.has(page)) {
+        seen.add(page);
+        out.bookmarks.push({
+          page,
+          createdAt: Number(b?.createdAt) || Date.now(),
+        });
+      }
+    }
+    out.bookmarks.sort((a, b) => a.page - b.page);
+  }
+  if (Array.isArray(raw.highlights)) {
+    for (const h of raw.highlights) {
+      if (!h || typeof h !== "object") continue;
+      const page = Number(h.page);
+      const rects = Array.isArray(h.rects)
+        ? h.rects
+            .filter(
+              (r) =>
+                r &&
+                Number.isFinite(r.x) &&
+                Number.isFinite(r.y) &&
+                Number.isFinite(r.w) &&
+                Number.isFinite(r.h) &&
+                r.w > 0 &&
+                r.h > 0
+            )
+            .map((r) => ({ x: r.x, y: r.y, w: r.w, h: r.h }))
+        : [];
+      if (Number.isInteger(page) && page >= 1 && rects.length > 0) {
+        out.highlights.push({
+          id: String(h.id || `hl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
+          page,
+          color: typeof h.color === "string" && h.color ? h.color : "#fde047",
+          text: String(h.text || "").slice(0, 600),
+          rects,
+          createdAt: Number(h.createdAt) || Date.now(),
+        });
+      }
+    }
+  }
+  if (Array.isArray(raw.notes)) {
+    for (const n of raw.notes) {
+      if (!n || typeof n !== "object") continue;
+      const page = Number(n.page);
+      const x = Number(n.x);
+      const y = Number(n.y);
+      if (Number.isInteger(page) && page >= 1 && Number.isFinite(x) && Number.isFinite(y)) {
+        const rawWidth = Number(n.width);
+        const width =
+          Number.isFinite(rawWidth) && rawWidth > 0
+            ? Math.max(PDF_NOTE_MIN_WIDTH, Math.min(PDF_NOTE_MAX_WIDTH, Math.round(rawWidth)))
+            : PDF_NOTE_DEFAULT_WIDTH;
+        out.notes.push({
+          id: String(n.id || `note_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`),
+          page,
+          x: Math.max(0.01, Math.min(0.95, x)),
+          y: Math.max(0.01, Math.min(0.95, y)),
+          width,
+          color: PDF_NOTE_COLORS.some((c) => c.id === n.color) ? n.color : "yellow",
+          html: sanitizeNoteHtml(String(n.html || "")),
+          collapsed: Boolean(n.collapsed),
+          createdAt: Number(n.createdAt) || Date.now(),
+          updatedAt: Number(n.updatedAt) || Date.now(),
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function readLocalPdfAnnotationsMap() {
+  try {
+    const raw = localStorage.getItem(PDF_ANNOTATIONS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+async function loadPdfAnnotations(docKey, fallbackKey = null) {
+  const keys = [docKey];
+  if (fallbackKey && fallbackKey !== docKey) keys.push(fallbackKey);
+
+  for (const key of keys) {
+    if (!key) continue;
+    try {
+      const dbJson = await invoke("get_pdf_annotations", { docKey: key });
+      if (dbJson) {
+        return normalizePdfAnnotationsData(JSON.parse(dbJson));
+      }
+    } catch {
+      // fall through to localStorage
+    }
+    const localMap = readLocalPdfAnnotationsMap();
+    if (localMap[key]) {
+      return normalizePdfAnnotationsData(localMap[key]);
+    }
+  }
+  return emptyPdfAnnotations();
+}
+
+function savePdfAnnotations(docKey, data) {
+  if (!docKey) return;
+  const normalized = normalizePdfAnnotationsData(data);
+  const now = Date.now();
+  const jsonStr = JSON.stringify(normalized);
+  invoke("set_pdf_annotations", {
+    docKey,
+    dataJson: jsonStr,
+    updatedAtMs: now,
+  }).catch(() => {});
+  try {
+    const map = readLocalPdfAnnotationsMap();
+    map[docKey] = normalized;
+    localStorage.setItem(PDF_ANNOTATIONS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function sanitizeNoteHtml(rawHtml) {
+  if (!rawHtml) return "";
+  const tpl = document.createElement("template");
+  tpl.innerHTML = rawHtml;
+  const allowedTags = new Set([
+    "B",
+    "STRONG",
+    "I",
+    "EM",
+    "U",
+    "S",
+    "STRIKE",
+    "SPAN",
+    "FONT",
+    "DIV",
+    "P",
+    "BR",
+    "UL",
+    "OL",
+    "LI",
+  ]);
+  const allowedStyleProps = new Set([
+    "font-family",
+    "font-size",
+    "color",
+    "font-weight",
+    "font-style",
+    "text-decoration",
+  ]);
+
+  const cleanNode = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) return;
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      node.remove();
+      return;
+    }
+    const tag = node.tagName.toUpperCase();
+    if (!allowedTags.has(tag)) {
+      const parent = node.parentNode;
+      if (parent) {
+        while (node.firstChild) {
+          parent.insertBefore(node.firstChild, node);
+        }
+      }
+      node.remove();
+      return;
+    }
+
+    // Preserve only safe inline styles & font attributes
+    const keptStyle = [];
+    if (node.hasAttribute("style")) {
+      const rawStyle = node.getAttribute("style") || "";
+      for (const decl of rawStyle.split(";")) {
+        const colon = decl.indexOf(":");
+        if (colon === -1) continue;
+        const prop = decl.slice(0, colon).trim().toLowerCase();
+        const val = decl.slice(colon + 1).trim();
+        if (
+          allowedStyleProps.has(prop) &&
+          val &&
+          !/url\s*\(|expression\s*\(|javascript:/i.test(val)
+        ) {
+          keptStyle.push(`${prop}: ${val}`);
+        }
+      }
+    }
+    const fontFace = tag === "FONT" ? node.getAttribute("face") : null;
+    const fontColor = tag === "FONT" ? node.getAttribute("color") : null;
+    const fontSize = tag === "FONT" ? node.getAttribute("size") : null;
+
+    for (const attr of Array.from(node.attributes)) {
+      node.removeAttribute(attr.name);
+    }
+    if (keptStyle.length) node.setAttribute("style", keptStyle.join("; "));
+    if (fontFace && !/[;{}]/.test(fontFace)) node.setAttribute("face", fontFace);
+    if (fontColor && !/[;{}]/.test(fontColor)) node.setAttribute("color", fontColor);
+    if (fontSize && /^[1-7]$/.test(fontSize)) node.setAttribute("size", fontSize);
+
+    for (const child of Array.from(node.childNodes)) {
+      cleanNode(child);
+    }
+  };
+
+  for (const child of Array.from(tpl.content.childNodes)) {
+    cleanNode(child);
+  }
+  return tpl.innerHTML;
+}
+
+function extractPlainTextFromHtml(html) {
+  if (!html) return "";
+  const div = document.createElement("div");
+  div.innerHTML = html;
+  return (div.textContent || "").replace(/\s+/g, " ").trim();
+}
+
 async function renderPdfPreview(body, bytes, blobUrl, payload) {
   if (state.pdfViewerCleanup) {
     state.pdfViewerCleanup();
@@ -2824,6 +3119,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
 
   const modal = $("preview-modal");
   const dialog = modal?.querySelector(".preview-dialog");
+  if (modal) modal.classList.add("is-pdf-preview");
+  if (dialog) dialog.classList.add("is-pdf-preview");
 
   const viewer = document.createElement("div");
   viewer.className = "pdf-viewer";
@@ -2832,7 +3129,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   toolbar.className = "pdf-toolbar";
   toolbar.innerHTML = `
     <div class="pdf-toolbar-group pdf-toolbar-nav">
-      <button type="button" class="pdf-tool-btn" data-pdf-action="outline" disabled title="${escapeHtml(t("preview.pdfOutlineUnavailable"))}" aria-label="${escapeHtml(t("preview.pdfOutlineUnavailable"))}">
+      <button type="button" class="pdf-tool-btn" data-pdf-action="outline" title="${escapeHtml(t("preview.pdfSidebarToggle"))}" aria-label="${escapeHtml(t("preview.pdfSidebarToggle"))}" aria-expanded="false">
         ${svgIcon("listTree", 15)}
       </button>
       <span class="pdf-toolbar-sep" aria-hidden="true"></span>
@@ -2846,6 +3143,26 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       <button type="button" class="pdf-tool-btn" data-pdf-action="next" title="${escapeHtml(t("preview.pdfNextPage"))}" aria-label="${escapeHtml(t("preview.pdfNextPage"))}">
         ${svgIcon("chevronRight", 15)}
       </button>
+      <span class="pdf-toolbar-sep" aria-hidden="true"></span>
+      <button type="button" class="pdf-tool-btn" data-pdf-action="bookmark" title="${escapeHtml(t("preview.pdfBookmarkPage"))}" aria-label="${escapeHtml(t("preview.pdfBookmarkPage"))}">
+        ${svgIcon("bookmark", 15)}
+      </button>
+      <button type="button" class="pdf-tool-btn" data-pdf-action="add-note" title="${escapeHtml(t("preview.pdfAddNote"))}" aria-label="${escapeHtml(t("preview.pdfAddNote"))}">
+        ${svgIcon("stickyNote", 15)}
+      </button>
+      <span class="pdf-toolbar-sep" aria-hidden="true"></span>
+      <button type="button" class="pdf-tool-btn" data-pdf-action="undo" disabled title="${escapeHtml(t("preview.pdfUndo"))}" aria-label="${escapeHtml(t("preview.pdfUndo"))}">
+        ${svgIcon("undo", 15)}
+      </button>
+      <button type="button" class="pdf-tool-btn" data-pdf-action="redo" disabled title="${escapeHtml(t("preview.pdfRedo"))}" aria-label="${escapeHtml(t("preview.pdfRedo"))}">
+        ${svgIcon("redo", 15)}
+      </button>
+      <div class="preview-pdf-progress pdf-toolbar-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-label="${escapeHtml(t("preview.pdfProgressAria"))}">
+        <div class="preview-pdf-progress-track">
+          <div class="preview-pdf-progress-fill"></div>
+        </div>
+        <span class="preview-pdf-progress-pct">0%</span>
+      </div>
     </div>
 
     <div class="pdf-toolbar-group pdf-toolbar-zoom">
@@ -2879,9 +3196,59 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       <button type="button" class="pdf-tool-btn" data-pdf-action="rotate" title="${escapeHtml(t("preview.pdfRotate"))}" aria-label="${escapeHtml(t("preview.pdfRotate"))}">
         ${svgIcon("rotateCw", 15)}
       </button>
+      <span class="pdf-toolbar-sep pdf-fullscreen-only" aria-hidden="true"></span>
+      <button type="button" class="pdf-tool-btn pdf-fullscreen-only" data-pdf-action="download" title="${escapeHtml(t("preview.download"))}" aria-label="${escapeHtml(t("preview.download"))}">
+        ${svgIcon("download", 15)}
+      </button>
+      <button type="button" class="pdf-tool-btn pdf-fullscreen-only" data-pdf-action="open-system" title="${escapeHtml(t("preview.openSystemApp"))}" aria-label="${escapeHtml(t("preview.openSystemApp"))}">
+        ${svgIcon("externalLink", 15)}
+      </button>
       <button type="button" class="pdf-tool-btn" data-pdf-action="fullscreen" title="${escapeHtml(t("preview.pdfFullscreen"))}" aria-label="${escapeHtml(t("preview.pdfFullscreen"))}">
         ${svgIcon("maximize", 15)}
       </button>
+    </div>
+  `;
+
+  const noteFormatBar = document.createElement("div");
+  noteFormatBar.className = "pdf-note-format-bar hidden";
+  noteFormatBar.setAttribute("role", "toolbar");
+  noteFormatBar.setAttribute("aria-label", t("preview.pdfNoteFormatBar"));
+  noteFormatBar.innerHTML = `
+    <div class="pdf-fmt-group">
+      <select class="pdf-fmt-select pdf-fmt-font-select" data-fmt="fontName" title="${escapeHtml(t("preview.pdfNoteFont"))}" aria-label="${escapeHtml(t("preview.pdfNoteFont"))}">
+        <option value="Segoe UI">Segoe UI</option>
+      </select>
+      <select class="pdf-fmt-select pdf-fmt-size-select" data-fmt="fontSize" title="${escapeHtml(t("preview.pdfNoteFontSize"))}" aria-label="${escapeHtml(t("preview.pdfNoteFontSize"))}">
+        ${PDF_NOTE_FONT_SIZES.map((sz) => `<option value="${sz}"${sz === 13 ? " selected" : ""}>${sz} px</option>`).join("")}
+      </select>
+    </div>
+    <span class="pdf-toolbar-sep" aria-hidden="true"></span>
+    <div class="pdf-fmt-group">
+      <button type="button" class="pdf-fmt-btn" data-fmt-cmd="bold" title="${escapeHtml(t("preview.pdfNoteBold"))}" aria-label="${escapeHtml(t("preview.pdfNoteBold"))}"><strong>B</strong></button>
+      <button type="button" class="pdf-fmt-btn" data-fmt-cmd="italic" title="${escapeHtml(t("preview.pdfNoteItalic"))}" aria-label="${escapeHtml(t("preview.pdfNoteItalic"))}"><em>I</em></button>
+      <button type="button" class="pdf-fmt-btn" data-fmt-cmd="underline" title="${escapeHtml(t("preview.pdfNoteUnderline"))}" aria-label="${escapeHtml(t("preview.pdfNoteUnderline"))}"><u>U</u></button>
+      <button type="button" class="pdf-fmt-btn" data-fmt-cmd="strikeThrough" title="${escapeHtml(t("preview.pdfNoteStrike"))}" aria-label="${escapeHtml(t("preview.pdfNoteStrike"))}"><s>S</s></button>
+      <label class="pdf-fmt-color-wrap" title="${escapeHtml(t("preview.pdfNoteTextColor"))}">
+        <span class="pdf-fmt-color-letter">A</span>
+        <input type="color" class="pdf-fmt-color-input" value="#1f2328" aria-label="${escapeHtml(t("preview.pdfNoteTextColor"))}" />
+      </label>
+    </div>
+    <span class="pdf-toolbar-sep" aria-hidden="true"></span>
+    <div class="pdf-fmt-group">
+      <button type="button" class="pdf-fmt-btn" data-fmt-cmd="insertUnorderedList" title="${escapeHtml(t("preview.pdfNoteBullets"))}" aria-label="${escapeHtml(t("preview.pdfNoteBullets"))}">${svgIcon("listUl", 14)}</button>
+      <button type="button" class="pdf-fmt-btn" data-fmt-cmd="insertOrderedList" title="${escapeHtml(t("preview.pdfNoteNumbered"))}" aria-label="${escapeHtml(t("preview.pdfNoteNumbered"))}">${svgIcon("listOl", 14)}</button>
+    </div>
+    <span class="pdf-toolbar-sep" aria-hidden="true"></span>
+    <div class="pdf-fmt-swatches" role="group" aria-label="${escapeHtml(t("preview.pdfNoteColor"))}">
+      ${PDF_NOTE_COLORS.map(
+        (c) =>
+          `<button type="button" class="pdf-color-swatch" data-note-swatch="${c.id}" style="background:${c.hex}" title="${escapeHtml(t(c.labelKey))}" aria-label="${escapeHtml(t(c.labelKey))}"></button>`
+      ).join("")}
+    </div>
+    <span class="pdf-fmt-spacer"></span>
+    <div class="pdf-fmt-group">
+      <button type="button" class="pdf-fmt-btn is-danger" data-fmt-action="delete-note" title="${escapeHtml(t("preview.pdfNoteDelete"))}" aria-label="${escapeHtml(t("preview.pdfNoteDelete"))}">${svgIcon("trash", 14)}</button>
+      <button type="button" class="pdf-fmt-btn" data-fmt-action="done-note" title="${escapeHtml(t("preview.pdfNoteDone"))}" aria-label="${escapeHtml(t("preview.pdfNoteDone"))}">${svgIcon("check", 14)}</button>
     </div>
   `;
 
@@ -2915,26 +3282,60 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   outlineSidebar.setAttribute("aria-label", t("preview.pdfOutlineTitle"));
   outlineSidebar.innerHTML = `
     <div class="pdf-outline-header">
-      <span class="pdf-outline-title">${escapeHtml(t("preview.pdfOutlineTitle"))}</span>
+      <div class="pdf-sidebar-tabs" role="tablist">
+        <button type="button" class="pdf-sidebar-tab is-active" data-sidebar-tab="outline" role="tab" aria-selected="true">
+          ${escapeHtml(t("preview.pdfOutlineTitle"))}
+        </button>
+        <button type="button" class="pdf-sidebar-tab" data-sidebar-tab="annotations" role="tab" aria-selected="false">
+          <span>${escapeHtml(t("preview.pdfAnnotationsTab"))}</span>
+          <span class="pdf-sidebar-tab-badge">0</span>
+        </button>
+      </div>
       <button type="button" class="pdf-tool-btn pdf-outline-close" title="${escapeHtml(t("preview.pdfOutlineClose"))}" aria-label="${escapeHtml(t("preview.pdfOutlineClose"))}">
         ${svgIcon("x", 14)}
       </button>
     </div>
-    <div class="pdf-outline-tree" role="tree"></div>
+    <div class="pdf-sidebar-panel" data-sidebar-panel="outline">
+      <div class="pdf-outline-tree" role="tree">
+        <div class="pdf-sidebar-empty">${escapeHtml(t("preview.pdfOutlineUnavailable"))}</div>
+      </div>
+    </div>
+    <div class="pdf-sidebar-panel hidden" data-sidebar-panel="annotations">
+      <div class="pdf-annots-filters">
+        <button type="button" class="pdf-annot-filter-btn is-active" data-annot-filter="all">${escapeHtml(t("preview.pdfFilterAll"))}</button>
+        <button type="button" class="pdf-annot-filter-btn" data-annot-filter="bookmarks">${escapeHtml(t("preview.pdfFilterBookmarks"))}</button>
+        <button type="button" class="pdf-annot-filter-btn" data-annot-filter="highlights">${escapeHtml(t("preview.pdfFilterHighlights"))}</button>
+        <button type="button" class="pdf-annot-filter-btn" data-annot-filter="notes">${escapeHtml(t("preview.pdfFilterNotes"))}</button>
+      </div>
+      <div class="pdf-annots-list"></div>
+    </div>
   `;
   const outlineTreeEl = outlineSidebar.querySelector(".pdf-outline-tree");
   const outlineCloseBtn = outlineSidebar.querySelector(".pdf-outline-close");
+  const sidebarTabBtns = Array.from(outlineSidebar.querySelectorAll(".pdf-sidebar-tab"));
+  const sidebarTabBadgeEl = outlineSidebar.querySelector(".pdf-sidebar-tab-badge");
+  const sidebarPanelOutline = outlineSidebar.querySelector('[data-sidebar-panel="outline"]');
+  const sidebarPanelAnnots = outlineSidebar.querySelector('[data-sidebar-panel="annotations"]');
+  const annotFilterBtns = Array.from(outlineSidebar.querySelectorAll(".pdf-annot-filter-btn"));
+  const annotsListEl = outlineSidebar.querySelector(".pdf-annots-list");
+
+  const highlightPopover = document.createElement("div");
+  highlightPopover.className = "pdf-highlight-popover hidden";
 
   const viewport = document.createElement("div");
   viewport.className = "pdf-viewport";
   viewport.innerHTML = `<div class="pdf-pages-container"><div class="empty-state"><p>${escapeHtml(t("preview.pdfRendering"))}</p></div></div>`;
 
   pdfBody.append(outlineSidebar, viewport);
-  viewer.append(toolbar, searchBar, pdfBody);
+  viewer.append(toolbar, noteFormatBar, searchBar, pdfBody, highlightPopover);
   body.appendChild(viewer);
 
   const pagesContainer = viewport.querySelector(".pdf-pages-container");
   const outlineBtn = toolbar.querySelector('[data-pdf-action="outline"]');
+  const bookmarkBtn = toolbar.querySelector('[data-pdf-action="bookmark"]');
+  const addNoteBtn = toolbar.querySelector('[data-pdf-action="add-note"]');
+  const undoBtn = toolbar.querySelector('[data-pdf-action="undo"]');
+  const redoBtn = toolbar.querySelector('[data-pdf-action="redo"]');
   const prevBtn = toolbar.querySelector('[data-pdf-action="prev"]');
   const nextBtn = toolbar.querySelector('[data-pdf-action="next"]');
   const pageInput = toolbar.querySelector(".pdf-page-input");
@@ -2946,6 +3347,13 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   const captureBtn = toolbar.querySelector('[data-pdf-action="capture"]');
   const printBtn = toolbar.querySelector('[data-pdf-action="print"]');
   const fullscreenBtn = toolbar.querySelector('[data-pdf-action="fullscreen"]');
+
+  const fmtFontSelect = noteFormatBar.querySelector('[data-fmt="fontName"]');
+  const fmtSizeSelect = noteFormatBar.querySelector('[data-fmt="fontSize"]');
+  const fmtColorInput = noteFormatBar.querySelector(".pdf-fmt-color-input");
+  const fmtColorLetter = noteFormatBar.querySelector(".pdf-fmt-color-letter");
+  const fmtCmdBtns = Array.from(noteFormatBar.querySelectorAll("[data-fmt-cmd]"));
+  const fmtNoteSwatches = Array.from(noteFormatBar.querySelectorAll("[data-note-swatch]"));
 
   const MIN_SCALE = 0.25;
   const MAX_SCALE = 4.0;
@@ -2985,15 +3393,880 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   let resumeSavedPage = null;
   let hasOutline = false;
   let outlineOpen = false;
+  let activeSidebarTab = "outline"; // "outline" | "annotations"
+  let activeAnnotFilter = "all"; // "all" | "bookmarks" | "highlights" | "notes"
   let outlineEntries = []; // { rowEl, pageEl, dest, pageNum }
   let maximizedByFullscreen = false;
   let isCapturing = false;
   let isPrinting = false;
 
+  // Local PDF Annotations state (bookmarks, highlights, sticky notes)
+  let annotations = emptyPdfAnnotations();
+  let undoStack = [];
+  let redoStack = [];
+  const MAX_ANNOT_HISTORY = 60;
+  let noteEditSnapshotSaved = false;
+  let activeHighlightColor = PDF_HIGHLIGHT_COLORS[0].hex;
+  let activeNoteColor = PDF_NOTE_COLORS[0].id;
+  let isPlacingNote = false;
+  let activeNoteId = null;
+  let savedNoteRange = null;
+  let noteSaveTimer = null;
+  let selectionPopoverTimer = null;
+  let activePopoverMode = null; // null | "selection" | "highlight"
+  let activePopoverHighlightId = null;
+
+  const cloneAnnotations = (data) => JSON.parse(JSON.stringify(data));
+
+  const syncUndoRedoUI = () => {
+    if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+    if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+  };
+
+  const pushUndoSnapshot = () => {
+    undoStack.push(cloneAnnotations(annotations));
+    if (undoStack.length > MAX_ANNOT_HISTORY) {
+      undoStack.shift();
+    }
+    redoStack = [];
+    syncUndoRedoUI();
+  };
+
+  const applyAnnotationsSnapshot = (snapshot) => {
+    clearTimeout(noteSaveTimer);
+    noteSaveTimer = null;
+    if (activeNoteId) {
+      activeNoteId = null;
+      savedNoteRange = null;
+      noteEditSnapshotSaved = false;
+      noteFormatBar.classList.add("hidden");
+    }
+    hideHighlightPopover();
+    annotations = normalizePdfAnnotationsData(snapshot);
+    persistAnnotations();
+    renderAllPagesAnnotations();
+    renderAnnotationsSidebar();
+    syncBookmarkBtnUI();
+    syncUndoRedoUI();
+  };
+
+  const undoAnnotations = () => {
+    if (undoStack.length === 0) return false;
+    redoStack.push(cloneAnnotations(annotations));
+    if (redoStack.length > MAX_ANNOT_HISTORY) redoStack.shift();
+    const prev = undoStack.pop();
+    applyAnnotationsSnapshot(prev);
+    return true;
+  };
+
+  const redoAnnotations = () => {
+    if (redoStack.length === 0) return false;
+    undoStack.push(cloneAnnotations(annotations));
+    if (undoStack.length > MAX_ANNOT_HISTORY) undoStack.shift();
+    const next = redoStack.pop();
+    applyAnnotationsSnapshot(next);
+    return true;
+  };
+
+  const persistAnnotations = () => {
+    if (!docKey) return;
+    savePdfAnnotations(docKey, annotations);
+  };
+
+  const toUnrotatedNorm = (nx, ny, rot) => {
+    const r = ((rot % 360) + 360) % 360;
+    if (r === 90) return { x: ny, y: 1 - nx };
+    if (r === 180) return { x: 1 - nx, y: 1 - ny };
+    if (r === 270) return { x: 1 - ny, y: nx };
+    return { x: nx, y: ny };
+  };
+
+  const fromUnrotatedNorm = (ux, uy, rot) => {
+    const r = ((rot % 360) + 360) % 360;
+    if (r === 90) return { x: 1 - uy, y: ux };
+    if (r === 180) return { x: 1 - ux, y: 1 - uy };
+    if (r === 270) return { x: uy, y: 1 - ux };
+    return { x: ux, y: uy };
+  };
+
+  const rectToUnrotatedNorm = (rect, rot) => {
+    const p1 = toUnrotatedNorm(rect.x, rect.y, rot);
+    const p2 = toUnrotatedNorm(rect.x + rect.w, rect.y + rect.h, rot);
+    const minX = Math.max(0, Math.min(1, Math.min(p1.x, p2.x)));
+    const minY = Math.max(0, Math.min(1, Math.min(p1.y, p2.y)));
+    const maxX = Math.max(0, Math.min(1, Math.max(p1.x, p2.x)));
+    const maxY = Math.max(0, Math.min(1, Math.max(p1.y, p2.y)));
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  };
+
+  const rectFromUnrotatedNorm = (rect, rot) => {
+    const p1 = fromUnrotatedNorm(rect.x, rect.y, rot);
+    const p2 = fromUnrotatedNorm(rect.x + rect.w, rect.y + rect.h, rot);
+    const minX = Math.min(p1.x, p2.x);
+    const minY = Math.min(p1.y, p2.y);
+    const maxX = Math.max(p1.x, p2.x);
+    const maxY = Math.max(p1.y, p2.y);
+    return { x: minX, y: minY, w: maxX - minX, h: maxY - minY };
+  };
+
+  const isPageBookmarked = (pageNum) =>
+    annotations.bookmarks.some((b) => b.page === pageNum);
+
+  const syncBookmarkBtnUI = () => {
+    const bookmarked = isPageBookmarked(currentPage);
+    bookmarkBtn.innerHTML = svgIcon(bookmarked ? "bookmarkFilled" : "bookmark", 15);
+    bookmarkBtn.classList.toggle("is-active", bookmarked);
+    const label = t(bookmarked ? "preview.pdfRemoveBookmark" : "preview.pdfBookmarkPage");
+    bookmarkBtn.title = label;
+    bookmarkBtn.setAttribute("aria-label", label);
+  };
+
+  const setPlacingNote = (placing) => {
+    isPlacingNote = Boolean(placing);
+    viewer.classList.toggle("is-placing-note", isPlacingNote);
+    addNoteBtn.classList.toggle("is-active", isPlacingNote);
+    if (isPlacingNote) {
+      hideHighlightPopover();
+      closeActiveNoteEditor();
+      showToast(t("preview.pdfPlaceNoteHint"), "info");
+    }
+  };
+
+  const setSidebarTab = (tab) => {
+    activeSidebarTab = tab === "annotations" ? "annotations" : "outline";
+    for (const btn of sidebarTabBtns) {
+      const isAct = btn.dataset.sidebarTab === activeSidebarTab;
+      btn.classList.toggle("is-active", isAct);
+      btn.setAttribute("aria-selected", String(isAct));
+    }
+    sidebarPanelOutline.classList.toggle("hidden", activeSidebarTab !== "outline");
+    sidebarPanelAnnots.classList.toggle("hidden", activeSidebarTab !== "annotations");
+  };
+
+  const hideHighlightPopover = () => {
+    clearTimeout(selectionPopoverTimer);
+    selectionPopoverTimer = null;
+    activePopoverMode = null;
+    activePopoverHighlightId = null;
+    highlightPopover.classList.add("hidden");
+    highlightPopover.innerHTML = "";
+  };
+
+  const positionPopoverAboveClientRect = (clientRect) => {
+    const viewerRect = viewer.getBoundingClientRect();
+    const centerX = clientRect.left + clientRect.width / 2 - viewerRect.left;
+    const topY = clientRect.top - viewerRect.top - 8;
+    const clampedX = Math.max(130, Math.min(viewerRect.width - 130, centerX));
+    const clampedY = Math.max(toolbar.offsetHeight + 44, topY);
+    highlightPopover.style.left = `${Math.round(clampedX)}px`;
+    highlightPopover.style.top = `${Math.round(clampedY)}px`;
+  };
+
+  const getPdfSelectionData = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) return null;
+    const range = sel.getRangeAt(0);
+    const commonEl =
+      range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+        ? range.commonAncestorContainer
+        : range.commonAncestorContainer.parentElement;
+    if (!commonEl || !viewer.contains(commonEl)) return null;
+    if (commonEl.closest(".pdf-sticky-note")) return null;
+    const textLayer = commonEl.closest(".pdf-text-layer");
+    const slot = commonEl.closest(".pdf-page-slot");
+    if (!textLayer || !slot) return null;
+    const pageNum = parseInt(slot.dataset.page, 10);
+    if (!pageNum) return null;
+
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (!text) return null;
+
+    const slotRect = slot.getBoundingClientRect();
+    if (slotRect.width <= 0 || slotRect.height <= 0) return null;
+
+    const rawClientRects = Array.from(range.getClientRects()).filter(
+      (r) => r.width >= 1.5 && r.height >= 2
+    );
+    if (!rawClientRects.length) return null;
+
+    const normRects = [];
+    for (const r of rawClientRects) {
+      const left = Math.max(slotRect.left, r.left);
+      const top = Math.max(slotRect.top, r.top);
+      const right = Math.min(slotRect.right, r.right);
+      const bottom = Math.min(slotRect.bottom, r.bottom);
+      if (right - left < 1 || bottom - top < 1) continue;
+      const rotRect = {
+        x: (left - slotRect.left) / slotRect.width,
+        y: (top - slotRect.top) / slotRect.height,
+        w: (right - left) / slotRect.width,
+        h: (bottom - top) / slotRect.height,
+      };
+      normRects.push(rectToUnrotatedNorm(rotRect, rotation));
+    }
+    if (!normRects.length) return null;
+
+    return {
+      pageNum,
+      text,
+      rects: normRects,
+      boundingRect: range.getBoundingClientRect(),
+    };
+  };
+
+  const createHighlightFromSelection = (colorHex = activeHighlightColor) => {
+    const data = getPdfSelectionData();
+    if (!data) return false;
+    pushUndoSnapshot();
+    activeHighlightColor = colorHex;
+    const hl = {
+      id: `hl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      page: data.pageNum,
+      color: colorHex,
+      text: data.text.slice(0, 600),
+      rects: data.rects,
+      createdAt: Date.now(),
+    };
+    annotations.highlights.push(hl);
+    persistAnnotations();
+    renderPageAnnotations(data.pageNum);
+    renderAnnotationsSidebar();
+    window.getSelection()?.removeAllRanges();
+    hideHighlightPopover();
+    return true;
+  };
+
+  const showSelectionHighlightPopover = () => {
+    if (destroyed || isPlacingNote) return;
+    const data = getPdfSelectionData();
+    if (!data) {
+      if (activePopoverMode === "selection") hideHighlightPopover();
+      return;
+    }
+    activePopoverMode = "selection";
+    activePopoverHighlightId = null;
+    highlightPopover.innerHTML = `
+      <button type="button" class="pdf-hl-pop-btn" data-hl-pop="apply">
+        ${svgIcon("highlighter", 14)}
+        <span>${escapeHtml(t("preview.pdfHighlightBtn"))}</span>
+        <span class="pdf-hl-pop-kbd">Ctrl+U</span>
+      </button>
+      <span class="pdf-hl-pop-sep" aria-hidden="true"></span>
+      ${PDF_HIGHLIGHT_COLORS.map(
+        (c) =>
+          `<button type="button" class="pdf-color-swatch${c.hex === activeHighlightColor ? " is-selected" : ""}" data-hl-color="${c.hex}" style="background:${c.hex}" title="${escapeHtml(t(c.labelKey))}" aria-label="${escapeHtml(t(c.labelKey))}"></button>`
+      ).join("")}
+    `;
+    highlightPopover.classList.remove("hidden");
+    positionPopoverAboveClientRect(data.boundingRect);
+  };
+
+  const showExistingHighlightPopover = (hl, anchorRect) => {
+    activePopoverMode = "highlight";
+    activePopoverHighlightId = hl.id;
+    highlightPopover.innerHTML = `
+      ${PDF_HIGHLIGHT_COLORS.map(
+        (c) =>
+          `<button type="button" class="pdf-color-swatch${c.hex === hl.color ? " is-selected" : ""}" data-hl-recolor="${c.hex}" style="background:${c.hex}" title="${escapeHtml(t(c.labelKey))}" aria-label="${escapeHtml(t(c.labelKey))}"></button>`
+      ).join("")}
+      <span class="pdf-hl-pop-sep" aria-hidden="true"></span>
+      <button type="button" class="pdf-hl-pop-btn is-danger" data-hl-pop="delete" title="${escapeHtml(t("preview.pdfDeleteHighlight"))}">
+        ${svgIcon("trash", 14)}
+        <span>${escapeHtml(t("common.delete"))}</span>
+      </button>
+    `;
+    highlightPopover.classList.remove("hidden");
+    positionPopoverAboveClientRect(anchorRect);
+  };
+
+  const getActiveNoteObj = () =>
+    activeNoteId ? annotations.notes.find((n) => n.id === activeNoteId) || null : null;
+
+  const getActiveNoteEditorEl = () =>
+    activeNoteId
+      ? viewer.querySelector(`.pdf-sticky-note[data-note-id="${CSS.escape(activeNoteId)}"] .pdf-sticky-note-editor`)
+      : null;
+
+  const syncFormatBarState = () => {
+    const note = getActiveNoteObj();
+    if (!note) return;
+    for (const sw of fmtNoteSwatches) {
+      sw.classList.toggle("is-selected", sw.dataset.noteSwatch === note.color);
+    }
+    for (const btn of fmtCmdBtns) {
+      const cmd = btn.dataset.fmtCmd;
+      try {
+        btn.classList.toggle("is-active", Boolean(document.queryCommandState(cmd)));
+      } catch {
+        btn.classList.remove("is-active");
+      }
+    }
+    try {
+      const rawFont = (document.queryCommandValue("fontName") || "").replace(/["']/g, "").split(",")[0].trim();
+      if (rawFont) {
+        const matchOpt = Array.from(fmtFontSelect.options).find(
+          (opt) => opt.value.toLowerCase() === rawFont.toLowerCase()
+        );
+        if (matchOpt) fmtFontSelect.value = matchOpt.value;
+      }
+    } catch {
+      // ignore queryCommandValue errors
+    }
+  };
+
+  const openNoteEditor = (noteId, { focus = true } = {}) => {
+    if (activeNoteId && activeNoteId !== noteId) {
+      const prevEl = viewer.querySelector(
+        `.pdf-sticky-note[data-note-id="${CSS.escape(activeNoteId)}"]`
+      );
+      if (prevEl) prevEl.classList.remove("is-editing");
+    }
+    activeNoteId = noteId;
+    noteEditSnapshotSaved = false;
+    const note = getActiveNoteObj();
+    if (!note) {
+      closeActiveNoteEditor();
+      return;
+    }
+    if (note.collapsed) {
+      note.collapsed = false;
+      persistAnnotations();
+      renderPageAnnotations(note.page);
+    }
+    const noteEl = viewer.querySelector(
+      `.pdf-sticky-note[data-note-id="${CSS.escape(noteId)}"]`
+    );
+    if (noteEl) {
+      noteEl.classList.add("is-editing");
+      const editorEl = noteEl.querySelector(".pdf-sticky-note-editor");
+      if (focus && editorEl && document.activeElement !== editorEl) {
+        editorEl.focus();
+      }
+    }
+    noteFormatBar.classList.remove("hidden");
+    syncFormatBarState();
+  };
+
+  const flushActiveNoteContent = () => {
+    clearTimeout(noteSaveTimer);
+    noteSaveTimer = null;
+    const note = getActiveNoteObj();
+    const editorEl = getActiveNoteEditorEl();
+    if (!note || !editorEl) return;
+    note.html = sanitizeNoteHtml(editorEl.innerHTML);
+    note.updatedAt = Date.now();
+    persistAnnotations();
+    renderAnnotationsSidebar();
+  };
+
+  const closeActiveNoteEditor = () => {
+    if (!activeNoteId) {
+      noteFormatBar.classList.add("hidden");
+      return;
+    }
+    flushActiveNoteContent();
+    const prevEl = viewer.querySelector(
+      `.pdf-sticky-note[data-note-id="${CSS.escape(activeNoteId)}"]`
+    );
+    if (prevEl) {
+      prevEl.classList.remove("is-editing");
+      const editorEl = prevEl.querySelector(".pdf-sticky-note-editor");
+      if (editorEl && document.activeElement === editorEl) {
+        editorEl.blur();
+      }
+    }
+    activeNoteId = null;
+    savedNoteRange = null;
+    noteEditSnapshotSaved = false;
+    noteFormatBar.classList.add("hidden");
+  };
+
+  const deleteNoteById = (noteId) => {
+    const idx = annotations.notes.findIndex((n) => n.id === noteId);
+    if (idx === -1) return;
+    pushUndoSnapshot();
+    const pageNum = annotations.notes[idx].page;
+    if (activeNoteId === noteId) {
+      activeNoteId = null;
+      savedNoteRange = null;
+      noteEditSnapshotSaved = false;
+      noteFormatBar.classList.add("hidden");
+    }
+    annotations.notes.splice(idx, 1);
+    persistAnnotations();
+    renderPageAnnotations(pageNum);
+    renderAnnotationsSidebar();
+  };
+
+  const deleteHighlightById = (hlId) => {
+    const idx = annotations.highlights.findIndex((h) => h.id === hlId);
+    if (idx === -1) return;
+    pushUndoSnapshot();
+    const pageNum = annotations.highlights[idx].page;
+    annotations.highlights.splice(idx, 1);
+    persistAnnotations();
+    renderPageAnnotations(pageNum);
+    renderAnnotationsSidebar();
+    if (activePopoverHighlightId === hlId) hideHighlightPopover();
+  };
+
+  const toggleBookmarkOnPage = (pageNum = currentPage) => {
+    if (!pageNum || pageNum < 1 || pageNum > numPages) return;
+    pushUndoSnapshot();
+    const idx = annotations.bookmarks.findIndex((b) => b.page === pageNum);
+    if (idx >= 0) {
+      annotations.bookmarks.splice(idx, 1);
+    } else {
+      annotations.bookmarks.push({ page: pageNum, createdAt: Date.now() });
+      annotations.bookmarks.sort((a, b) => a.page - b.page);
+    }
+    persistAnnotations();
+    syncBookmarkBtnUI();
+    renderPageAnnotations(pageNum);
+    renderAnnotationsSidebar();
+  };
+
+  const createStickyNoteAt = (pageNum, clientX, clientY, customWidth = PDF_NOTE_DEFAULT_WIDTH) => {
+    const slot = pageSlots[pageNum - 1];
+    if (!slot) return;
+    const slotRect = slot.getBoundingClientRect();
+    if (slotRect.width <= 0 || slotRect.height <= 0) return;
+    pushUndoSnapshot();
+    const rotX = Math.max(0.02, Math.min(0.92, (clientX - slotRect.left) / slotRect.width));
+    const rotY = Math.max(0.02, Math.min(0.92, (clientY - slotRect.top) / slotRect.height));
+    const unrot = toUnrotatedNorm(rotX, rotY, rotation);
+    const clampedWidth = Math.max(
+      PDF_NOTE_MIN_WIDTH,
+      Math.min(PDF_NOTE_MAX_WIDTH, Math.round(customWidth || PDF_NOTE_DEFAULT_WIDTH))
+    );
+    const note = {
+      id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      page: pageNum,
+      x: Math.max(0.01, Math.min(0.95, unrot.x)),
+      y: Math.max(0.01, Math.min(0.95, unrot.y)),
+      width: clampedWidth,
+      color: activeNoteColor,
+      html: "",
+      collapsed: false,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    annotations.notes.push(note);
+    persistAnnotations();
+    setPlacingNote(false);
+    renderPageAnnotations(pageNum);
+    renderAnnotationsSidebar();
+    requestAnimationFrame(() => openNoteEditor(note.id, { focus: true }));
+  };
+
+  const renderPageAnnotations = (pageNum) => {
+    const slot = pageSlots[pageNum - 1];
+    if (!slot) return;
+
+    // 1. Bookmark ribbon
+    let ribbon = slot.querySelector(".pdf-page-bookmark-ribbon");
+    if (isPageBookmarked(pageNum)) {
+      if (!ribbon) {
+        ribbon = document.createElement("div");
+        ribbon.className = "pdf-page-bookmark-ribbon";
+        ribbon.innerHTML = svgIcon("bookmarkFilled", 12);
+        slot.appendChild(ribbon);
+      }
+    } else if (ribbon) {
+      ribbon.remove();
+    }
+
+    // 2. Highlights layer
+    slot.querySelector(".pdf-highlights-layer")?.remove();
+    const pageHighlights = annotations.highlights.filter((h) => h.page === pageNum);
+    if (pageHighlights.length > 0) {
+      const hlLayer = document.createElement("div");
+      hlLayer.className = "pdf-highlights-layer";
+      for (const hl of pageHighlights) {
+        for (const uRect of hl.rects) {
+          const r = rectFromUnrotatedNorm(uRect, rotation);
+          const div = document.createElement("div");
+          div.className = "pdf-highlight-rect";
+          div.dataset.hlId = hl.id;
+          div.style.left = `${(r.x * 100).toFixed(3)}%`;
+          div.style.top = `${(r.y * 100).toFixed(3)}%`;
+          div.style.width = `${(r.w * 100).toFixed(3)}%`;
+          div.style.height = `${(r.h * 100).toFixed(3)}%`;
+          div.style.backgroundColor = hl.color;
+          div.addEventListener("click", (e) => {
+            if (isPlacingNote) return;
+            const sel = window.getSelection();
+            if (sel && !sel.isCollapsed) return;
+            e.stopPropagation();
+            showExistingHighlightPopover(hl, div.getBoundingClientRect());
+          });
+          hlLayer.appendChild(div);
+        }
+      }
+      slot.appendChild(hlLayer);
+    }
+
+    // 3. Sticky notes layer
+    slot.querySelector(".pdf-notes-layer")?.remove();
+    const pageNotes = annotations.notes.filter((n) => n.page === pageNum);
+    if (pageNotes.length > 0) {
+      const notesLayer = document.createElement("div");
+      notesLayer.className = "pdf-notes-layer";
+
+      for (const note of pageNotes) {
+        const pos = fromUnrotatedNorm(note.x, note.y, rotation);
+        const noteEl = document.createElement("div");
+        noteEl.className = "pdf-sticky-note";
+        if (note.collapsed) noteEl.classList.add("is-collapsed");
+        if (note.id === activeNoteId) noteEl.classList.add("is-editing");
+        noteEl.dataset.noteId = note.id;
+        noteEl.dataset.noteColor = note.color;
+        noteEl.style.left = `${(pos.x * 100).toFixed(3)}%`;
+        noteEl.style.top = `${(pos.y * 100).toFixed(3)}%`;
+        if (!note.collapsed) {
+          noteEl.style.width = `${note.width || PDF_NOTE_DEFAULT_WIDTH}px`;
+        }
+
+        const pinIcon = document.createElement("span");
+        pinIcon.className = "pdf-sticky-note-pin-icon";
+        pinIcon.innerHTML = svgIcon("stickyNote", 15);
+        pinIcon.title = t("preview.pdfNoteExpand");
+
+        const bar = document.createElement("div");
+        bar.className = "pdf-sticky-note-bar";
+        bar.innerHTML = `
+          <span class="pdf-sticky-note-grip">${svgIcon("stickyNote", 11)} ${escapeHtml(t("preview.pdfNoteLabel"))}</span>
+          <div class="pdf-sticky-note-actions">
+            <button type="button" class="pdf-sticky-note-btn" data-note-act="collapse" title="${escapeHtml(t("preview.pdfNoteCollapse"))}" aria-label="${escapeHtml(t("preview.pdfNoteCollapse"))}">${svgIcon("minus", 11)}</button>
+            <button type="button" class="pdf-sticky-note-btn" data-note-act="delete" title="${escapeHtml(t("preview.pdfNoteDelete"))}" aria-label="${escapeHtml(t("preview.pdfNoteDelete"))}">${svgIcon("x", 11)}</button>
+          </div>
+        `;
+
+        const editor = document.createElement("div");
+        editor.className = "pdf-sticky-note-editor";
+        editor.contentEditable = "true";
+        editor.spellcheck = true;
+        editor.setAttribute("data-placeholder", t("preview.pdfNotePlaceholder"));
+        editor.innerHTML = sanitizeNoteHtml(note.html);
+
+        // Expand collapsed note on click
+        noteEl.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (note.collapsed) {
+            note.collapsed = false;
+            persistAnnotations();
+            renderPageAnnotations(note.page);
+            requestAnimationFrame(() => openNoteEditor(note.id, { focus: true }));
+          }
+        });
+
+        // Collapse / Delete buttons
+        bar.addEventListener("click", (e) => {
+          const btn = e.target.closest("[data-note-act]");
+          if (!btn) return;
+          e.stopPropagation();
+          const act = btn.dataset.noteAct;
+          if (act === "delete") {
+            deleteNoteById(note.id);
+          } else if (act === "collapse") {
+            if (activeNoteId === note.id) closeActiveNoteEditor();
+            note.collapsed = true;
+            persistAnnotations();
+            renderPageAnnotations(note.page);
+          }
+        });
+
+        // Dragging note by header bar
+        bar.addEventListener("pointerdown", (e) => {
+          if (e.target.closest("[data-note-act]")) return;
+          if (e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const slotRect = slot.getBoundingClientRect();
+          const noteRect = noteEl.getBoundingClientRect();
+          const offsetX = e.clientX - noteRect.left;
+          const offsetY = e.clientY - noteRect.top;
+          let moved = false;
+
+          const onMove = (ev) => {
+            if (!moved) {
+              moved = true;
+              pushUndoSnapshot();
+            }
+            const nx = Math.max(
+              0.01,
+              Math.min(0.95, (ev.clientX - offsetX - slotRect.left) / slotRect.width)
+            );
+            const ny = Math.max(
+              0.01,
+              Math.min(0.95, (ev.clientY - offsetY - slotRect.top) / slotRect.height)
+            );
+            noteEl.style.left = `${(nx * 100).toFixed(3)}%`;
+            noteEl.style.top = `${(ny * 100).toFixed(3)}%`;
+            const unrot = toUnrotatedNorm(nx, ny, rotation);
+            note.x = Math.max(0.01, Math.min(0.95, unrot.x));
+            note.y = Math.max(0.01, Math.min(0.95, unrot.y));
+          };
+
+          const onUp = () => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            if (moved) {
+              note.updatedAt = Date.now();
+              persistAnnotations();
+            }
+          };
+
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+        });
+
+        // Right-edge resize handle for adjusting post-it width freely
+        const resizeHandle = document.createElement("div");
+        resizeHandle.className = "pdf-sticky-note-resize-handle";
+        resizeHandle.title = t("preview.pdfNoteResizeWidth");
+        resizeHandle.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const startX = e.clientX;
+          const startWidth = noteEl.getBoundingClientRect().width || note.width || PDF_NOTE_DEFAULT_WIDTH;
+          let resized = false;
+
+          const onMove = (ev) => {
+            if (!resized && Math.abs(ev.clientX - startX) >= 2) {
+              resized = true;
+              pushUndoSnapshot();
+            }
+            const nextW = Math.max(
+              PDF_NOTE_MIN_WIDTH,
+              Math.min(PDF_NOTE_MAX_WIDTH, Math.round(startWidth + (ev.clientX - startX)))
+            );
+            noteEl.style.width = `${nextW}px`;
+            note.width = nextW;
+          };
+
+          const onUp = () => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            if (resized) {
+              note.updatedAt = Date.now();
+              persistAnnotations();
+            }
+          };
+
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+        });
+
+        // Editor focus, input, and selection tracking
+        editor.addEventListener("focus", () => {
+          hideHighlightPopover();
+          openNoteEditor(note.id, { focus: false });
+        });
+
+        editor.addEventListener("input", () => {
+          if (!noteEditSnapshotSaved) {
+            noteEditSnapshotSaved = true;
+            pushUndoSnapshot();
+          }
+          clearTimeout(noteSaveTimer);
+          noteSaveTimer = setTimeout(() => {
+            noteSaveTimer = null;
+            note.html = sanitizeNoteHtml(editor.innerHTML);
+            note.updatedAt = Date.now();
+            persistAnnotations();
+            renderAnnotationsSidebar();
+          }, 250);
+          syncFormatBarState();
+        });
+
+        const captureEditorSelection = () => {
+          const sel = window.getSelection();
+          if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
+            savedNoteRange = sel.getRangeAt(0).cloneRange();
+            syncFormatBarState();
+          }
+        };
+        editor.addEventListener("keyup", captureEditorSelection);
+        editor.addEventListener("mouseup", captureEditorSelection);
+
+        noteEl.append(pinIcon, bar, editor, resizeHandle);
+        notesLayer.appendChild(noteEl);
+      }
+
+      slot.appendChild(notesLayer);
+    }
+  };
+
+  const renderAllPagesAnnotations = () => {
+    for (let p = 1; p <= numPages; p++) {
+      renderPageAnnotations(p);
+    }
+  };
+
+  const renderAnnotationsSidebar = () => {
+    const bCount = annotations.bookmarks.length;
+    const hCount = annotations.highlights.length;
+    const nCount = annotations.notes.length;
+    const total = bCount + hCount + nCount;
+    sidebarTabBadgeEl.textContent = String(total);
+
+    for (const btn of annotFilterBtns) {
+      const f = btn.dataset.annotFilter;
+      btn.classList.toggle("is-active", f === activeAnnotFilter);
+      if (f === "all") btn.textContent = `${t("preview.pdfFilterAll")} (${total})`;
+      else if (f === "bookmarks") btn.textContent = `${t("preview.pdfFilterBookmarks")} (${bCount})`;
+      else if (f === "highlights") btn.textContent = `${t("preview.pdfFilterHighlights")} (${hCount})`;
+      else if (f === "notes") btn.textContent = `${t("preview.pdfFilterNotes")} (${nCount})`;
+    }
+
+    const items = [];
+    if (activeAnnotFilter === "all" || activeAnnotFilter === "bookmarks") {
+      for (const b of annotations.bookmarks) {
+        items.push({ type: "bookmark", page: b.page, createdAt: b.createdAt, data: b });
+      }
+    }
+    if (activeAnnotFilter === "all" || activeAnnotFilter === "highlights") {
+      for (const h of annotations.highlights) {
+        items.push({ type: "highlight", page: h.page, createdAt: h.createdAt, data: h });
+      }
+    }
+    if (activeAnnotFilter === "all" || activeAnnotFilter === "notes") {
+      for (const n of annotations.notes) {
+        items.push({ type: "note", page: n.page, createdAt: n.createdAt, data: n });
+      }
+    }
+
+    items.sort((a, b) => a.page - b.page || a.createdAt - b.createdAt);
+
+    annotsListEl.innerHTML = "";
+    if (items.length === 0) {
+      annotsListEl.innerHTML = `<div class="pdf-sidebar-empty">${escapeHtml(t("preview.pdfAnnotationsEmpty"))}</div>`;
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const item of items) {
+      const row = document.createElement("div");
+      row.className = "pdf-annot-item";
+
+      if (item.type === "bookmark") {
+        row.innerHTML = `
+          <span class="pdf-annot-item-icon is-bookmark">${svgIcon("bookmarkFilled", 13)}</span>
+          <div class="pdf-annot-item-body">
+            <div class="pdf-annot-item-meta">
+              <span>${escapeHtml(t("preview.pdfBookmarkLabel"))}</span>
+              <span>${escapeHtml(t("preview.pdfPageShort", { page: item.page }))}</span>
+            </div>
+          </div>
+          <button type="button" class="pdf-annot-item-del" title="${escapeHtml(t("common.delete"))}" aria-label="${escapeHtml(t("common.delete"))}">${svgIcon("trash", 12)}</button>
+        `;
+        row.addEventListener("click", (e) => {
+          if (e.target.closest(".pdf-annot-item-del")) {
+            e.stopPropagation();
+            toggleBookmarkOnPage(item.page);
+            return;
+          }
+          goToPage(item.page);
+        });
+      } else if (item.type === "highlight") {
+        const hl = item.data;
+        row.innerHTML = `
+          <span class="pdf-annot-item-icon"><span class="pdf-annot-item-swatch" style="background:${escapeHtml(hl.color)}"></span></span>
+          <div class="pdf-annot-item-body">
+            <div class="pdf-annot-item-meta">
+              <span>${escapeHtml(t("preview.pdfHighlightLabel"))}</span>
+              <span>${escapeHtml(t("preview.pdfPageShort", { page: item.page }))}</span>
+            </div>
+            <div class="pdf-annot-item-text">${escapeHtml(hl.text || "—")}</div>
+          </div>
+          <button type="button" class="pdf-annot-item-del" title="${escapeHtml(t("common.delete"))}" aria-label="${escapeHtml(t("common.delete"))}">${svgIcon("trash", 12)}</button>
+        `;
+        row.addEventListener("click", (e) => {
+          if (e.target.closest(".pdf-annot-item-del")) {
+            e.stopPropagation();
+            deleteHighlightById(hl.id);
+            return;
+          }
+          goToPage(item.page);
+          setTimeout(() => {
+            const rects = viewer.querySelectorAll(
+              `.pdf-highlight-rect[data-hl-id="${CSS.escape(hl.id)}"]`
+            );
+            rects.forEach((r) => {
+              r.classList.remove("is-pulsing");
+              void r.offsetWidth;
+              r.classList.add("is-pulsing");
+            });
+          }, 260);
+        });
+      } else if (item.type === "note") {
+        const note = item.data;
+        const colorObj = PDF_NOTE_COLORS.find((c) => c.id === note.color) || PDF_NOTE_COLORS[0];
+        const previewText = extractPlainTextFromHtml(note.html) || t("preview.pdfNoteEmptyPreview");
+        row.innerHTML = `
+          <span class="pdf-annot-item-icon"><span class="pdf-annot-item-swatch" style="background:${colorObj.hex}"></span></span>
+          <div class="pdf-annot-item-body">
+            <div class="pdf-annot-item-meta">
+              <span>${escapeHtml(t("preview.pdfNoteLabel"))}</span>
+              <span>${escapeHtml(t("preview.pdfPageShort", { page: item.page }))}</span>
+            </div>
+            <div class="pdf-annot-item-text">${escapeHtml(previewText)}</div>
+          </div>
+          <button type="button" class="pdf-annot-item-del" title="${escapeHtml(t("common.delete"))}" aria-label="${escapeHtml(t("common.delete"))}">${svgIcon("trash", 12)}</button>
+        `;
+        row.addEventListener("click", (e) => {
+          if (e.target.closest(".pdf-annot-item-del")) {
+            e.stopPropagation();
+            deleteNoteById(note.id);
+            return;
+          }
+          goToPage(item.page);
+          setTimeout(() => {
+            openNoteEditor(note.id, { focus: true });
+            const noteEl = viewer.querySelector(
+              `.pdf-sticky-note[data-note-id="${CSS.escape(note.id)}"]`
+            );
+            if (noteEl) {
+              noteEl.classList.remove("is-pulsing");
+              void noteEl.offsetWidth;
+              noteEl.classList.add("is-pulsing");
+            }
+          }, 260);
+        });
+      }
+
+      frag.appendChild(row);
+    }
+    annotsListEl.appendChild(frag);
+  };
+
+  // Populate installed system fonts in the note format bar
+  loadSystemFonts().then((fonts) => {
+    if (destroyed) return;
+    fmtFontSelect.innerHTML = "";
+    const frag = document.createDocumentFragment();
+    for (const fontName of fonts) {
+      const opt = document.createElement("option");
+      opt.value = fontName;
+      opt.textContent = fontName;
+      opt.style.fontFamily = `"${fontName}", sans-serif`;
+      if (fontName === "Segoe UI Variable" || fontName === "Segoe UI") {
+        opt.selected = true;
+      }
+      frag.appendChild(opt);
+    }
+    fmtFontSelect.appendChild(frag);
+  });
+
   // Damped reading progress bar state
   const progressWrapEl = $("preview-pdf-progress");
   const progressFillEl = $("preview-pdf-progress-fill");
   const progressPctEl = $("preview-pdf-progress-pct");
+  const toolbarProgressWrapEl = toolbar.querySelector(".pdf-toolbar-progress");
+  const toolbarProgressFillEl = toolbarProgressWrapEl?.querySelector(".preview-pdf-progress-fill");
+  const toolbarProgressPctEl = toolbarProgressWrapEl?.querySelector(".preview-pdf-progress-pct");
   let displayedProgressPct = 0;
   let targetProgressPct = 0;
   let progressRaf = null;
@@ -3002,9 +4275,15 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   const paintProgressUI = (pct) => {
     const clamped = Math.max(0, Math.min(100, pct));
     const rounded = Math.round(clamped);
-    if (progressFillEl) progressFillEl.style.width = `${clamped.toFixed(2)}%`;
-    if (progressPctEl) progressPctEl.textContent = `${rounded}%`;
-    if (progressWrapEl) progressWrapEl.setAttribute("aria-valuenow", String(rounded));
+    const widthStr = `${clamped.toFixed(2)}%`;
+    const pctText = `${rounded}%`;
+    const ariaVal = String(rounded);
+    if (progressFillEl) progressFillEl.style.width = widthStr;
+    if (progressPctEl) progressPctEl.textContent = pctText;
+    if (progressWrapEl) progressWrapEl.setAttribute("aria-valuenow", ariaVal);
+    if (toolbarProgressFillEl) toolbarProgressFillEl.style.width = widthStr;
+    if (toolbarProgressPctEl) toolbarProgressPctEl.textContent = pctText;
+    if (toolbarProgressWrapEl) toolbarProgressWrapEl.setAttribute("aria-valuenow", ariaVal);
   };
 
   const computeScrollProgressPct = () => {
@@ -3568,6 +4847,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     zoomLevelBtn.textContent = `${Math.round(scale * 100)}%`;
     fitWidthBtn.classList.toggle("is-active", fitMode === "width");
     fitHeightBtn.classList.toggle("is-active", fitMode === "height");
+    syncBookmarkBtnUI();
     syncFullscreenBtn();
   };
 
@@ -3772,13 +5052,19 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
   };
 
-  const setOutlineOpen = (open) => {
-    if (!hasOutline) return;
+  const setOutlineOpen = (open, preferredTab = null) => {
     outlineOpen = Boolean(open);
+    if (outlineOpen) {
+      if (preferredTab) {
+        setSidebarTab(preferredTab);
+      } else if (!hasOutline) {
+        setSidebarTab("annotations");
+      }
+    }
     outlineSidebar.classList.toggle("hidden", !outlineOpen);
     outlineBtn.classList.toggle("is-active", outlineOpen);
     outlineBtn.setAttribute("aria-expanded", String(outlineOpen));
-    if (outlineOpen) {
+    if (outlineOpen && activeSidebarTab === "outline") {
       syncActiveOutlineItem();
     }
     if (fitMode === "width" || fitMode === "height") {
@@ -3788,7 +5074,6 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   };
 
   const toggleOutline = () => {
-    if (!hasOutline) return;
     setOutlineOpen(!outlineOpen);
   };
 
@@ -3875,12 +5160,6 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       outlineEntries = [];
       outlineTreeEl.innerHTML = "";
       outlineTreeEl.appendChild(buildOutlineNodes(outline, 0));
-
-      const label = t("preview.pdfOutline");
-      outlineBtn.disabled = false;
-      outlineBtn.title = label;
-      outlineBtn.setAttribute("aria-label", label);
-      outlineBtn.setAttribute("aria-expanded", "false");
 
       // Resolve page numbers in background so jumping and active highlight stay accurate
       for (const entry of outlineEntries) {
@@ -4230,6 +5509,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     renderedHeavyGeneration.clear();
 
     updateAllSlotDimensions();
+    renderAllPagesAnnotations();
     updateToolbarUI();
 
     if (activePendingPage) {
@@ -4498,6 +5778,10 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     if (!btn) return;
     const action = btn.dataset.pdfAction;
     if (action === "outline") toggleOutline();
+    else if (action === "bookmark") toggleBookmarkOnPage(currentPage);
+    else if (action === "add-note") setPlacingNote(!isPlacingNote);
+    else if (action === "undo") undoAnnotations();
+    else if (action === "redo") redoAnnotations();
     else if (action === "prev") goToPage(currentPage - 1);
     else if (action === "next") goToPage(currentPage + 1);
     else if (action === "zoom-in") zoomIn();
@@ -4512,7 +5796,291 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     else if (action === "capture") captureCurrentPageToClipboard();
     else if (action === "print") printPdfDocument();
     else if (action === "rotate") rotateClockwise();
+    else if (action === "download") $("btn-preview-download")?.click();
+    else if (action === "open-system") $("btn-preview-open-system")?.click();
     else if (action === "fullscreen") toggleFullscreen();
+  };
+
+  // Sidebar tabs & annotation filter handlers
+  for (const tabBtn of sidebarTabBtns) {
+    tabBtn.addEventListener("click", () => {
+      setSidebarTab(tabBtn.dataset.sidebarTab);
+    });
+  }
+  for (const filterBtn of annotFilterBtns) {
+    filterBtn.addEventListener("click", () => {
+      activeAnnotFilter = filterBtn.dataset.annotFilter || "all";
+      renderAnnotationsSidebar();
+    });
+  }
+
+  // Floating highlight popover handler
+  highlightPopover.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  highlightPopover.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const applyBtn = e.target.closest('[data-hl-pop="apply"]');
+    if (applyBtn) {
+      createHighlightFromSelection(activeHighlightColor);
+      return;
+    }
+    const colorSwatch = e.target.closest("[data-hl-color]");
+    if (colorSwatch) {
+      createHighlightFromSelection(colorSwatch.dataset.hlColor);
+      return;
+    }
+    const recolorSwatch = e.target.closest("[data-hl-recolor]");
+    if (recolorSwatch && activePopoverHighlightId) {
+      const hl = annotations.highlights.find((h) => h.id === activePopoverHighlightId);
+      if (hl) {
+        pushUndoSnapshot();
+        hl.color = recolorSwatch.dataset.hlRecolor;
+        activeHighlightColor = hl.color;
+        persistAnnotations();
+        renderPageAnnotations(hl.page);
+        renderAnnotationsSidebar();
+      }
+      hideHighlightPopover();
+      return;
+    }
+    const delBtn = e.target.closest('[data-hl-pop="delete"]');
+    if (delBtn && activePopoverHighlightId) {
+      deleteHighlightById(activePopoverHighlightId);
+    }
+  });
+
+  // Word-like Note Rich Text Format Bar handlers
+  const restoreSavedNoteSelection = () => {
+    const editorEl = getActiveNoteEditorEl();
+    if (!editorEl) return null;
+    editorEl.focus();
+    if (savedNoteRange && editorEl.contains(savedNoteRange.commonAncestorContainer)) {
+      const sel = window.getSelection();
+      if (sel) {
+        sel.removeAllRanges();
+        sel.addRange(savedNoteRange);
+      }
+    }
+    return editorEl;
+  };
+
+  noteFormatBar.addEventListener("mousedown", (e) => {
+    if (e.target.closest("select, input")) return;
+    e.preventDefault();
+  });
+
+  noteFormatBar.addEventListener("click", (e) => {
+    const cmdBtn = e.target.closest("[data-fmt-cmd]");
+    if (cmdBtn) {
+      const editorEl = restoreSavedNoteSelection();
+      if (!editorEl) return;
+      try {
+        document.execCommand(cmdBtn.dataset.fmtCmd, false, null);
+      } catch {
+        // ignore
+      }
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && editorEl.contains(sel.anchorNode)) {
+        savedNoteRange = sel.getRangeAt(0).cloneRange();
+      }
+      flushActiveNoteContent();
+      syncFormatBarState();
+      return;
+    }
+
+    const swatchBtn = e.target.closest("[data-note-swatch]");
+    if (swatchBtn) {
+      const note = getActiveNoteObj();
+      if (!note) return;
+      const nextColor = swatchBtn.dataset.noteSwatch;
+      if (note.color !== nextColor) {
+        pushUndoSnapshot();
+      }
+      note.color = nextColor;
+      activeNoteColor = nextColor;
+      note.updatedAt = Date.now();
+      const noteEl = viewer.querySelector(
+        `.pdf-sticky-note[data-note-id="${CSS.escape(note.id)}"]`
+      );
+      if (noteEl) noteEl.dataset.noteColor = nextColor;
+      persistAnnotations();
+      renderAnnotationsSidebar();
+      syncFormatBarState();
+      return;
+    }
+
+    const actBtn = e.target.closest("[data-fmt-action]");
+    if (actBtn) {
+      const act = actBtn.dataset.fmtAction;
+      if (act === "delete-note" && activeNoteId) {
+        deleteNoteById(activeNoteId);
+      } else if (act === "done-note") {
+        closeActiveNoteEditor();
+      }
+    }
+  });
+
+  fmtFontSelect.addEventListener("change", () => {
+    const fontName = fmtFontSelect.value;
+    const editorEl = restoreSavedNoteSelection();
+    if (!editorEl || !fontName) return;
+    try {
+      document.execCommand("fontName", false, fontName);
+    } catch {
+      // ignore
+    }
+    flushActiveNoteContent();
+    syncFormatBarState();
+  });
+
+  fmtSizeSelect.addEventListener("change", () => {
+    const px = parseInt(fmtSizeSelect.value, 10);
+    const editorEl = restoreSavedNoteSelection();
+    if (!editorEl || !px) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed) {
+      editorEl.style.fontSize = `${px}px`;
+    } else {
+      try {
+        document.execCommand("fontSize", false, "7");
+        const fonts = editorEl.querySelectorAll('font[size="7"]');
+        for (const f of fonts) {
+          const span = document.createElement("span");
+          span.style.fontSize = `${px}px`;
+          while (f.firstChild) span.appendChild(f.firstChild);
+          f.replaceWith(span);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    flushActiveNoteContent();
+    syncFormatBarState();
+  });
+
+  fmtColorInput.addEventListener("input", () => {
+    const color = fmtColorInput.value;
+    if (fmtColorLetter) fmtColorLetter.style.borderBottomColor = color;
+    const editorEl = restoreSavedNoteSelection();
+    if (!editorEl || !color) return;
+    try {
+      document.execCommand("foreColor", false, color);
+    } catch {
+      // ignore
+    }
+    flushActiveNoteContent();
+  });
+
+  const onViewportPointerDownPlaceNote = (e) => {
+    if (!isPlacingNote || e.button !== 0) return;
+    const slot = e.target.closest(".pdf-page-slot");
+    if (!slot) {
+      setPlacingNote(false);
+      return;
+    }
+    const pageNum = parseInt(slot.dataset.page, 10);
+    if (!pageNum) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const slotRect = slot.getBoundingClientRect();
+    let previewEl = null;
+    let dragged = false;
+
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      if (!dragged && Math.abs(dx) >= 12) {
+        dragged = true;
+        previewEl = document.createElement("div");
+        previewEl.className = "pdf-note-place-preview";
+        previewEl.style.top = `${Math.max(4, startY - slotRect.top)}px`;
+        previewEl.style.height = "64px";
+        slot.appendChild(previewEl);
+      }
+      if (previewEl) {
+        const leftClient = Math.min(startX, ev.clientX);
+        const w = Math.max(PDF_NOTE_MIN_WIDTH, Math.min(PDF_NOTE_MAX_WIDTH, Math.abs(dx)));
+        previewEl.style.left = `${Math.max(4, leftClient - slotRect.left)}px`;
+        previewEl.style.width = `${w}px`;
+      }
+    };
+
+    const onUp = (ev) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      if (previewEl) {
+        previewEl.remove();
+        previewEl = null;
+      }
+      const dx = ev.clientX - startX;
+      const originX = dragged ? Math.min(startX, ev.clientX) : startX;
+      const chosenWidth = dragged
+        ? Math.max(PDF_NOTE_MIN_WIDTH, Math.min(PDF_NOTE_MAX_WIDTH, Math.abs(dx)))
+        : PDF_NOTE_DEFAULT_WIDTH;
+      createStickyNoteAt(pageNum, originX, startY, chosenWidth);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const findHighlightAtPoint = (slot, clientX, clientY) => {
+    if (!slot) return null;
+    const rects = slot.querySelectorAll(".pdf-highlight-rect");
+    for (const rectEl of rects) {
+      const b = rectEl.getBoundingClientRect();
+      if (clientX >= b.left && clientX <= b.right && clientY >= b.top && clientY <= b.bottom) {
+        const hlId = rectEl.dataset.hlId;
+        const hl = annotations.highlights.find((h) => h.id === hlId);
+        if (hl) return { hl, rect: b };
+      }
+    }
+    return null;
+  };
+
+  const onViewportClick = (e) => {
+    if (isPlacingNote) return;
+
+    if (!e.target.closest(".pdf-sticky-note") && !e.target.closest(".pdf-note-format-bar")) {
+      if (activeNoteId) closeActiveNoteEditor();
+    }
+
+    if (!e.target.closest(".pdf-highlight-popover") && !e.target.closest(".pdf-sticky-note")) {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed) {
+        const slot = e.target.closest(".pdf-page-slot");
+        const hit = findHighlightAtPoint(slot, e.clientX, e.clientY);
+        if (hit) {
+          e.stopPropagation();
+          showExistingHighlightPopover(hit.hl, hit.rect);
+          return;
+        }
+        hideHighlightPopover();
+      }
+    }
+  };
+
+  const scheduleSelectionPopoverCheck = () => {
+    clearTimeout(selectionPopoverTimer);
+    selectionPopoverTimer = setTimeout(() => {
+      selectionPopoverTimer = null;
+      showSelectionHighlightPopover();
+    }, 30);
+  };
+
+  const onDocumentSelectionChange = () => {
+    if (destroyed || !activeNoteId) return;
+    const editorEl = getActiveNoteEditorEl();
+    if (!editorEl) return;
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && editorEl.contains(sel.anchorNode)) {
+      savedNoteRange = sel.getRangeAt(0).cloneRange();
+      syncFormatBarState();
+    }
   };
 
   searchInputEl.addEventListener("input", () => {
@@ -4577,14 +6145,36 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
 
   const onKeyDown = (e) => {
     if (!isModalVisible(modal)) return;
-    if (e.key === "Escape" && searchOpen) {
-      e.preventDefault();
-      e.stopPropagation();
-      closeSearch();
-      return;
+    if (e.key === "Escape") {
+      if (isPlacingNote) {
+        e.preventDefault();
+        e.stopPropagation();
+        setPlacingNote(false);
+        return;
+      }
+      if (activeNoteId) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeActiveNoteEditor();
+        return;
+      }
+      if (activePopoverMode) {
+        e.preventDefault();
+        e.stopPropagation();
+        hideHighlightPopover();
+        return;
+      }
+      if (searchOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeSearch();
+        return;
+      }
     }
     const tag = (document.activeElement?.tagName || "").toLowerCase();
-    if (tag === "input" || tag === "textarea") return;
+    if (tag === "input" || tag === "textarea" || tag === "select" || document.activeElement?.isContentEditable) {
+      return;
+    }
 
     if (e.key === "+" || e.key === "=") {
       e.preventDefault();
@@ -4624,10 +6214,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       e.preventDefault();
       toggleFullscreen();
     } else if ((e.key === "o" || e.key === "O") && !e.ctrlKey && !e.metaKey) {
-      if (hasOutline) {
-        e.preventDefault();
-        toggleOutline();
-      }
+      e.preventDefault();
+      toggleOutline();
     }
   };
 
@@ -4666,7 +6254,12 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   const onOutlineCloseClick = () => setOutlineOpen(false);
   outlineCloseBtn.addEventListener("click", onOutlineCloseClick);
   toolbar.addEventListener("click", onToolbarClick);
+  viewport.addEventListener("pointerdown", onViewportPointerDownPlaceNote);
+  viewport.addEventListener("click", onViewportClick);
+  viewport.addEventListener("mouseup", scheduleSelectionPopoverCheck);
+  viewport.addEventListener("keyup", scheduleSelectionPopoverCheck);
   viewport.addEventListener("scroll", onViewportScroll, { passive: true });
+  viewport.addEventListener("scroll", hideHighlightPopover, { passive: true });
   viewport.addEventListener("wheel", onViewportWheel, { passive: false });
   viewport.addEventListener("pointerdown", onViewportManualInteract, { passive: true });
   viewport.addEventListener("touchstart", onViewportManualInteract, { passive: true });
@@ -4676,6 +6269,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   window.addEventListener("beforeunload", flushCurrentPdfPosition);
   window.addEventListener("pagehide", flushCurrentPdfPosition);
   document.addEventListener("fullscreenchange", onFullscreenChange);
+  document.addEventListener("selectionchange", onDocumentSelectionChange);
 
   if (typeof ResizeObserver !== "undefined") {
     ro = new ResizeObserver(() => {
@@ -4702,9 +6296,13 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     openSearch,
     printPdf: printPdfDocument,
     capturePage: captureCurrentPageToClipboard,
+    highlightSelection: () => createHighlightFromSelection(activeHighlightColor),
+    undo: undoAnnotations,
+    redo: redoAnnotations,
   };
 
   state.pdfViewerCleanup = () => {
+    flushActiveNoteContent();
     flushCurrentPdfPosition();
     destroyed = true;
     state.pdfViewerActions = null;
@@ -4717,6 +6315,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     clearTimeout(resizeTimer);
     clearTimeout(hydrateHeavyTimer);
     clearTimeout(searchDebounceTimer);
+    clearTimeout(noteSaveTimer);
+    clearTimeout(selectionPopoverTimer);
     if (progressRaf) {
       cancelAnimationFrame(progressRaf);
       progressRaf = null;
@@ -4736,7 +6336,12 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
     outlineCloseBtn.removeEventListener("click", onOutlineCloseClick);
     toolbar.removeEventListener("click", onToolbarClick);
+    viewport.removeEventListener("pointerdown", onViewportPointerDownPlaceNote);
+    viewport.removeEventListener("click", onViewportClick);
+    viewport.removeEventListener("mouseup", scheduleSelectionPopoverCheck);
+    viewport.removeEventListener("keyup", scheduleSelectionPopoverCheck);
     viewport.removeEventListener("scroll", onViewportScroll);
+    viewport.removeEventListener("scroll", hideHighlightPopover);
     viewport.removeEventListener("wheel", onViewportWheel);
     viewport.removeEventListener("pointerdown", onViewportManualInteract);
     viewport.removeEventListener("touchstart", onViewportManualInteract);
@@ -4746,7 +6351,14 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     window.removeEventListener("beforeunload", flushCurrentPdfPosition);
     window.removeEventListener("pagehide", flushCurrentPdfPosition);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
-    if (modal) modal.classList.remove("is-fullscreen");
+    document.removeEventListener("selectionchange", onDocumentSelectionChange);
+    if (modal) {
+      modal.classList.remove("is-fullscreen");
+      modal.classList.remove("is-pdf-preview");
+    }
+    if (dialog) {
+      dialog.classList.remove("is-pdf-preview");
+    }
     restoreWindowFromFullscreen();
     syncOverlayStackHost(true);
     if (dialog && document.fullscreenElement === dialog) {
@@ -4834,6 +6446,13 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     renderVisiblePages();
     startBackgroundPrerender();
     loadOutline();
+    loadPdfAnnotations(docKey, getLegacyPdfDocKey()).then((loaded) => {
+      if (destroyed) return;
+      annotations = loaded;
+      renderAllPagesAnnotations();
+      renderAnnotationsSidebar();
+      syncBookmarkBtnUI();
+    });
 
     if (savedPage && savedPage > 1 && savedPage < numPages) {
       showResumeCallout(savedPage);
@@ -5741,6 +7360,38 @@ async function saveSubjectsEditModal() {
             e.stopPropagation();
             state.pdfViewerActions.printPdf();
             return;
+          }
+        }
+        if (key === "u") {
+          if (isModalVisible($("preview-modal")) && state.pdfViewerActions?.highlightSelection) {
+            const active = document.activeElement;
+            const isEditingNote = Boolean(active?.closest?.(".pdf-sticky-note-editor"));
+            if (!isEditingNote) {
+              const didHighlight = state.pdfViewerActions.highlightSelection();
+              if (didHighlight) {
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+              }
+            }
+          }
+        }
+        if (key === "z" || key === "y") {
+          if (isModalVisible($("preview-modal")) && state.pdfViewerActions?.undo) {
+            const active = document.activeElement;
+            const tag = (active?.tagName || "").toLowerCase();
+            const isEditable = tag === "input" || tag === "textarea" || Boolean(active?.isContentEditable);
+            if (!isEditable) {
+              const isRedo = key === "y" || (key === "z" && e.shiftKey);
+              const didAct = isRedo
+                ? state.pdfViewerActions.redo?.()
+                : state.pdfViewerActions.undo?.();
+              if (didAct) {
+                e.preventDefault();
+                e.stopPropagation();
+                return;
+              }
+            }
           }
         }
       }

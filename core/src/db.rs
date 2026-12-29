@@ -2412,6 +2412,58 @@ impl Database {
         .map_err(|e| format!("Error eliminando posición de PDF: {e}"))?;
         Ok(())
     }
+
+    pub fn get_pdf_annotations(&self, doc_key: &str) -> Result<Option<String>, String> {
+        let key = doc_key.trim();
+        if key.is_empty() {
+            return Ok(None);
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT data_json FROM pdf_annotations WHERE doc_key = ?1",
+            params![key],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| format!("Error leyendo anotaciones de PDF: {e}"))
+    }
+
+    pub fn set_pdf_annotations(
+        &self,
+        doc_key: &str,
+        data_json: &str,
+        updated_at_ms: i64,
+    ) -> Result<(), String> {
+        let key = doc_key.trim();
+        if key.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO pdf_annotations (doc_key, data_json, updated_at_ms)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(doc_key) DO UPDATE SET
+                data_json = excluded.data_json,
+                updated_at_ms = excluded.updated_at_ms",
+            params![key, data_json, updated_at_ms],
+        )
+        .map_err(|e| format!("Error guardando anotaciones de PDF: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_pdf_annotations(&self, doc_key: &str) -> Result<(), String> {
+        let key = doc_key.trim();
+        if key.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "DELETE FROM pdf_annotations WHERE doc_key = ?1",
+            params![key],
+        )
+        .map_err(|e| format!("Error eliminando anotaciones de PDF: {e}"))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2525,6 +2577,21 @@ mod tests {
             .expect("delete should succeed");
         let after_del = db.get_document_state().expect("get_document_state should succeed");
         assert!(!after_del.pdf_positions.contains_key("subj:2026_0_240106_1:Tema1/apuntes.pdf"));
+
+        let sample_annots = r#"{"bookmarks":[{"page":3}],"highlights":[],"notes":[{"id":"n1","page":3,"x":0.2,"y":0.3,"color":"yellow","html":"<b>Hola</b>"}]}"#;
+        db.set_pdf_annotations("subj:2026_0_240106_1:Tema1/apuntes.pdf", sample_annots, 1700000002000)
+            .expect("set_pdf_annotations should succeed");
+        let loaded_annots = db
+            .get_pdf_annotations("subj:2026_0_240106_1:Tema1/apuntes.pdf")
+            .expect("get_pdf_annotations should succeed");
+        assert_eq!(loaded_annots.as_deref(), Some(sample_annots));
+
+        db.delete_pdf_annotations("subj:2026_0_240106_1:Tema1/apuntes.pdf")
+            .expect("delete_pdf_annotations should succeed");
+        let after_del_annots = db
+            .get_pdf_annotations("subj:2026_0_240106_1:Tema1/apuntes.pdf")
+            .expect("get_pdf_annotations after delete should succeed");
+        assert!(after_del_annots.is_none());
 
         let _ = std::fs::remove_dir_all(&tmp_dir);
     }

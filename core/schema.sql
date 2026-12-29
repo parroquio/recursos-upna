@@ -225,3 +225,10 @@ CREATE TABLE IF NOT EXISTS pdf_reading_positions (
     total_pages         INTEGER NOT NULL DEFAULT 0,
     updated_at_ms       INTEGER NOT NULL DEFAULT 0
 );
+
+-- Anotaciones locales de PDFs (marcadores, subrayados y notas por documento)
+CREATE TABLE IF NOT EXISTS pdf_annotations (
+    doc_key             TEXT PRIMARY KEY,
+    data_json           TEXT NOT NULL DEFAULT '{}',
+    updated_at_ms       INTEGER NOT NULL DEFAULT 0
+);
