@@ -218,11 +218,12 @@ CREATE TABLE IF NOT EXISTS subject_last_opened (
     opened_at_ms        INTEGER NOT NULL DEFAULT 0
 );
 
--- Progreso de lectura de PDFs (página actual por documento)
+-- Progreso de lectura de PDFs (página actual y porcentaje por documento)
 CREATE TABLE IF NOT EXISTS pdf_reading_positions (
     doc_key             TEXT PRIMARY KEY,
     page                INTEGER NOT NULL,
     total_pages         INTEGER NOT NULL DEFAULT 0,
+    progress_pct        INTEGER NOT NULL DEFAULT -1,
     updated_at_ms       INTEGER NOT NULL DEFAULT 0
 );
 

@@ -140,6 +140,7 @@ pub struct PdfReadingPosition {
     pub doc_key: String,
     pub page: i32,
     pub total_pages: i32,
+    pub progress_pct: Option<i32>,
     pub updated_at_ms: i64,
 }
 
@@ -256,6 +257,10 @@ impl Database {
         );
         let _ = conn.execute(
             "ALTER TABLE user_config ADD COLUMN notif_mail INTEGER NOT NULL DEFAULT 1",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE pdf_reading_positions ADD COLUMN progress_pct INTEGER NOT NULL DEFAULT -1",
             [],
         );
         let _ = conn.execute(
@@ -2315,16 +2320,22 @@ impl Database {
         {
             let mut stmt = conn
                 .prepare(
-                    "SELECT doc_key, page, total_pages, updated_at_ms FROM pdf_reading_positions",
+                    "SELECT doc_key, page, total_pages, progress_pct, updated_at_ms FROM pdf_reading_positions",
                 )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map([], |r| {
+                    let raw_pct: i32 = r.get(3).unwrap_or(-1);
                     Ok(PdfReadingPosition {
                         doc_key: r.get(0)?,
                         page: r.get(1)?,
                         total_pages: r.get(2)?,
-                        updated_at_ms: r.get(3)?,
+                        progress_pct: if raw_pct >= 0 {
+                            Some(raw_pct.clamp(0, 100))
+                        } else {
+                            None
+                        },
+                        updated_at_ms: r.get(4)?,
                     })
                 })
                 .map_err(|e| e.to_string())?;
@@ -2369,21 +2380,24 @@ impl Database {
         doc_key: &str,
         page: i32,
         total_pages: i32,
+        progress_pct: Option<i32>,
         updated_at_ms: i64,
     ) -> Result<(), String> {
         let key = doc_key.trim();
         if key.is_empty() || page < 1 {
             return Ok(());
         }
+        let stored_pct = progress_pct.map(|p| p.clamp(0, 100)).unwrap_or(-1);
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
-            "INSERT INTO pdf_reading_positions (doc_key, page, total_pages, updated_at_ms)
-             VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO pdf_reading_positions (doc_key, page, total_pages, progress_pct, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(doc_key) DO UPDATE SET
                 page = excluded.page,
                 total_pages = excluded.total_pages,
+                progress_pct = excluded.progress_pct,
                 updated_at_ms = excluded.updated_at_ms",
-            params![key, page, total_pages, updated_at_ms],
+            params![key, page, total_pages, stored_pct, updated_at_ms],
         )
         .map_err(|e| format!("Error guardando posición de PDF: {e}"))?;
         // Keep the table bounded to the 500 most recently updated entries
@@ -2547,8 +2561,14 @@ mod tests {
 
             db.set_subject_last_opened("2026_0_240106_1", "Tema1/apuntes.pdf", "apuntes.pdf", 1700000000000)
                 .expect("set_subject_last_opened should succeed");
-            db.set_pdf_reading_position("subj:2026_0_240106_1:Tema1/apuntes.pdf", 14, 30, 1700000001000)
-                .expect("set_pdf_reading_position should succeed");
+            db.set_pdf_reading_position(
+                "subj:2026_0_240106_1:Tema1/apuntes.pdf",
+                14,
+                30,
+                Some(47),
+                1700000001000,
+            )
+            .expect("set_pdf_reading_position should succeed");
 
             // Simulate restart + subject resync (which changes subjects.id)
             let synced2 = db.sync_sakai_sites(&parsed).expect("second sync should succeed");
@@ -2572,6 +2592,7 @@ mod tests {
             .expect("pdf position should persist");
         assert_eq!(pos.page, 14);
         assert_eq!(pos.total_pages, 30);
+        assert_eq!(pos.progress_pct, Some(47));
 
         db.delete_pdf_reading_position("subj:2026_0_240106_1:Tema1/apuntes.pdf")
             .expect("delete should succeed");

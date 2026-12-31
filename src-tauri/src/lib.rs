@@ -1197,11 +1197,16 @@ fn set_pdf_reading_position(
     doc_key: String,
     page: i32,
     total_pages: i32,
+    progress_pct: Option<i32>,
     updated_at_ms: i64,
 ) -> Result<(), String> {
-    state
-        .db
-        .set_pdf_reading_position(&doc_key, page, total_pages, updated_at_ms)
+    state.db.set_pdf_reading_position(
+        &doc_key,
+        page,
+        total_pages,
+        progress_pct,
+        updated_at_ms,
+    )
 }
 
 #[tauri::command]

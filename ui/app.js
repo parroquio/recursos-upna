@@ -1737,9 +1737,15 @@ function hydrateDocumentStateFromDb(docState) {
   if (docState?.pdf_positions && typeof docState.pdf_positions === "object") {
     for (const [key, entry] of Object.entries(docState.pdf_positions)) {
       if (entry && Number.isInteger(entry.page) && entry.page >= 1) {
+        const rawPct = entry.progress_pct;
+        const progressPct =
+          typeof rawPct === "number" && Number.isFinite(rawPct) && rawPct >= 0
+            ? Math.max(0, Math.min(100, Math.round(rawPct)))
+            : null;
         nextPositions[key] = {
           page: entry.page,
           totalPages: entry.total_pages || 0,
+          progressPct,
           updatedAt: entry.updated_at_ms || 0,
         };
       }
@@ -1979,6 +1985,13 @@ function compareItems(a, b, key, dir) {
 
   if (key === "name") {
     cmp = a.name.localeCompare(b.name, getLocale(), { sensitivity: "base", numeric: true });
+  } else if (key === "progress") {
+    const subj = state.activeSubject || null;
+    const isPdfA = !a.is_dir && (a.extension || "").toLowerCase() === "pdf";
+    const isPdfB = !b.is_dir && (b.extension || "").toLowerCase() === "pdf";
+    const pa = isPdfA && subj ? getSubjectPdfProgress(subj, a) : -1;
+    const pb = isPdfB && subj ? getSubjectPdfProgress(subj, b) : -1;
+    cmp = pa - pb;
   } else if (key === "type") {
     const ta = a.is_dir ? "" : (a.extension || "").toLowerCase();
     const tb = b.is_dir ? "" : (b.extension || "").toLowerCase();
@@ -2107,7 +2120,7 @@ function renderFilesTable() {
   updateFilesSelectionUI(filtered);
 
   if (filtered.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center; padding: 28px;">
+    tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center; padding: 28px;">
       ${escapeHtml(t("files.emptyFolder"))}
     </td></tr>`;
     return;
@@ -2181,6 +2194,19 @@ function renderFilesTable() {
     });
     nameTd.appendChild(nameWrap);
 
+    const progressTd = document.createElement("td");
+    progressTd.className = "file-progress-cell";
+    if (isPdfItem && state.activeSubject) {
+      const pct = getSubjectPdfProgress(state.activeSubject, item);
+      if (pct <= 0) {
+        progressTd.innerHTML = `<span class="file-progress-status">${escapeHtml(t("files.progressUnread"))}</span>`;
+      } else if (pct >= 100) {
+        progressTd.innerHTML = `<span class="file-progress-status">${escapeHtml(t("files.progressCompleted"))}</span>`;
+      } else {
+        progressTd.innerHTML = `<div class="file-progress-bar-wrap" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" title="${pct}%"><div class="file-progress-track"><div class="file-progress-fill" style="width: ${pct}%"></div></div><span class="file-progress-pct">${pct}%</span></div>`;
+      }
+    }
+
     const typeTd = document.createElement("td");
     typeTd.className = "muted";
     typeTd.textContent = item.is_dir
@@ -2247,7 +2273,7 @@ function renderFilesTable() {
     }
 
     actTd.appendChild(acts);
-    tr.append(selTd, nameTd, typeTd, sizeTd, pagesTd, dateTd, actTd);
+    tr.append(selTd, nameTd, progressTd, typeTd, sizeTd, pagesTd, dateTd, actTd);
 
     tr.addEventListener("contextmenu", (e) => {
       if (state.selectedFiles.has(item.rel_path) && state.selectedFiles.size > 1) {
@@ -2722,19 +2748,63 @@ function readPdfPositionsMap() {
   }
 }
 
-function getSavedPdfPage(docKey, fallbackKey = null) {
+function getSavedPdfEntry(docKey, fallbackKey = null) {
   const lookup = (key) => {
     if (!key) return null;
     const dbEntry = state.pdfPositions[key];
     if (dbEntry && Number.isInteger(dbEntry.page) && dbEntry.page >= 1) {
-      return dbEntry.page;
+      return dbEntry;
     }
     const map = readPdfPositionsMap();
     const entry = map[key];
-    const page = typeof entry === "number" ? entry : entry?.page;
-    return Number.isInteger(page) && page >= 1 ? page : null;
+    if (!entry) return null;
+    if (typeof entry === "number" && Number.isInteger(entry) && entry >= 1) {
+      return { page: entry, totalPages: 0, progressPct: null };
+    }
+    if (entry && Number.isInteger(entry.page) && entry.page >= 1) {
+      const rawPct = entry.progressPct;
+      const progressPct =
+        typeof rawPct === "number" && Number.isFinite(rawPct) && rawPct >= 0
+          ? Math.max(0, Math.min(100, Math.round(rawPct)))
+          : null;
+      return {
+        page: entry.page,
+        totalPages: Number.isInteger(entry.totalPages) ? entry.totalPages : 0,
+        progressPct,
+      };
+    }
+    return null;
   };
   return lookup(docKey) || (fallbackKey && fallbackKey !== docKey ? lookup(fallbackKey) : null);
+}
+
+function getSavedPdfPage(docKey, fallbackKey = null) {
+  const entry = getSavedPdfEntry(docKey, fallbackKey);
+  return entry ? entry.page : null;
+}
+
+function getSubjectPdfProgress(subject, item) {
+  if (!subject || !item || item.is_dir) return 0;
+  const primaryKey = `subj:${getStableSubjectKey(subject)}:${item.rel_path}`;
+  const legacyKey = subject.id ? `subj:${subject.id}:${item.rel_path}` : null;
+  const entry = getSavedPdfEntry(primaryKey, legacyKey);
+  if (!entry) return 0;
+  if (typeof entry.progressPct === "number" && Number.isFinite(entry.progressPct)) {
+    return Math.max(0, Math.min(100, Math.round(entry.progressPct)));
+  }
+  const totalPages =
+    entry.totalPages > 0
+      ? entry.totalPages
+      : subject.id
+        ? getCachedSubjectPdfPageCount(subject.id, item.rel_path, item.size, item.last_modified) || 0
+        : 0;
+  if (totalPages === 1 && entry.page >= 1) return 100;
+  if (totalPages > 1) {
+    if (entry.page >= totalPages) return 100;
+    if (entry.page <= 1) return 0;
+    return Math.max(1, Math.min(99, Math.round(((entry.page - 1) / (totalPages - 1)) * 100)));
+  }
+  return entry.page > 1 ? 1 : 0;
 }
 
 function setPreviewPdfProgressVisible(visible) {
@@ -2752,28 +2822,44 @@ function setPreviewPdfProgressVisible(visible) {
   }
 }
 
-function savePdfPage(docKey, page, totalPages = null) {
+function savePdfPage(docKey, page, totalPages = null, progressPct = null) {
   if (!docKey || !Number.isInteger(page) || page < 1) return;
   const now = Date.now();
   const safeTotal = Number.isInteger(totalPages) && totalPages > 0 ? totalPages : 0;
-  if (page <= 1) {
+  const safePct =
+    typeof progressPct === "number" && Number.isFinite(progressPct)
+      ? Math.max(0, Math.min(100, Math.round(progressPct)))
+      : null;
+  const shouldDelete = page <= 1 && (safePct === null || safePct <= 0);
+  if (shouldDelete) {
     delete state.pdfPositions[docKey];
     invoke("delete_pdf_reading_position", { docKey }).catch(() => {});
   } else {
-    state.pdfPositions[docKey] = { page, totalPages: safeTotal, updatedAt: now };
+    state.pdfPositions[docKey] = {
+      page,
+      totalPages: safeTotal,
+      progressPct: safePct,
+      updatedAt: now,
+    };
     invoke("set_pdf_reading_position", {
       docKey,
       page,
       totalPages: safeTotal,
+      progressPct: safePct,
       updatedAtMs: now,
     }).catch(() => {});
   }
   try {
     const map = readPdfPositionsMap();
-    if (page <= 1) {
+    if (shouldDelete) {
       delete map[docKey];
     } else {
-      map[docKey] = { page, updatedAt: now };
+      map[docKey] = {
+        page,
+        totalPages: safeTotal,
+        progressPct: safePct,
+        updatedAt: now,
+      };
       const keys = Object.keys(map);
       if (keys.length > PDF_POSITIONS_MAX_ENTRIES) {
         keys
@@ -3165,7 +3251,11 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       </div>
     </div>
 
-    <div class="pdf-toolbar-group pdf-toolbar-zoom">
+    <div class="pdf-toolbar-group pdf-toolbar-modes">
+      <button type="button" class="pdf-tool-btn" data-pdf-action="search" title="${escapeHtml(t("preview.pdfSearch"))}" aria-label="${escapeHtml(t("preview.pdfSearch"))}">
+        ${svgIcon("search", 15)}
+      </button>
+      <span class="pdf-toolbar-sep" aria-hidden="true"></span>
       <button type="button" class="pdf-tool-btn" data-pdf-action="zoom-out" title="${escapeHtml(t("preview.zoomOutTitle"))}" aria-label="${escapeHtml(t("preview.zoomOutTitle"))}">
         ${svgIcon("zoomOut", 15)}
       </button>
@@ -3173,13 +3263,6 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       <button type="button" class="pdf-tool-btn" data-pdf-action="zoom-in" title="${escapeHtml(t("preview.zoomInTitle"))}" aria-label="${escapeHtml(t("preview.zoomInTitle"))}">
         ${svgIcon("zoomIn", 15)}
       </button>
-    </div>
-
-    <div class="pdf-toolbar-group pdf-toolbar-modes">
-      <button type="button" class="pdf-tool-btn" data-pdf-action="search" title="${escapeHtml(t("preview.pdfSearch"))}" aria-label="${escapeHtml(t("preview.pdfSearch"))}">
-        ${svgIcon("search", 15)}
-      </button>
-      <span class="pdf-toolbar-sep" aria-hidden="true"></span>
       <button type="button" class="pdf-tool-btn" data-pdf-action="fit-width" title="${escapeHtml(t("preview.pdfFitWidth"))}" aria-label="${escapeHtml(t("preview.pdfFitWidth"))}">
         ${svgIcon("fitWidth", 15)}
       </button>
@@ -3356,7 +3439,11 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   const fmtNoteSwatches = Array.from(noteFormatBar.querySelectorAll("[data-note-swatch]"));
 
   const MIN_SCALE = 0.25;
-  const MAX_SCALE = 4.0;
+  const MAX_SCALE = 20.0;
+  const MAX_CANVAS_DIM = 4096;
+  const MAX_CANVAS_PIXELS = 12 * 1024 * 1024;
+  const HD_TILE_MARGIN = 140;
+  const HD_TILE_MAX_DIM = 6144;
 
   let destroyed = false;
   let pdfDoc = null;
@@ -3370,6 +3457,9 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   let pageSlots = [];
   let pageMeta = []; // { baseWidth, baseHeight } per page index (0-based)
   let activeRenderTasks = new Map(); // pageNum -> RenderTask
+  let activeTileTasks = new Map(); // pageNum -> RenderTask (HiDPI viewport tile)
+  let hdTileState = new Map(); // pageNum -> { gen, left, top, right, bottom }
+  let hdTileTimer = null;
   let activeTextTasks = new Map(); // pageNum -> TextLayerRenderTask
   let renderedGeneration = new Map(); // pageNum -> generation (canvas rendered)
   let renderedHeavyGeneration = new Map(); // pageNum -> generation (text + links rendered)
@@ -4271,6 +4361,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   let targetProgressPct = 0;
   let progressRaf = null;
   let progressLastTs = 0;
+  let progressSaveTimer = null;
 
   const paintProgressUI = (pct) => {
     const clamped = Math.max(0, Math.min(100, pct));
@@ -4881,6 +4972,14 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       }
     }
     activeRenderTasks.clear();
+    for (const task of activeTileTasks.values()) {
+      try {
+        task.cancel();
+      } catch {
+        // ignore cancel errors
+      }
+    }
+    activeTileTasks.clear();
     for (const task of activeTextTasks.values()) {
       try {
         task.cancel();
@@ -5195,18 +5294,20 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   };
 
   const evictDistantPages = () => {
-    // Keep the entire PDF cached in memory for typical documents (<= 80 pages)
-    if (numPages <= 80) return;
-    const keepRadius = 35;
+    const keepRadius = scale > 6 ? 2 : scale > 3.5 ? 4 : numPages <= 80 ? numPages : 35;
+    if (keepRadius >= numPages) return;
     for (let i = 0; i < pageSlots.length; i++) {
       const pageNum = i + 1;
       if (Math.abs(pageNum - currentPage) > keepRadius) {
         const slot = pageSlots[i];
-        const canvas = slot.querySelector("canvas");
-        if (canvas && !activeRenderTasks.has(pageNum) && !inFlightCanvasGen.has(pageNum)) {
-          canvas.width = 0;
-          canvas.height = 0;
-          canvas.remove();
+        const canvases = slot.querySelectorAll("canvas");
+        if (canvases.length && !activeRenderTasks.has(pageNum) && !inFlightCanvasGen.has(pageNum)) {
+          canvases.forEach((canvas) => {
+            canvas.width = 0;
+            canvas.height = 0;
+            canvas.remove();
+          });
+          hdTileState.delete(pageNum);
           slot.querySelector(".pdf-text-layer")?.remove();
           slot.querySelector(".pdf-annotation-layer")?.remove();
           renderedGeneration.delete(pageNum);
@@ -5251,7 +5352,15 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       slot.style.height = `${cssH}px`;
 
       if (!canvasDone) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
+        const baseDpr = Math.min(window.devicePixelRatio || 1, 2.0);
+        const dimLimit = Math.min(
+          MAX_CANVAS_DIM / Math.max(1, vp.width),
+          MAX_CANVAS_DIM / Math.max(1, vp.height)
+        );
+        const areaLimit = Math.sqrt(
+          MAX_CANVAS_PIXELS / Math.max(1, vp.width * vp.height)
+        );
+        const dpr = Math.max(0.05, Math.min(baseDpr, dimLimit, areaLimit));
         const canvas = document.createElement("canvas");
         canvas.className = "pdf-page-canvas";
         canvas.width = Math.max(1, Math.floor(vp.width * dpr));
@@ -5278,11 +5387,18 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
 
         if (destroyed || gen !== renderGeneration) return;
 
-        const oldCanvas = slot.querySelector("canvas");
+        const oldCanvas = slot.querySelector(".pdf-page-canvas");
         if (oldCanvas) {
           oldCanvas.width = 0;
           oldCanvas.height = 0;
           oldCanvas.remove();
+        }
+        const staleTile = slot.querySelector(".pdf-hd-tile-canvas");
+        if (staleTile) {
+          staleTile.width = 0;
+          staleTile.height = 0;
+          staleTile.remove();
+          hdTileState.delete(pageNum);
         }
         slot.querySelector(".pdf-text-layer")?.remove();
         slot.querySelector(".pdf-annotation-layer")?.remove();
@@ -5290,6 +5406,9 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
         slot.classList.add("is-rendered");
         renderedGeneration.set(pageNum, gen);
         renderedHeavyGeneration.delete(pageNum);
+        if (dpr < baseDpr * 0.98) {
+          scheduleHdTiles(0);
+        }
       }
 
       if (!wantHeavy || (isFastKeyScrolling && !forceHeavyLayers)) {
@@ -5404,6 +5523,193 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
   };
 
+  const clearAllHdTiles = () => {
+    clearTimeout(hdTileTimer);
+    hdTileTimer = null;
+    for (const task of activeTileTasks.values()) {
+      try {
+        task.cancel();
+      } catch {
+        // ignore
+      }
+    }
+    activeTileTasks.clear();
+    hdTileState.clear();
+    for (const slot of pageSlots) {
+      const tile = slot.querySelector(".pdf-hd-tile-canvas");
+      if (tile) {
+        tile.width = 0;
+        tile.height = 0;
+        tile.remove();
+      }
+    }
+  };
+
+  const renderHdTileForPage = async (pageNum, gen, tileLeft, tileTop, tileW, tileH) => {
+    if (destroyed || !pdfDoc || gen !== renderGeneration) return;
+    const prevTask = activeTileTasks.get(pageNum);
+    if (prevTask) {
+      try {
+        prevTask.cancel();
+      } catch {
+        // ignore
+      }
+      activeTileTasks.delete(pageNum);
+    }
+
+    try {
+      const page = await pdfDoc.getPage(pageNum);
+      if (destroyed || gen !== renderGeneration) return;
+      const slot = pageSlots[pageNum - 1];
+      if (!slot) return;
+
+      const vp = page.getViewport({ scale, rotation });
+      const targetDpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      const tileDpr = Math.max(
+        0.5,
+        Math.min(
+          targetDpr,
+          HD_TILE_MAX_DIM / Math.max(1, tileW),
+          HD_TILE_MAX_DIM / Math.max(1, tileH)
+        )
+      );
+
+      const canvas = document.createElement("canvas");
+      canvas.className = "pdf-hd-tile-canvas";
+      canvas.width = Math.max(1, Math.round(tileW * tileDpr));
+      canvas.height = Math.max(1, Math.round(tileH * tileDpr));
+      canvas.style.left = `${tileLeft}px`;
+      canvas.style.top = `${tileTop}px`;
+      canvas.style.width = `${tileW}px`;
+      canvas.style.height = `${tileH}px`;
+
+      const ctx = canvas.getContext("2d", { alpha: false });
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const renderTask = page.render({
+        canvasContext: ctx,
+        viewport: vp,
+        transform: [tileDpr, 0, 0, tileDpr, -tileLeft * tileDpr, -tileTop * tileDpr],
+      });
+      activeTileTasks.set(pageNum, renderTask);
+
+      await renderTask.promise;
+      if (activeTileTasks.get(pageNum) === renderTask) {
+        activeTileTasks.delete(pageNum);
+      }
+      if (destroyed || gen !== renderGeneration) {
+        canvas.width = 0;
+        canvas.height = 0;
+        return;
+      }
+
+      const oldTile = slot.querySelector(".pdf-hd-tile-canvas");
+      if (oldTile) {
+        oldTile.width = 0;
+        oldTile.height = 0;
+        oldTile.remove();
+      }
+      const baseCanvas = slot.querySelector(".pdf-page-canvas");
+      if (baseCanvas && baseCanvas.nextSibling) {
+        slot.insertBefore(canvas, baseCanvas.nextSibling);
+      } else {
+        slot.appendChild(canvas);
+      }
+      hdTileState.set(pageNum, {
+        gen,
+        left: tileLeft,
+        top: tileTop,
+        right: tileLeft + tileW,
+        bottom: tileTop + tileH,
+      });
+    } catch (err) {
+      if (err?.name !== "RenderingCancelledException") {
+        // ignore transient tile cancellation/render errors
+      }
+    }
+  };
+
+  const updateHdTilesForVisiblePages = () => {
+    if (destroyed || !pdfDoc || !pageSlots.length) return;
+    const gen = renderGeneration;
+    const baseDpr = Math.min(window.devicePixelRatio || 1, 2.0);
+    const vpRect = viewport.getBoundingClientRect();
+    if (vpRect.width <= 0 || vpRect.height <= 0) return;
+
+    for (let i = 0; i < pageSlots.length; i++) {
+      const pageNum = i + 1;
+      const slot = pageSlots[i];
+      const slotW = slot.offsetWidth;
+      const slotH = slot.offsetHeight;
+      if (slotW <= 0 || slotH <= 0) continue;
+
+      const needsTile =
+        slotW * baseDpr > MAX_CANVAS_DIM ||
+        slotH * baseDpr > MAX_CANVAS_DIM ||
+        slotW * slotH * baseDpr * baseDpr > MAX_CANVAS_PIXELS;
+
+      if (!needsTile) {
+        const oldTile = slot.querySelector(".pdf-hd-tile-canvas");
+        if (oldTile) {
+          oldTile.width = 0;
+          oldTile.height = 0;
+          oldTile.remove();
+          hdTileState.delete(pageNum);
+        }
+        continue;
+      }
+
+      const slotRect = slot.getBoundingClientRect();
+      const visLeft = Math.max(0, vpRect.left - slotRect.left);
+      const visTop = Math.max(0, vpRect.top - slotRect.top);
+      const visRight = Math.min(slotW, vpRect.right - slotRect.left);
+      const visBottom = Math.min(slotH, vpRect.bottom - slotRect.top);
+
+      if (visRight <= visLeft + 1 || visBottom <= visTop + 1) {
+        const oldTile = slot.querySelector(".pdf-hd-tile-canvas");
+        if (oldTile) {
+          oldTile.width = 0;
+          oldTile.height = 0;
+          oldTile.remove();
+          hdTileState.delete(pageNum);
+        }
+        continue;
+      }
+
+      const cached = hdTileState.get(pageNum);
+      if (
+        cached &&
+        cached.gen === gen &&
+        cached.left <= visLeft &&
+        cached.top <= visTop &&
+        cached.right >= visRight &&
+        cached.bottom >= visBottom
+      ) {
+        continue;
+      }
+
+      const tileLeft = Math.max(0, Math.floor(visLeft - HD_TILE_MARGIN));
+      const tileTop = Math.max(0, Math.floor(visTop - HD_TILE_MARGIN));
+      const tileRight = Math.min(slotW, Math.ceil(visRight + HD_TILE_MARGIN));
+      const tileBottom = Math.min(slotH, Math.ceil(visBottom + HD_TILE_MARGIN));
+      const tileW = tileRight - tileLeft;
+      const tileH = tileBottom - tileTop;
+      if (tileW > 0 && tileH > 0) {
+        renderHdTileForPage(pageNum, gen, tileLeft, tileTop, tileW, tileH);
+      }
+    }
+  };
+
+  const scheduleHdTiles = (delayMs = 80) => {
+    if (destroyed || !pdfDoc) return;
+    clearTimeout(hdTileTimer);
+    hdTileTimer = setTimeout(() => {
+      hdTileTimer = null;
+      updateHdTilesForVisiblePages();
+    }, delayMs);
+  };
+
   const stopBackgroundPrerender = () => {
     bgPrerenderToken += 1;
     clearTimeout(bgPrerenderTimer);
@@ -5415,7 +5721,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     if (destroyed || !pdfDoc || numPages <= 1) return;
     const token = bgPrerenderToken;
     const gen = renderGeneration;
-    const maxRadius = numPages <= 80 ? numPages : 35;
+    const maxRadius = scale > 6 ? 1 : scale > 3.5 ? 2 : numPages <= 80 ? numPages : 35;
 
     const pickNextPageToCache = () => {
       for (let dist = 1; dist <= maxRadius; dist++) {
@@ -5491,19 +5797,64 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }, durationMs);
   };
 
-  const applyScaleAndRerender = (nextScale, nextFitMode = "custom") => {
+  const applyScaleAndRerender = (nextScale, nextFitMode = "custom", { anchor = null, force = false } = {}) => {
     const clamped = clampScale(nextScale);
+    if (!force && Math.abs(clamped - scale) < 1e-6 && nextFitMode === fitMode) {
+      return;
+    }
     const activePendingPage = pendingScrollTargetPage;
-    const prevSlot = pageSlots[currentPage - 1];
-    let relOffset = 0;
-    if (!activePendingPage && prevSlot && prevSlot.offsetHeight > 0) {
-      relOffset = (viewport.scrollTop - prevSlot.offsetTop) / prevSlot.offsetHeight;
+    const anchorClientX = anchor
+      ? Math.max(0, Math.min(viewport.clientWidth, anchor.clientX))
+      : viewport.clientWidth / 2;
+    const anchorClientY = anchor
+      ? Math.max(0, Math.min(viewport.clientHeight, anchor.clientY))
+      : viewport.clientHeight / 2;
+
+    let anchorSlot = pageSlots[currentPage - 1] || null;
+    let relX = 0.5;
+    let relY = 0;
+
+    if (!activePendingPage && pageSlots.length > 0) {
+      const oldVpRect = viewport.getBoundingClientRect();
+      const scrollAnchorX = viewport.scrollLeft + anchorClientX;
+      const scrollAnchorY = viewport.scrollTop + anchorClientY;
+
+      let bestSlot = anchorSlot;
+      let bestDist = Infinity;
+      for (let i = 0; i < pageSlots.length; i++) {
+        const s = pageSlots[i];
+        const top = s.offsetTop;
+        const bottom = top + s.offsetHeight;
+        if (scrollAnchorY >= top && scrollAnchorY <= bottom) {
+          bestSlot = s;
+          break;
+        }
+        const center = top + s.offsetHeight / 2;
+        const dist = Math.abs(center - scrollAnchorY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestSlot = s;
+        }
+      }
+      anchorSlot = bestSlot;
+      if (anchorSlot) {
+        const oldSlotRect = anchorSlot.getBoundingClientRect();
+        const oldSlotLeft = oldSlotRect.left - oldVpRect.left + viewport.scrollLeft;
+        const oldSlotTop = oldSlotRect.top - oldVpRect.top + viewport.scrollTop;
+        if (oldSlotRect.width > 0) {
+          relX = (scrollAnchorX - oldSlotLeft) / oldSlotRect.width;
+        }
+        if (oldSlotRect.height > 0) {
+          relY = (scrollAnchorY - oldSlotTop) / oldSlotRect.height;
+        }
+      }
     }
 
     scale = clamped;
     fitMode = nextFitMode;
     renderGeneration += 1;
     stopBackgroundPrerender();
+    clearAllHdTiles();
     cancelAllRenders();
     renderedGeneration.clear();
     renderedHeavyGeneration.clear();
@@ -5524,11 +5875,18 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       return;
     }
 
-    if (prevSlot) {
-      const targetTop = Math.max(0, prevSlot.offsetTop + relOffset * prevSlot.offsetHeight);
+    if (anchorSlot) {
+      const newVpRect = viewport.getBoundingClientRect();
+      const newSlotRect = anchorSlot.getBoundingClientRect();
+      const newSlotLeft = newSlotRect.left - newVpRect.left + viewport.scrollLeft;
+      const newSlotTop = newSlotRect.top - newVpRect.top + viewport.scrollTop;
+      const targetLeft = Math.max(0, newSlotLeft + relX * newSlotRect.width - anchorClientX);
+      const targetTop = Math.max(0, newSlotTop + relY * newSlotRect.height - anchorClientY);
+      viewport.scrollLeft = targetLeft;
       viewport.scrollTop = targetTop;
     }
     renderVisiblePages();
+    scheduleHdTiles(60);
     syncScrollProgress(true);
     startBackgroundPrerender();
   };
@@ -5588,7 +5946,6 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     currentPage = clamped;
     hasUserNavigated = true;
     if (resumeCalloutEl) dismissResumeCallout();
-    if (docKey && numPages > 1) savePdfPage(docKey, currentPage, numPages);
     updateToolbarUI();
     syncActiveOutlineItem();
 
@@ -5611,6 +5968,14 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
           behavior: "smooth",
         });
       }
+    }
+    if (docKey) {
+      const maxScroll = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      const targetPct =
+        maxScroll <= 1
+          ? 100
+          : Math.round(Math.max(0, Math.min(100, (targetTop / maxScroll) * 100)));
+      savePdfPage(docKey, currentPage, numPages, targetPct);
     }
     renderPage(clamped);
     if (dir !== 0) {
@@ -5700,7 +6065,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     if (fitMode === "width" || fitMode === "height") {
       applyFitMode(fitMode);
     } else {
-      applyScaleAndRerender(scale, "custom");
+      applyScaleAndRerender(scale, "custom", { force: true });
     }
   };
 
@@ -5729,7 +6094,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       currentPage = bestPage;
       hasUserNavigated = true;
       if (resumeCalloutEl) dismissResumeCallout();
-      if (docKey && numPages > 1) savePdfPage(docKey, currentPage, numPages);
+      if (docKey) savePdfPage(docKey, currentPage, numPages, Math.round(computeScrollProgressPct()));
       updateToolbarUI();
       syncActiveOutlineItem();
       if (!isFastKeyScrolling) {
@@ -5738,8 +6103,20 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
   };
 
+  const scheduleProgressSave = () => {
+    if (!docKey || !numPages || destroyed) return;
+    clearTimeout(progressSaveTimer);
+    progressSaveTimer = setTimeout(() => {
+      progressSaveTimer = null;
+      if (!destroyed && docKey && numPages && hasUserNavigated) {
+        savePdfPage(docKey, currentPage, numPages, Math.round(computeScrollProgressPct()));
+      }
+    }, 250);
+  };
+
   const onViewportScroll = () => {
     syncScrollProgress();
+    scheduleHdTiles(80);
     if (pendingScrollTargetPage !== null) {
       const targetTop = computePageTargetTop(pendingScrollTargetPage);
       if (Math.abs(viewport.scrollTop - targetTop) <= 4) {
@@ -5748,6 +6125,10 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       } else {
         return;
       }
+    }
+    if (performance.now() >= ignoreScrollUntil && (viewport.scrollTop > 0 || hasUserNavigated)) {
+      hasUserNavigated = true;
+      scheduleProgressSave();
     }
     if (scrollRaf) return;
     scrollRaf = requestAnimationFrame(() => {
@@ -5769,8 +6150,14 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       return;
     }
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
-    applyScaleAndRerender(scale * factor, "custom");
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    const vpRect = viewport.getBoundingClientRect();
+    applyScaleAndRerender(scale * factor, "custom", {
+      anchor: {
+        clientX: e.clientX - vpRect.left,
+        clientY: e.clientY - vpRect.top,
+      },
+    });
   };
 
   const onToolbarClick = (e) => {
@@ -6238,8 +6625,12 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   };
 
   const flushCurrentPdfPosition = () => {
-    if (docKey && numPages > 1 && (hasUserNavigated || currentPage > 1)) {
-      savePdfPage(docKey, currentPage, numPages);
+    if (!docKey || !numPages) return;
+    const pct = Math.round(computeScrollProgressPct());
+    if (hasUserNavigated) {
+      savePdfPage(docKey, currentPage, numPages, pct);
+    } else if (numPages === 1 && pct >= 100) {
+      savePdfPage(docKey, 1, 1, 100);
     }
   };
 
@@ -6317,6 +6708,8 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     clearTimeout(searchDebounceTimer);
     clearTimeout(noteSaveTimer);
     clearTimeout(selectionPopoverTimer);
+    clearTimeout(progressSaveTimer);
+    clearAllHdTiles();
     if (progressRaf) {
       cancelAnimationFrame(progressRaf);
       progressRaf = null;
@@ -6457,8 +6850,10 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     if (savedPage && savedPage > 1 && savedPage < numPages) {
       showResumeCallout(savedPage);
     } else if (savedPage && savedPage >= numPages) {
-      // Closed on last page previously: clear remembered position
-      savePdfPage(docKey, numPages, numPages);
+      // Closed on last page previously: keep it saved as 100% completed
+      savePdfPage(docKey, numPages, numPages, 100);
+    } else if (docKey && numPages === 1 && Math.round(computeScrollProgressPct()) >= 100) {
+      savePdfPage(docKey, 1, 1, 100);
     }
   } catch (err) {
     if (destroyed) return;
@@ -6658,6 +7053,7 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
 }
 
 function closePreview() {
+  const wasSubjectPreview = Boolean(state.activePreview && !state.activePreview.isMisitio && !state.activePreview.isSakaiAttachment);
   if (state.pdfViewerCleanup) {
     state.pdfViewerCleanup();
     state.pdfViewerCleanup = null;
@@ -6669,6 +7065,9 @@ function closePreview() {
     state.imageZoomCleanup = null;
   }
   state.activePreview = null;
+  if (wasSubjectPreview && state.activeSubject) {
+    renderFilesTable();
+  }
   closeModalAnimated($("preview-modal"), () => {
     $("preview-body").innerHTML = "";
     revokePreviewBlobs();
