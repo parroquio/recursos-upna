@@ -3289,6 +3289,9 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
       <button type="button" class="pdf-tool-btn" data-pdf-action="fullscreen" title="${escapeHtml(t("preview.pdfFullscreen"))}" aria-label="${escapeHtml(t("preview.pdfFullscreen"))}">
         ${svgIcon("maximize", 15)}
       </button>
+      <button type="button" class="pdf-tool-btn pdf-fullscreen-only" data-pdf-action="close" title="${escapeHtml(t("common.closeEsc"))}" aria-label="${escapeHtml(t("common.closeEsc"))}">
+        ${svgIcon("x", 15)}
+      </button>
     </div>
   `;
 
@@ -6186,6 +6189,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     else if (action === "download") $("btn-preview-download")?.click();
     else if (action === "open-system") $("btn-preview-open-system")?.click();
     else if (action === "fullscreen") toggleFullscreen();
+    else if (action === "close") closePreview();
   };
 
   // Sidebar tabs & annotation filter handlers
