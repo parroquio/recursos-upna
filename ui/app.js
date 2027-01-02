@@ -4852,11 +4852,17 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   };
   const appWindow = window.__TAURI__?.window?.getCurrentWindow?.();
 
-  const restoreWindowFromFullscreen = () => {
+  const restoreWindowFromFullscreen = async () => {
     if (!maximizedByFullscreen) return;
     maximizedByFullscreen = false;
     if (appWindow) {
-      appWindow.unmaximize().catch(() => {});
+      try {
+        if (await appWindow.isMaximized()) {
+          await appWindow.unmaximize();
+        }
+      } catch {
+        // ignore
+      }
     }
   };
 
@@ -4888,7 +4894,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
           // ignore
         }
       }
-      restoreWindowFromFullscreen();
+      await restoreWindowFromFullscreen();
       syncFullscreenBtn();
       if (fitMode !== "custom") {
         requestAnimationFrame(() => applyFitMode(fitMode));
