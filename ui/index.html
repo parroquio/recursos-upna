@@ -1363,6 +1363,172 @@
     </div>
   </div>
 
+  <!-- INTEGRATED PDF PRINT MODAL -->
+  <div id="pdf-print-modal" class="modal-overlay hidden">
+    <div class="dialog-card pdf-print-dialog" role="dialog" aria-modal="true" aria-labelledby="pdf-print-title">
+      <div class="pdf-print-header">
+        <div class="pdf-print-title-wrap">
+          <div class="pdf-print-title-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 6 2 18 2 18 9"/>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+              <rect x="6" y="14" width="12" height="8"/>
+            </svg>
+          </div>
+          <div class="pdf-print-title-text">
+            <h3 id="pdf-print-title" data-i18n="print.title">Imprimir documento</h3>
+            <span id="pdf-print-filename" class="pdf-print-filename"></span>
+          </div>
+        </div>
+        <div class="pdf-print-header-right">
+          <span id="pdf-print-summary-badge" class="pdf-print-summary-badge"></span>
+          <button id="btn-print-close" type="button" class="icon-btn" data-i18n-title="common.closeEsc" title="Cerrar (Esc)">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="pdf-print-body">
+        <div class="pdf-print-preview-pane">
+          <div class="pdf-print-stage">
+            <div id="pdf-print-sheet" class="pdf-print-sheet">
+              <canvas id="pdf-print-preview-canvas"></canvas>
+              <div id="pdf-print-preview-loading" class="pdf-print-preview-loading hidden">
+                <span class="pdf-print-spinner"></span>
+              </div>
+            </div>
+          </div>
+          <div class="pdf-print-preview-bar">
+            <div class="pdf-print-pager">
+              <button id="btn-print-prev-page" type="button" class="icon-btn pdf-print-pager-btn" data-i18n-title="preview.pdfPrevPage" title="Página anterior">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              </button>
+              <span id="pdf-print-preview-counter" class="pdf-print-preview-counter">1 / 1</span>
+              <button id="btn-print-next-page" type="button" class="icon-btn pdf-print-pager-btn" data-i18n-title="preview.pdfNextPage" title="Página siguiente">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+              </button>
+            </div>
+            <span id="pdf-print-preview-meta" class="pdf-print-preview-meta"></span>
+          </div>
+        </div>
+
+        <div class="pdf-print-controls">
+          <div class="print-field">
+            <div class="print-field-label-row">
+              <label for="print-printer-select" data-i18n="print.printer">Impresora</label>
+              <button id="btn-print-refresh-printers" type="button" class="print-refresh-btn" data-i18n-title="print.refreshPrinters" title="Actualizar impresoras">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                  <path d="M3 3v5h5"/>
+                  <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+                  <path d="M16 16h5v5"/>
+                </svg>
+              </button>
+            </div>
+            <select id="print-printer-select"></select>
+            <div id="print-printer-status" class="print-printer-status">
+              <span class="print-status-dot"></span>
+              <span id="print-printer-status-text"></span>
+            </div>
+          </div>
+
+          <div class="print-field">
+            <label data-i18n="print.pages">Páginas</label>
+            <div class="print-segmented" role="radiogroup" id="print-pages-mode-group">
+              <button type="button" class="print-seg-btn is-active" data-pages-mode="all" data-i18n="print.pagesAll">Todas</button>
+              <button type="button" class="print-seg-btn" data-pages-mode="current" id="btn-print-pages-current" data-i18n="print.pagesCurrent">Actual</button>
+              <button type="button" class="print-seg-btn" data-pages-mode="custom" data-i18n="print.pagesCustom">Rango</button>
+            </div>
+            <div id="print-pages-custom-wrap" class="print-custom-range-wrap hidden">
+              <input id="print-pages-custom" type="text" autocomplete="off" data-i18n-placeholder="print.pagesCustomPlaceholder" placeholder="Ej: 1-3, 5, 8-10" />
+              <div id="print-pages-error" class="print-field-error hidden"></div>
+            </div>
+          </div>
+
+          <div class="print-row-2col">
+            <div class="print-field">
+              <label for="print-copies" data-i18n="print.copies">Copias</label>
+              <div class="print-copies-stepper">
+                <button id="btn-print-copies-dec" type="button" class="print-step-btn" aria-label="-">−</button>
+                <input id="print-copies" type="number" min="1" max="99" value="1" />
+                <button id="btn-print-copies-inc" type="button" class="print-step-btn" aria-label="+">+</button>
+              </div>
+            </div>
+
+            <div class="print-field">
+              <label for="print-paper-size" data-i18n="print.paperSize">Tamaño de papel</label>
+              <select id="print-paper-size">
+                <option value="A4">A4 (210 × 297 mm)</option>
+                <option value="Letter">Carta (216 × 279 mm)</option>
+                <option value="A3">A3 (297 × 420 mm)</option>
+                <option value="A5">A5 (148 × 210 mm)</option>
+                <option value="Legal">Legal (216 × 356 mm)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="print-field">
+            <label data-i18n="print.orientation">Orientación</label>
+            <div class="print-segmented" role="radiogroup" id="print-orientation-group">
+              <button type="button" class="print-seg-btn is-active" data-orientation="auto" data-i18n="print.orientAuto">Auto</button>
+              <button type="button" class="print-seg-btn" data-orientation="portrait" data-i18n="print.orientPortrait">Vertical</button>
+              <button type="button" class="print-seg-btn" data-orientation="landscape" data-i18n="print.orientLandscape">Horizontal</button>
+            </div>
+          </div>
+
+          <div class="print-field">
+            <label data-i18n="print.color">Color</label>
+            <div class="print-segmented" role="radiogroup" id="print-color-group">
+              <button type="button" class="print-seg-btn is-active" data-color="color" data-i18n="print.colorFull">Color</button>
+              <button type="button" class="print-seg-btn" data-color="grayscale" data-i18n="print.colorGray">Blanco y negro</button>
+            </div>
+            <div id="print-color-hint" class="print-field-hint hidden"></div>
+          </div>
+
+          <div class="print-field">
+            <label data-i18n="print.duplex">Impresión a doble cara</label>
+            <div class="print-segmented" role="radiogroup" id="print-duplex-group">
+              <button type="button" class="print-seg-btn is-active" data-duplex="none" data-i18n="print.duplexNone">Una cara</button>
+              <button type="button" class="print-seg-btn" data-duplex="long" data-i18n="print.duplexLong">Borde largo</button>
+              <button type="button" class="print-seg-btn" data-duplex="short" data-i18n="print.duplexShort">Borde corto</button>
+            </div>
+            <div id="print-duplex-hint" class="print-field-hint hidden"></div>
+          </div>
+
+          <div class="print-field">
+            <label data-i18n="print.scale">Ajuste de escala</label>
+            <div class="print-segmented" role="radiogroup" id="print-scale-group">
+              <button type="button" class="print-seg-btn is-active" data-scale="fit" data-i18n="print.scaleFit">Ajustar a página</button>
+              <button type="button" class="print-seg-btn" data-scale="actual" data-i18n="print.scaleActual">Tamaño real</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="pdf-print-footer">
+        <div id="print-progress-wrap" class="print-progress-wrap hidden">
+          <div class="print-progress-track">
+            <div id="print-progress-fill" class="print-progress-fill"></div>
+          </div>
+          <span id="print-progress-text" class="print-progress-text"></span>
+        </div>
+        <div class="pdf-print-footer-actions">
+          <button id="btn-print-cancel" type="button" class="btn btn-secondary" data-i18n="common.cancel">Cancelar</button>
+          <button id="btn-print-submit" type="button" class="btn btn-primary">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="6 9 6 2 18 2 18 9"/>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+              <rect x="6" y="14" width="12" height="8"/>
+            </svg>
+            <span id="btn-print-submit-label" data-i18n="print.submit">Imprimir</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- IMAGE LIGHTBOX MODAL (for zoomed inline images in internal mail) -->
   <div id="image-lightbox-modal" class="image-lightbox-overlay hidden">
     <button id="btn-lightbox-close" type="button" class="image-lightbox-close" data-i18n-title="common.closeEsc" title="Cerrar (Esc)">

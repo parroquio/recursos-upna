@@ -5505,59 +5505,468 @@ textarea:focus {
 }
 
 /* ==========================================
-   PDF DIRECT PRINTING (@media print)
+   INTEGRATED PDF PRINT MODAL
    ========================================== */
-#pdf-print-container {
-  display: none;
+#pdf-print-modal {
+  z-index: 1800;
 }
 
-@media print {
-  @page {
-    margin: 0;
-  }
+.pdf-print-dialog {
+  width: 90vw;
+  height: 88vh;
+  max-width: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 12px;
+}
 
-  body.is-printing-pdf {
-    background: #ffffff !important;
-    margin: 0 !important;
-    padding: 0 !important;
-    overflow: visible !important;
-  }
+.pdf-print-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
 
-  body.is-printing-pdf > *:not(#pdf-print-container) {
-    display: none !important;
-  }
+.pdf-print-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
 
-  body.is-printing-pdf #pdf-print-container {
-    display: block !important;
-    position: static !important;
-    width: 100% !important;
-    background: #ffffff !important;
-  }
+.pdf-print-title-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-hover);
+  color: var(--text);
+  flex-shrink: 0;
+}
 
-  body.is-printing-pdf .pdf-print-page {
-    page-break-after: always;
-    break-after: page;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: 100vh;
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
-    background: #ffffff;
-  }
+.pdf-print-title-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 
-  body.is-printing-pdf .pdf-print-page:last-child {
-    page-break-after: auto;
-    break-after: auto;
-  }
+.pdf-print-title-text h3 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+}
 
-  body.is-printing-pdf .pdf-print-page canvas {
-    max-width: 100%;
-    max-height: 100%;
-    width: auto;
-    height: auto;
-    display: block;
+.pdf-print-filename {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 420px;
+}
+
+.pdf-print-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.pdf-print-summary-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.pdf-print-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) 360px;
+}
+
+.pdf-print-preview-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-rail);
+  border-right: 1px solid var(--border);
+}
+
+.pdf-print-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 22px;
+  overflow: hidden;
+}
+
+.pdf-print-sheet {
+  position: relative;
+  background: #ffffff;
+  border-radius: 3px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35), 0 1px 4px rgba(0, 0, 0, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: width 0.16s ease, height 0.16s ease;
+}
+
+[data-theme="light"] .pdf-print-sheet {
+  box-shadow: 0 10px 26px rgba(20, 20, 40, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+#pdf-print-preview-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  transition: filter 0.15s ease;
+}
+
+#pdf-print-preview-canvas.is-grayscale {
+  filter: grayscale(100%);
+}
+
+#pdf-print-preview-canvas.is-actual-scale {
+  max-width: none;
+  max-height: none;
+}
+
+.pdf-print-preview-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.pdf-print-spinner {
+  width: 24px;
+  height: 24px;
+  border: 2.5px solid rgba(0, 0, 0, 0.12);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+.pdf-print-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+
+.pdf-print-pager {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pdf-print-pager-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.pdf-print-preview-counter {
+  font-size: 12.5px;
+  font-weight: 600;
+  min-width: 58px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pdf-print-preview-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pdf-print-controls {
+  padding: 16px 18px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  background: var(--bg-card);
+}
+
+.print-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.print-field > label,
+.print-field-label-row > label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.print-field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.print-refresh-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+}
+
+.print-refresh-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.print-refresh-btn.is-spinning svg {
+  animation: spin 0.7s linear infinite;
+}
+
+.pdf-print-controls select,
+.pdf-print-controls input[type="text"],
+.pdf-print-controls input[type="number"] {
+  padding: 7px 10px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+
+.print-printer-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  min-height: 16px;
+}
+
+.print-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.print-printer-status.status-ready .print-status-dot {
+  background: var(--success);
+}
+
+.print-printer-status.status-busy .print-status-dot,
+.print-printer-status.status-paused .print-status-dot {
+  background: #e5a93c;
+}
+
+.print-printer-status.status-offline .print-status-dot,
+.print-printer-status.status-error .print-status-dot {
+  background: var(--danger);
+}
+
+.print-segmented {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+}
+
+.print-seg-btn {
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background 0.14s, color 0.14s;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.print-seg-btn:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.print-seg-btn.is-active {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.print-seg-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.print-custom-range-wrap {
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.print-field-error {
+  font-size: 11.5px;
+  color: var(--danger);
+}
+
+.print-field-hint {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.print-row-2col {
+  display: grid;
+  grid-template-columns: 112px 1fr;
+  gap: 10px;
+}
+
+.print-copies-stepper {
+  display: grid;
+  grid-template-columns: 30px 1fr 30px;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-input);
+  overflow: hidden;
+}
+
+.print-copies-stepper input[type="number"] {
+  border: none;
+  border-radius: 0;
+  text-align: center;
+  padding: 6px 2px;
+  background: transparent;
+  -moz-appearance: textfield;
+}
+
+.print-copies-stepper input[type="number"]::-webkit-outer-spin-button,
+.print-copies-stepper input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.print-step-btn {
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-size: 15px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s;
+}
+
+.print-step-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.print-step-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.pdf-print-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-sidebar);
+  flex-shrink: 0;
+}
+
+.print-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.print-progress-track {
+  width: 150px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.print-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.18s ease;
+}
+
+.print-progress-text {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pdf-print-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+#btn-print-submit {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+@media (max-width: 760px) {
+  .pdf-print-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: 240px 1fr;
+  }
+  .pdf-print-preview-pane {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
   }
 }

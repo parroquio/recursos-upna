@@ -1,3 +1,4 @@
+mod printing;
 mod updater;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
@@ -843,6 +844,72 @@ async fn save_settings(
 fn pick_download_folder(app: AppHandle) -> Result<Option<String>, String> {
     let picked = app.dialog().file().blocking_pick_folder();
     Ok(picked.map(|p| p.to_string()))
+}
+
+#[tauri::command]
+fn get_print_backend() -> &'static str {
+    printing::get_backend_kind()
+}
+
+#[tauri::command]
+async fn list_system_printers() -> Result<Vec<printing::SystemPrinter>, String> {
+    tauri::async_runtime::spawn_blocking(printing::list_system_printers)
+        .await
+        .map_err(|e| format!("Error listando impresoras: {e}"))?
+}
+
+#[tauri::command]
+async fn pick_print_output_file(
+    app: AppHandle,
+    default_name: String,
+) -> Result<Option<String>, String> {
+    let safe_name = if default_name.to_lowercase().ends_with(".pdf") {
+        default_name
+    } else {
+        format!("{default_name}.pdf")
+    };
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("PDF", &["pdf"])
+        .set_file_name(&safe_name)
+        .blocking_save_file();
+    Ok(picked.map(|p| p.to_string()))
+}
+
+#[tauri::command]
+async fn print_job_start(req: printing::PrintJobStartRequest) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || printing::start_job(req))
+        .await
+        .map_err(|e| format!("Error iniciando impresión: {e}"))?
+}
+
+#[tauri::command]
+async fn print_job_add_page(req: printing::PrintPageRequest) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || printing::add_page(req))
+        .await
+        .map_err(|e| format!("Error enviando página: {e}"))?
+}
+
+#[tauri::command]
+async fn print_job_finish(job_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || printing::finish_job(&job_id))
+        .await
+        .map_err(|e| format!("Error finalizando impresión: {e}"))?
+}
+
+#[tauri::command]
+async fn print_job_cancel(job_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || printing::cancel_job(&job_id))
+        .await
+        .map_err(|e| format!("Error cancelando impresión: {e}"))?
+}
+
+#[tauri::command]
+async fn print_pdf_cups(req: printing::PrintCupsRequest) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || printing::print_cups(req))
+        .await
+        .map_err(|e| format!("Error al imprimir: {e}"))?
 }
 
 #[tauri::command]
@@ -5199,6 +5266,14 @@ pub fn run() {
             update_session_password,
             save_settings,
             pick_download_folder,
+            get_print_backend,
+            list_system_printers,
+            pick_print_output_file,
+            print_job_start,
+            print_job_add_page,
+            print_job_finish,
+            print_job_cancel,
+            print_pdf_cups,
             list_languages,
             list_subjects,
             sync_subjects,

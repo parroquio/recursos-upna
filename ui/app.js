@@ -3491,7 +3491,6 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
   let outlineEntries = []; // { rowEl, pageEl, dest, pageNum }
   let maximizedByFullscreen = false;
   let isCapturing = false;
-  let isPrinting = false;
 
   // Local PDF Annotations state (bookmarks, highlights, sticky notes)
   let annotations = emptyPdfAnnotations();
@@ -4769,86 +4768,16 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     }
   };
 
-  const cleanupPrintContainer = () => {
-    document.body.classList.remove("is-printing-pdf");
-    const existing = document.getElementById("pdf-print-container");
-    if (existing) {
-      existing.querySelectorAll("canvas").forEach((c) => {
-        c.width = 0;
-        c.height = 0;
-      });
-      existing.remove();
-    }
-  };
-
-  const printPdfDocument = async () => {
-    if (destroyed || !pdfDoc || isPrinting) return;
-    isPrinting = true;
-    printBtn.disabled = true;
-
-    if (numPages > 4) {
-      showToast(t("preview.pdfPrintPreparing"), "info");
-    }
-
-    try {
-      cleanupPrintContainer();
-      const container = document.createElement("div");
-      container.id = "pdf-print-container";
-
-      for (let p = 1; p <= numPages; p++) {
-        if (destroyed) {
-          cleanupPrintContainer();
-          return;
-        }
-        const page = await pdfDoc.getPage(p);
-        if (destroyed) {
-          cleanupPrintContainer();
-          return;
-        }
-        const vp = page.getViewport({ scale: 2.0, rotation });
-        const pageWrap = document.createElement("div");
-        pageWrap.className = "pdf-print-page";
-
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(vp.width));
-        canvas.height = Math.max(1, Math.round(vp.height));
-        const ctx = canvas.getContext("2d", { alpha: false });
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-        await page.render({ canvasContext: ctx, viewport: vp }).promise;
-        pageWrap.appendChild(canvas);
-        container.appendChild(pageWrap);
-      }
-
-      if (destroyed) {
-        cleanupPrintContainer();
-        return;
-      }
-
-      document.body.appendChild(container);
-      document.body.classList.add("is-printing-pdf");
-
-      const onAfterPrint = () => {
-        window.removeEventListener("afterprint", onAfterPrint);
-        cleanupPrintContainer();
-      };
-      window.addEventListener("afterprint", onAfterPrint, { once: true });
-
-      // Give the browser a frame to lay out the print container before opening print dialog
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-      window.print();
-    } catch (err) {
-      cleanupPrintContainer();
-      if (!destroyed) {
-        showToast(t("preview.pdfPrintError", { err: String(err?.message || err) }), "error");
-      }
-    } finally {
-      isPrinting = false;
-      if (!destroyed) {
-        printBtn.disabled = false;
-      }
-    }
+  const printPdfDocument = () => {
+    if (destroyed || !pdfDoc) return;
+    openPdfPrintModal({
+      pdfDoc,
+      numPages,
+      currentPage,
+      rotation,
+      fileName: payload?.file_name || $("preview-filename")?.textContent || "documento.pdf",
+      pdfBytes: bytes,
+    });
   };
   const appWindow = window.__TAURI__?.window?.getCurrentWindow?.();
 
@@ -6542,6 +6471,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
 
   const onKeyDown = (e) => {
     if (!isModalVisible(modal)) return;
+    if (isModalVisible($("pdf-print-modal"))) return;
     if (e.key === "Escape") {
       if (isPlacingNote) {
         e.preventDefault();
@@ -6711,7 +6641,7 @@ async function renderPdfPreview(body, bytes, blobUrl, payload) {
     stopKeyHoldNav();
     stopBackgroundPrerender();
     dismissResumeCallout(true);
-    cleanupPrintContainer();
+    closePdfPrintModal({ force: true });
     setPreviewPdfProgressVisible(false);
     clearTimeout(resizeTimer);
     clearTimeout(hydrateHeavyTimer);
@@ -7063,6 +6993,7 @@ function renderZoomableImagePreview(body, blobUrl, payload) {
 }
 
 function closePreview() {
+  closePdfPrintModal({ force: true });
   const wasSubjectPreview = Boolean(state.activePreview && !state.activePreview.isMisitio && !state.activePreview.isSakaiAttachment);
   if (state.pdfViewerCleanup) {
     state.pdfViewerCleanup();
@@ -7082,6 +7013,849 @@ function closePreview() {
     $("preview-body").innerHTML = "";
     revokePreviewBlobs();
   });
+}
+
+// ==========================================
+// INTEGRATED CUSTOM PDF PRINT MODAL
+// ==========================================
+const PRINT_PREFS_STORAGE_KEY = "recursos_upna_print_prefs_v1";
+const PRINT_PAPER_DIMENSIONS_MM = {
+  A4: { w: 210, h: 297 },
+  Letter: { w: 215.9, h: 279.4 },
+  A3: { w: 297, h: 420 },
+  A5: { w: 148, h: 210 },
+  Legal: { w: 215.9, h: 355.6 },
+};
+
+const pdfPrintState = {
+  initialized: false,
+  ctx: null, // { pdfDoc, numPages, currentPage, rotation, fileName, pdfBytes }
+  printers: [],
+  selectedPrinterName: "",
+  pagesMode: "all", // "all" | "current" | "custom"
+  customPagesText: "",
+  selectedPages: [],
+  copies: 1,
+  orientation: "auto", // "auto" | "portrait" | "landscape"
+  colorMode: "color", // "color" | "grayscale"
+  duplex: "none", // "none" | "long" | "short"
+  paperSize: "A4",
+  scaleMode: "fit", // "fit" | "actual"
+  previewIndex: 0,
+  previewToken: 0,
+  activePreviewRenderTask: null,
+  isPrinting: false,
+  abortRequested: false,
+  activeJobId: null,
+};
+
+function loadPrintPrefs() {
+  try {
+    const raw = localStorage.getItem(PRINT_PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function savePrintPrefs() {
+  try {
+    localStorage.setItem(
+      PRINT_PREFS_STORAGE_KEY,
+      JSON.stringify({
+        printerName: pdfPrintState.selectedPrinterName,
+        orientation: pdfPrintState.orientation,
+        colorMode: pdfPrintState.colorMode,
+        duplex: pdfPrintState.duplex,
+        paperSize: pdfPrintState.paperSize,
+        scaleMode: pdfPrintState.scaleMode,
+      })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function parsePrintPageRange(text, numPages) {
+  const cleaned = String(text || "").trim();
+  if (!cleaned) {
+    return { pages: [], error: t("print.errorEmptyRange") };
+  }
+  const parts = cleaned.split(",").map((p) => p.trim()).filter(Boolean);
+  if (!parts.length) {
+    return { pages: [], error: t("print.errorEmptyRange") };
+  }
+  const pageSet = new Set();
+  for (const part of parts) {
+    if (/^\d+$/.test(part)) {
+      const n = Number(part);
+      if (n < 1 || n > numPages) {
+        return { pages: [], error: t("print.errorPageBounds", { max: numPages }) };
+      }
+      pageSet.add(n);
+    } else if (/^\d+\s*-\s*\d+$/.test(part)) {
+      const [aStr, bStr] = part.split("-").map((s) => s.trim());
+      const a = Number(aStr);
+      const b = Number(bStr);
+      if (a < 1 || b < 1 || a > numPages || b > numPages) {
+        return { pages: [], error: t("print.errorPageBounds", { max: numPages }) };
+      }
+      if (a > b) {
+        return { pages: [], error: t("print.errorInvalidRange") };
+      }
+      for (let p = a; p <= b; p++) pageSet.add(p);
+    } else {
+      return { pages: [], error: t("print.errorInvalidRange") };
+    }
+  }
+  const pages = Array.from(pageSet).sort((a, b) => a - b);
+  return { pages, error: null };
+}
+
+function formatPagesAsRanges(pages) {
+  if (!pages.length) return "";
+  const ranges = [];
+  let start = pages[0];
+  let prev = pages[0];
+  for (let i = 1; i < pages.length; i++) {
+    if (pages[i] === prev + 1) {
+      prev = pages[i];
+    } else {
+      ranges.push(start === prev ? `${start}` : `${start}-${prev}`);
+      start = pages[i];
+      prev = pages[i];
+    }
+  }
+  ranges.push(start === prev ? `${start}` : `${start}-${prev}`);
+  return ranges.join(",");
+}
+
+function uint8ArrayToBase64(bytes) {
+  const CHUNK = 0x8000;
+  const parts = [];
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK)));
+  }
+  return btoa(parts.join(""));
+}
+
+async function compressBytesZlib(bytes) {
+  if (typeof CompressionStream === "undefined") {
+    return { base64: uint8ArrayToBase64(bytes), compressed: false };
+  }
+  try {
+    const cs = new CompressionStream("deflate");
+    const writer = cs.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    const outBuf = await new Response(cs.readable).arrayBuffer();
+    return { base64: uint8ArrayToBase64(new Uint8Array(outBuf)), compressed: true };
+  } catch {
+    return { base64: uint8ArrayToBase64(bytes), compressed: false };
+  }
+}
+
+function getSelectedSystemPrinter() {
+  return pdfPrintState.printers.find((p) => p.name === pdfPrintState.selectedPrinterName) || null;
+}
+
+function syncPrintSegmentedUI(groupId, attr, value) {
+  const group = $(groupId);
+  if (!group) return;
+  group.querySelectorAll(".print-seg-btn").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.getAttribute(attr) === value);
+  });
+}
+
+function recomputePrintSelectedPages() {
+  const ctx = pdfPrintState.ctx;
+  const errorEl = $("print-pages-error");
+  if (!ctx) {
+    pdfPrintState.selectedPages = [];
+    return false;
+  }
+  let pages = [];
+  let error = null;
+  if (pdfPrintState.pagesMode === "all") {
+    pages = Array.from({ length: ctx.numPages }, (_, i) => i + 1);
+  } else if (pdfPrintState.pagesMode === "current") {
+    pages = [Math.min(ctx.numPages, Math.max(1, ctx.currentPage || 1))];
+  } else {
+    const parsed = parsePrintPageRange(pdfPrintState.customPagesText, ctx.numPages);
+    pages = parsed.pages;
+    error = parsed.error;
+  }
+
+  pdfPrintState.selectedPages = pages;
+  if (pdfPrintState.previewIndex >= pages.length) {
+    pdfPrintState.previewIndex = Math.max(0, pages.length - 1);
+  }
+
+  if (error) {
+    errorEl.textContent = error;
+    errorEl.classList.remove("hidden");
+  } else {
+    errorEl.textContent = "";
+    errorEl.classList.add("hidden");
+  }
+
+  updatePrintSummaryAndButtons();
+  return !error && pages.length > 0;
+}
+
+function updatePrintSummaryAndButtons() {
+  const badge = $("pdf-print-summary-badge");
+  const submitBtn = $("btn-print-submit");
+  const prevBtn = $("btn-print-prev-page");
+  const nextBtn = $("btn-print-next-page");
+  const counterEl = $("pdf-print-preview-counter");
+
+  const pageCount = pdfPrintState.selectedPages.length;
+  const copies = Math.min(99, Math.max(1, Number(pdfPrintState.copies) || 1));
+  const sheetsPerCopy = pdfPrintState.duplex !== "none" ? Math.ceil(pageCount / 2) : pageCount;
+  const totalSheets = sheetsPerCopy * copies;
+
+  if (pageCount > 0) {
+    const pagesLabel = pageCount === 1 ? t("print.onePage") : t("print.manyPages", { count: pageCount });
+    const sheetsLabel = totalSheets === 1 ? t("print.oneSheet") : t("print.manySheets", { count: totalSheets });
+    badge.textContent = `${pagesLabel} · ${sheetsLabel}`;
+    badge.classList.remove("hidden");
+  } else {
+    badge.textContent = "";
+    badge.classList.add("hidden");
+  }
+
+  if (pageCount > 0) {
+    counterEl.textContent = `${pdfPrintState.previewIndex + 1} / ${pageCount}`;
+    prevBtn.disabled = pdfPrintState.previewIndex <= 0;
+    nextBtn.disabled = pdfPrintState.previewIndex >= pageCount - 1;
+  } else {
+    counterEl.textContent = "0 / 0";
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
+  }
+
+  const hasPrinter = Boolean(getSelectedSystemPrinter());
+  submitBtn.disabled = pdfPrintState.isPrinting || !hasPrinter || pageCount === 0;
+}
+
+function syncSelectedPrinterCapabilitiesUI() {
+  const printer = getSelectedSystemPrinter();
+  const statusWrap = $("print-printer-status");
+  const statusText = $("print-printer-status-text");
+  const duplexGroup = $("print-duplex-group");
+  const duplexExtraBtns = duplexGroup
+    ? duplexGroup.querySelectorAll('[data-duplex="long"], [data-duplex="short"]')
+    : [];
+  const duplexNoneBtn = duplexGroup?.querySelector('[data-duplex="none"]');
+  const duplexHint = $("print-duplex-hint");
+  const colorGroup = $("print-color-group");
+  const colorBtn = colorGroup?.querySelector('[data-color="color"]');
+  const colorHint = $("print-color-hint");
+
+  statusWrap.className = "print-printer-status";
+
+  if (!printer) {
+    statusWrap.classList.add("status-offline");
+    statusText.textContent = t("print.noPrintersFound");
+    if (duplexNoneBtn) duplexNoneBtn.disabled = true;
+    duplexExtraBtns.forEach((b) => { b.disabled = true; });
+    duplexHint.classList.add("hidden");
+    colorHint.classList.add("hidden");
+    if (colorBtn) colorBtn.disabled = false;
+    updatePrintSummaryAndButtons();
+    return;
+  }
+
+  statusWrap.classList.add(`status-${printer.status || "unknown"}`);
+  const statusMap = {
+    ready: t("print.statusReady"),
+    busy: t("print.statusBusy"),
+    paused: t("print.statusPaused"),
+    offline: t("print.statusOffline"),
+    error: t("print.statusError"),
+  };
+  const parts = [statusMap[printer.status] || t("print.statusReady")];
+  if (printer.is_default) parts.push(t("print.defaultBadge"));
+  if (printer.is_virtual) parts.push(t("print.virtualBadge"));
+  statusText.textContent = parts.join(" · ");
+
+  // Duplex capability
+  if (duplexNoneBtn) duplexNoneBtn.disabled = pdfPrintState.isPrinting;
+  if (printer.supports_duplex) {
+    duplexExtraBtns.forEach((b) => { b.disabled = pdfPrintState.isPrinting; });
+    duplexHint.classList.add("hidden");
+  } else {
+    pdfPrintState.duplex = "none";
+    duplexExtraBtns.forEach((b) => { b.disabled = true; });
+    duplexHint.textContent = t("print.duplexUnsupported");
+    duplexHint.classList.remove("hidden");
+  }
+  syncPrintSegmentedUI("print-duplex-group", "data-duplex", pdfPrintState.duplex);
+
+  // Color capability
+  if (printer.supports_color) {
+    if (colorBtn) colorBtn.disabled = pdfPrintState.isPrinting;
+    colorHint.classList.add("hidden");
+  } else {
+    pdfPrintState.colorMode = "grayscale";
+    if (colorBtn) colorBtn.disabled = true;
+    colorHint.textContent = t("print.colorUnsupported");
+    colorHint.classList.remove("hidden");
+  }
+  syncPrintSegmentedUI("print-color-group", "data-color", pdfPrintState.colorMode);
+  updatePrintSummaryAndButtons();
+}
+
+async function loadSystemPrintersIntoModal() {
+  const select = $("print-printer-select");
+  const refreshBtn = $("btn-print-refresh-printers");
+  const statusWrap = $("print-printer-status");
+  const statusText = $("print-printer-status-text");
+
+  refreshBtn.classList.add("is-spinning");
+  statusWrap.className = "print-printer-status";
+  statusText.textContent = t("print.loadingPrinters");
+
+  try {
+    const printers = await invoke("list_system_printers");
+    pdfPrintState.printers = Array.isArray(printers) ? printers : [];
+    select.innerHTML = "";
+
+    if (!pdfPrintState.printers.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = t("print.noPrintersFound");
+      select.appendChild(opt);
+      pdfPrintState.selectedPrinterName = "";
+    } else {
+      const prefs = loadPrintPrefs();
+      const preferred =
+        pdfPrintState.selectedPrinterName ||
+        prefs.printerName ||
+        "";
+      const match =
+        pdfPrintState.printers.find((p) => p.name === preferred) ||
+        pdfPrintState.printers.find((p) => p.is_default) ||
+        pdfPrintState.printers[0];
+
+      pdfPrintState.selectedPrinterName = match.name;
+
+      for (const p of pdfPrintState.printers) {
+        const opt = document.createElement("option");
+        opt.value = p.name;
+        opt.textContent = p.is_default ? `${p.name} (${t("print.defaultBadge")})` : p.name;
+        if (p.name === match.name) opt.selected = true;
+        select.appendChild(opt);
+      }
+    }
+  } catch (err) {
+    pdfPrintState.printers = [];
+    pdfPrintState.selectedPrinterName = "";
+    select.innerHTML = `<option value="">${escapeHtml(t("print.noPrintersFound"))}</option>`;
+    showToast(t("preview.pdfPrintError", { err: String(err?.message || err) }), "error");
+  } finally {
+    refreshBtn.classList.remove("is-spinning");
+    syncSelectedPrinterCapabilitiesUI();
+  }
+}
+
+async function renderPrintPreviewPage() {
+  const ctx = pdfPrintState.ctx;
+  const sheet = $("pdf-print-sheet");
+  const canvas = $("pdf-print-preview-canvas");
+  const loading = $("pdf-print-preview-loading");
+  const metaEl = $("pdf-print-preview-meta");
+  const stage = sheet?.parentElement;
+
+  if (!ctx || !sheet || !canvas || !stage) return;
+
+  const token = ++pdfPrintState.previewToken;
+  if (pdfPrintState.activePreviewRenderTask) {
+    try {
+      pdfPrintState.activePreviewRenderTask.cancel();
+    } catch {
+      // ignore
+    }
+    pdfPrintState.activePreviewRenderTask = null;
+  }
+
+  if (!pdfPrintState.selectedPages.length) {
+    const c2d = canvas.getContext("2d");
+    canvas.width = 1;
+    canvas.height = 1;
+    c2d?.clearRect(0, 0, 1, 1);
+    metaEl.textContent = "";
+    loading.classList.add("hidden");
+    return;
+  }
+
+  const pageNum = pdfPrintState.selectedPages[pdfPrintState.previewIndex] || pdfPrintState.selectedPages[0];
+  loading.classList.remove("hidden");
+
+  try {
+    const page = await ctx.pdfDoc.getPage(pageNum);
+    if (token !== pdfPrintState.previewToken) return;
+
+    const baseVp = page.getViewport({ scale: 1.0, rotation: ctx.rotation || 0 });
+    const pageIsLandscape = baseVp.width > baseVp.height;
+    const sheetIsLandscape =
+      pdfPrintState.orientation === "landscape" ||
+      (pdfPrintState.orientation === "auto" && pageIsLandscape);
+
+    const paperDims = PRINT_PAPER_DIMENSIONS_MM[pdfPrintState.paperSize] || PRINT_PAPER_DIMENSIONS_MM.A4;
+    const sheetMmW = sheetIsLandscape ? paperDims.h : paperDims.w;
+    const sheetMmH = sheetIsLandscape ? paperDims.w : paperDims.h;
+
+    const stageRect = stage.getBoundingClientRect();
+    const maxW = Math.max(160, stageRect.width - 44);
+    const maxH = Math.max(160, stageRect.height - 44);
+    const sheetAspect = sheetMmW / sheetMmH;
+    let sheetPxW = maxW;
+    let sheetPxH = sheetPxW / sheetAspect;
+    if (sheetPxH > maxH) {
+      sheetPxH = maxH;
+      sheetPxW = sheetPxH * sheetAspect;
+    }
+    sheetPxW = Math.round(sheetPxW);
+    sheetPxH = Math.round(sheetPxH);
+
+    sheet.style.width = `${sheetPxW}px`;
+    sheet.style.height = `${sheetPxH}px`;
+
+    // Determine CSS display size of page inside the sheet
+    let drawCssW = sheetPxW;
+    let drawCssH = sheetPxH;
+    if (pdfPrintState.scaleMode === "actual") {
+      const pageMmW = (baseVp.width / 72) * 25.4;
+      const pageMmH = (baseVp.height / 72) * 25.4;
+      drawCssW = (pageMmW / sheetMmW) * sheetPxW;
+      drawCssH = (pageMmH / sheetMmH) * sheetPxH;
+      canvas.classList.add("is-actual-scale");
+    } else {
+      const fitScale = Math.min(sheetPxW / baseVp.width, sheetPxH / baseVp.height);
+      drawCssW = baseVp.width * fitScale;
+      drawCssH = baseVp.height * fitScale;
+      canvas.classList.remove("is-actual-scale");
+    }
+
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const renderScale = Math.max(0.2, (drawCssW / baseVp.width) * dpr);
+    const renderVp = page.getViewport({ scale: renderScale, rotation: ctx.rotation || 0 });
+
+    canvas.width = Math.max(1, Math.round(renderVp.width));
+    canvas.height = Math.max(1, Math.round(renderVp.height));
+    canvas.style.width = `${Math.round(drawCssW)}px`;
+    canvas.style.height = `${Math.round(drawCssH)}px`;
+    canvas.classList.toggle("is-grayscale", pdfPrintState.colorMode === "grayscale");
+
+    const c2d = canvas.getContext("2d", { alpha: false });
+    c2d.fillStyle = "#ffffff";
+    c2d.fillRect(0, 0, canvas.width, canvas.height);
+
+    const task = page.render({ canvasContext: c2d, viewport: renderVp });
+    pdfPrintState.activePreviewRenderTask = task;
+    await task.promise;
+    if (token !== pdfPrintState.previewToken) return;
+    pdfPrintState.activePreviewRenderTask = null;
+
+    const orientLabel = sheetIsLandscape ? t("print.orientLandscape") : t("print.orientPortrait");
+    metaEl.textContent = `${t("print.pdfPageLabel", { page: pageNum })} · ${pdfPrintState.paperSize} · ${orientLabel}`;
+  } catch (err) {
+    if (err?.name !== "RenderingCancelledException" && token === pdfPrintState.previewToken) {
+      metaEl.textContent = "";
+    }
+  } finally {
+    if (token === pdfPrintState.previewToken) {
+      loading.classList.add("hidden");
+    }
+  }
+}
+
+function setPrintModalBusy(busy, progressPct = 0, progressText = "") {
+  pdfPrintState.isPrinting = busy;
+  const wrap = $("print-progress-wrap");
+  const fill = $("print-progress-fill");
+  const textEl = $("print-progress-text");
+  const controls = document.querySelector(".pdf-print-controls");
+
+  if (busy) {
+    wrap.classList.remove("hidden");
+    fill.style.width = `${Math.min(100, Math.max(0, progressPct))}%`;
+    textEl.textContent = progressText;
+  } else {
+    wrap.classList.add("hidden");
+    fill.style.width = "0%";
+    textEl.textContent = "";
+  }
+
+  if (controls) {
+    controls.querySelectorAll("input, select, button").forEach((el) => {
+      el.disabled = busy;
+    });
+  }
+  if (!busy) {
+    syncSelectedPrinterCapabilitiesUI();
+  }
+  updatePrintSummaryAndButtons();
+}
+
+async function executePdfPrintJob() {
+  const ctx = pdfPrintState.ctx;
+  const printer = getSelectedSystemPrinter();
+  if (!ctx || !printer || pdfPrintState.isPrinting) return;
+  if (!recomputePrintSelectedPages()) return;
+
+  savePrintPrefs();
+
+  const pages = [...pdfPrintState.selectedPages];
+  const copies = Math.min(99, Math.max(1, Number(pdfPrintState.copies) || 1));
+  const docTitle = ctx.fileName || "documento.pdf";
+
+  pdfPrintState.abortRequested = false;
+  pdfPrintState.activeJobId = null;
+
+  try {
+    const backend = await invoke("get_print_backend");
+
+    if (backend === "cups") {
+      setPrintModalBusy(true, 35, t("print.sendingToPrinter"));
+      const isAll = pages.length === ctx.numPages;
+      await invoke("print_pdf_cups", {
+        req: {
+          printer_name: printer.name,
+          document_title: docTitle,
+          copies,
+          page_ranges: isAll ? null : formatPagesAsRanges(pages),
+          orientation: pdfPrintState.orientation,
+          color_mode: pdfPrintState.colorMode,
+          duplex: pdfPrintState.duplex,
+          paper_size: pdfPrintState.paperSize,
+          scale_mode: pdfPrintState.scaleMode,
+          pdf_base64: uint8ArrayToBase64(ctx.pdfBytes),
+        },
+      });
+      setPrintModalBusy(false);
+      showToast(t("print.successToast", { printer: printer.name }), "success");
+      closePdfPrintModal({ force: true });
+      return;
+    }
+
+    // Windows native GDI streaming print job
+    let outputPath = null;
+    if (printer.needs_output_file) {
+      outputPath = await invoke("pick_print_output_file", { defaultName: docTitle });
+      if (!outputPath) {
+        return; // User cancelled Save dialog
+      }
+    }
+
+    setPrintModalBusy(true, 2, t("print.startingJob"));
+
+    const jobId = await invoke("print_job_start", {
+      req: {
+        printer_name: printer.name,
+        document_title: docTitle,
+        copies,
+        orientation: pdfPrintState.orientation,
+        color_mode: pdfPrintState.colorMode,
+        duplex: pdfPrintState.duplex,
+        paper_size: pdfPrintState.paperSize,
+        scale_mode: pdfPrintState.scaleMode,
+        output_path: outputPath,
+      },
+    });
+    pdfPrintState.activeJobId = jobId;
+
+    for (let i = 0; i < pages.length; i++) {
+      if (pdfPrintState.abortRequested) {
+        await invoke("print_job_cancel", { jobId }).catch(() => {});
+        pdfPrintState.activeJobId = null;
+        setPrintModalBusy(false);
+        showToast(t("print.cancelledToast"), "info");
+        return;
+      }
+
+      const pageNum = pages[i];
+      const pct = Math.round(((i + 0.5) / pages.length) * 94);
+      setPrintModalBusy(
+        true,
+        pct,
+        t("print.printingPageProgress", { current: i + 1, total: pages.length })
+      );
+
+      const page = await ctx.pdfDoc.getPage(pageNum);
+      const baseVp = page.getViewport({ scale: 1.0, rotation: ctx.rotation || 0 });
+      const targetScale = 250 / 72; // ~250 DPI crisp print output
+      const maxDim = 2800;
+      const longSide = Math.max(baseVp.width, baseVp.height, 1);
+      const safeScale = Math.min(targetScale, maxDim / longSide);
+      const vp = page.getViewport({ scale: safeScale, rotation: ctx.rotation || 0 });
+
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(vp.width));
+      canvas.height = Math.max(1, Math.round(vp.height));
+      const c2d = canvas.getContext("2d", { alpha: false });
+      c2d.fillStyle = "#ffffff";
+      c2d.fillRect(0, 0, canvas.width, canvas.height);
+
+      await page.render({ canvasContext: c2d, viewport: vp }).promise;
+
+      if (pdfPrintState.abortRequested) {
+        canvas.width = 0;
+        canvas.height = 0;
+        await invoke("print_job_cancel", { jobId }).catch(() => {});
+        pdfPrintState.activeJobId = null;
+        setPrintModalBusy(false);
+        showToast(t("print.cancelledToast"), "info");
+        return;
+      }
+
+      const imgData = c2d.getImageData(0, 0, canvas.width, canvas.height);
+      const payload = await compressBytesZlib(
+        new Uint8Array(imgData.data.buffer, imgData.data.byteOffset, imgData.data.byteLength)
+      );
+      const w = canvas.width;
+      const h = canvas.height;
+      canvas.width = 0;
+      canvas.height = 0;
+
+      await invoke("print_job_add_page", {
+        req: {
+          job_id: jobId,
+          width: w,
+          height: h,
+          page_width_pt: baseVp.width,
+          page_height_pt: baseVp.height,
+          is_landscape: baseVp.width > baseVp.height,
+          rgba_base64: payload.base64,
+          compressed: payload.compressed,
+        },
+      });
+    }
+
+    setPrintModalBusy(true, 98, t("print.finishingJob"));
+    await invoke("print_job_finish", { jobId });
+    pdfPrintState.activeJobId = null;
+    setPrintModalBusy(false);
+    showToast(t("print.successToast", { printer: printer.name }), "success");
+    closePdfPrintModal({ force: true });
+  } catch (err) {
+    if (pdfPrintState.activeJobId) {
+      await invoke("print_job_cancel", { jobId: pdfPrintState.activeJobId }).catch(() => {});
+      pdfPrintState.activeJobId = null;
+    }
+    setPrintModalBusy(false);
+    if (!pdfPrintState.abortRequested) {
+      showToast(t("preview.pdfPrintError", { err: String(err?.message || err) }), "error");
+    }
+  }
+}
+
+function initPdfPrintModalOnce() {
+  if (pdfPrintState.initialized) return;
+  pdfPrintState.initialized = true;
+
+  const modal = $("pdf-print-modal");
+  $("btn-print-close").addEventListener("click", () => closePdfPrintModal());
+  $("btn-print-cancel").addEventListener("click", () => closePdfPrintModal());
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) closePdfPrintModal();
+  });
+
+  $("btn-print-refresh-printers").addEventListener("click", () => {
+    if (!pdfPrintState.isPrinting) loadSystemPrintersIntoModal();
+  });
+
+  $("print-printer-select").addEventListener("change", (e) => {
+    pdfPrintState.selectedPrinterName = e.target.value;
+    syncSelectedPrinterCapabilitiesUI();
+    savePrintPrefs();
+    renderPrintPreviewPage();
+  });
+
+  $("print-pages-mode-group").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-pages-mode]");
+    if (!btn || btn.disabled) return;
+    pdfPrintState.pagesMode = btn.getAttribute("data-pages-mode");
+    syncPrintSegmentedUI("print-pages-mode-group", "data-pages-mode", pdfPrintState.pagesMode);
+    $("print-pages-custom-wrap").classList.toggle("hidden", pdfPrintState.pagesMode !== "custom");
+    if (pdfPrintState.pagesMode === "custom") {
+      if (!$("print-pages-custom").value.trim() && pdfPrintState.ctx) {
+        $("print-pages-custom").value = `1-${pdfPrintState.ctx.numPages}`;
+        pdfPrintState.customPagesText = $("print-pages-custom").value;
+      }
+      $("print-pages-custom").focus();
+    }
+    pdfPrintState.previewIndex = 0;
+    recomputePrintSelectedPages();
+    renderPrintPreviewPage();
+  });
+
+  $("print-pages-custom").addEventListener("input", (e) => {
+    pdfPrintState.customPagesText = e.target.value;
+    pdfPrintState.previewIndex = 0;
+    recomputePrintSelectedPages();
+    renderPrintPreviewPage();
+  });
+
+  const setCopies = (val) => {
+    const n = Math.min(99, Math.max(1, Math.round(Number(val) || 1)));
+    pdfPrintState.copies = n;
+    $("print-copies").value = String(n);
+    updatePrintSummaryAndButtons();
+  };
+  $("btn-print-copies-dec").addEventListener("click", () => setCopies(pdfPrintState.copies - 1));
+  $("btn-print-copies-inc").addEventListener("click", () => setCopies(pdfPrintState.copies + 1));
+  $("print-copies").addEventListener("input", (e) => {
+    const parsed = parseInt(e.target.value, 10);
+    if (!Number.isNaN(parsed)) {
+      pdfPrintState.copies = Math.min(99, Math.max(1, parsed));
+      updatePrintSummaryAndButtons();
+    }
+  });
+  $("print-copies").addEventListener("blur", () => setCopies($("print-copies").value));
+
+  $("print-paper-size").addEventListener("change", (e) => {
+    pdfPrintState.paperSize = e.target.value;
+    savePrintPrefs();
+    renderPrintPreviewPage();
+  });
+
+  $("print-orientation-group").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-orientation]");
+    if (!btn || btn.disabled) return;
+    pdfPrintState.orientation = btn.getAttribute("data-orientation");
+    syncPrintSegmentedUI("print-orientation-group", "data-orientation", pdfPrintState.orientation);
+    savePrintPrefs();
+    renderPrintPreviewPage();
+  });
+
+  $("print-color-group").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-color]");
+    if (!btn || btn.disabled) return;
+    pdfPrintState.colorMode = btn.getAttribute("data-color");
+    syncPrintSegmentedUI("print-color-group", "data-color", pdfPrintState.colorMode);
+    savePrintPrefs();
+    renderPrintPreviewPage();
+  });
+
+  $("print-duplex-group").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-duplex]");
+    if (!btn || btn.disabled) return;
+    pdfPrintState.duplex = btn.getAttribute("data-duplex");
+    syncPrintSegmentedUI("print-duplex-group", "data-duplex", pdfPrintState.duplex);
+    savePrintPrefs();
+    updatePrintSummaryAndButtons();
+  });
+
+  $("print-scale-group").addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-scale]");
+    if (!btn || btn.disabled) return;
+    pdfPrintState.scaleMode = btn.getAttribute("data-scale");
+    syncPrintSegmentedUI("print-scale-group", "data-scale", pdfPrintState.scaleMode);
+    savePrintPrefs();
+    renderPrintPreviewPage();
+  });
+
+  $("btn-print-prev-page").addEventListener("click", () => {
+    if (pdfPrintState.previewIndex > 0) {
+      pdfPrintState.previewIndex--;
+      updatePrintSummaryAndButtons();
+      renderPrintPreviewPage();
+    }
+  });
+  $("btn-print-next-page").addEventListener("click", () => {
+    if (pdfPrintState.previewIndex < pdfPrintState.selectedPages.length - 1) {
+      pdfPrintState.previewIndex++;
+      updatePrintSummaryAndButtons();
+      renderPrintPreviewPage();
+    }
+  });
+
+  $("btn-print-submit").addEventListener("click", () => {
+    executePdfPrintJob();
+  });
+
+  window.addEventListener("resize", () => {
+    if (isModalVisible($("pdf-print-modal"))) {
+      renderPrintPreviewPage();
+    }
+  });
+}
+
+function openPdfPrintModal(ctx) {
+  if (!ctx || !ctx.pdfDoc) return;
+  initPdfPrintModalOnce();
+
+  const prefs = loadPrintPrefs();
+  pdfPrintState.ctx = ctx;
+  pdfPrintState.pagesMode = "all";
+  pdfPrintState.customPagesText = "";
+  pdfPrintState.copies = 1;
+  pdfPrintState.orientation = ["auto", "portrait", "landscape"].includes(prefs.orientation)
+    ? prefs.orientation
+    : "auto";
+  pdfPrintState.colorMode = ["color", "grayscale"].includes(prefs.colorMode)
+    ? prefs.colorMode
+    : "color";
+  pdfPrintState.duplex = ["none", "long", "short"].includes(prefs.duplex) ? prefs.duplex : "none";
+  pdfPrintState.paperSize = PRINT_PAPER_DIMENSIONS_MM[prefs.paperSize] ? prefs.paperSize : "A4";
+  pdfPrintState.scaleMode = ["fit", "actual"].includes(prefs.scaleMode) ? prefs.scaleMode : "fit";
+  pdfPrintState.previewIndex = 0;
+  pdfPrintState.abortRequested = false;
+
+  $("pdf-print-filename").textContent = ctx.fileName || "documento.pdf";
+  $("btn-print-pages-current").textContent = t("print.pagesCurrentNum", { page: ctx.currentPage || 1 });
+  $("print-pages-custom").value = "";
+  $("print-pages-custom-wrap").classList.add("hidden");
+  $("print-copies").value = "1";
+  $("print-paper-size").value = pdfPrintState.paperSize;
+
+  syncPrintSegmentedUI("print-pages-mode-group", "data-pages-mode", "all");
+  syncPrintSegmentedUI("print-orientation-group", "data-orientation", pdfPrintState.orientation);
+  syncPrintSegmentedUI("print-color-group", "data-color", pdfPrintState.colorMode);
+  syncPrintSegmentedUI("print-duplex-group", "data-duplex", pdfPrintState.duplex);
+  syncPrintSegmentedUI("print-scale-group", "data-scale", pdfPrintState.scaleMode);
+
+  setPrintModalBusy(false);
+  recomputePrintSelectedPages();
+  openModalAnimated($("pdf-print-modal"));
+  loadSystemPrintersIntoModal();
+  requestAnimationFrame(() => renderPrintPreviewPage());
+}
+
+function closePdfPrintModal({ force = false } = {}) {
+  const modal = $("pdf-print-modal");
+  if (!modal || !isModalVisible(modal)) return;
+
+  if (pdfPrintState.isPrinting && !force) {
+    pdfPrintState.abortRequested = true;
+    return;
+  }
+
+  if (pdfPrintState.isPrinting && force) {
+    pdfPrintState.abortRequested = true;
+    if (pdfPrintState.activeJobId) {
+      invoke("print_job_cancel", { jobId: pdfPrintState.activeJobId }).catch(() => {});
+      pdfPrintState.activeJobId = null;
+    }
+    setPrintModalBusy(false);
+  }
+
+  pdfPrintState.previewToken++;
+  if (pdfPrintState.activePreviewRenderTask) {
+    try {
+      pdfPrintState.activePreviewRenderTask.cancel();
+    } catch {
+      // ignore
+    }
+    pdfPrintState.activePreviewRenderTask = null;
+  }
+  pdfPrintState.ctx = null;
+  closeModalAnimated(modal);
 }
 
 // --- Catalog ---
@@ -7764,12 +8538,17 @@ async function saveSubjectsEditModal() {
           return;
         }
         if (key === "p") {
-          if (isModalVisible($("preview-modal")) && state.pdfViewerActions?.printPdf) {
-            e.preventDefault();
-            e.stopPropagation();
+          // Always block WebView2's native print dialog across the entire app
+          e.preventDefault();
+          e.stopPropagation();
+          if (
+            isModalVisible($("preview-modal")) &&
+            !isModalVisible($("pdf-print-modal")) &&
+            state.pdfViewerActions?.printPdf
+          ) {
             state.pdfViewerActions.printPdf();
-            return;
           }
+          return;
         }
         if (key === "u") {
           if (isModalVisible($("preview-modal")) && state.pdfViewerActions?.highlightSelection) {
@@ -7808,6 +8587,21 @@ async function saveSubjectsEditModal() {
     true
   );
 
+  // Block WebView2's native window.print() dialog everywhere
+  try {
+    window.print = () => {
+      if (
+        isModalVisible($("preview-modal")) &&
+        !isModalVisible($("pdf-print-modal")) &&
+        state.pdfViewerActions?.printPdf
+      ) {
+        state.pdfViewerActions.printPdf();
+      }
+    };
+  } catch {
+    // ignore if non-writable
+  }
+
   document.addEventListener("keydown", (e) => {
     if (e.key === "BrowserBack") {
       e.preventDefault();
@@ -7831,6 +8625,8 @@ async function saveSubjectsEditModal() {
     if (e.key === "Escape") {
       if (!$("custom-context-menu").classList.contains("hidden")) {
         hideContextMenu();
+      } else if (isModalVisible($("pdf-print-modal"))) {
+        closePdfPrintModal();
       } else if (isModalVisible($("external-open-modal"))) {
         closeExternalOpenModal();
       } else if (isModalVisible($("preview-modal"))) {
@@ -12287,7 +13083,6 @@ function bindScheduleEvents() {
       closeScheduleMonthPicker();
     }
   });
-
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && state.schedule.pickerOpen) {
       closeScheduleMonthPicker();
